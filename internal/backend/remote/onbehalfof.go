@@ -47,7 +47,13 @@ func RunOwnerFromContext(ctx context.Context) string {
 func (c *EndpointConfig) validateOnBehalfOfHeader() error {
 	name := c.OnBehalfOfHeader
 	if name == "" {
+		if c.OnBehalfOfIssuer != "" {
+			return fmt.Errorf("on_behalf_of_issuer needs on_behalf_of_header")
+		}
 		return nil
+	}
+	if c.OnBehalfOfIssuer == "" || strings.Contains(c.OnBehalfOfIssuer, "|") {
+		return fmt.Errorf("on_behalf_of_header needs on_behalf_of_issuer: the issuer whose subjects the endpoint takes, without \"|\"")
 	}
 	if !onBehalfOfName.MatchString(name) {
 		return fmt.Errorf("on_behalf_of_header %q must be an HTTP header name without \"_\"", name)
@@ -65,14 +71,16 @@ func (c *EndpointConfig) validateOnBehalfOfHeader() error {
 
 // onBehalfOf returns the header that names the run owner on task
 // creation, or nil if the endpoint doesn't name owners or the context
-// carries none. ok is false if there is an owner that can't be named.
+// carries none. ok is false if there is an owner that can't be named: at
+// another issuer than OnBehalfOfIssuer, or with a subject the endpoint
+// would refuse.
 func (c *EndpointConfig) onBehalfOf(ctx context.Context) (header http.Header, ok bool) {
 	owner := RunOwnerFromContext(ctx)
 	if c.OnBehalfOfHeader == "" || owner == "" {
 		return nil, true
 	}
-	subject, valid := ownerSubject(owner)
-	if !valid {
+	issuer, subject, valid := ownerSubject(owner)
+	if !valid || issuer != c.OnBehalfOfIssuer {
 		return nil, false
 	}
 	header = http.Header{}
@@ -80,21 +88,21 @@ func (c *EndpointConfig) onBehalfOf(ctx context.Context) (header http.Header, ok
 	return header, true
 }
 
-// ownerSubject returns the subject of an owner "<issuer>|<subject>": the
-// part after the first "|" (issuers are URLs, which have no "|"; subjects
-// may have one). valid is false for subjects a gateway would refuse:
+// ownerSubject splits an owner "<issuer>|<subject>" at the first "|"
+// (issuers are URLs, which have no "|"; subjects may have one). valid is
+// false without "|", and for subjects a gateway would refuse:
 // empty, over maxSubjectLen bytes, with characters other than printable
 // ASCII, or with surrounding spaces.
-func ownerSubject(owner string) (subject string, valid bool) {
-	_, subject, found := strings.Cut(owner, "|")
+func ownerSubject(owner string) (issuer, subject string, valid bool) {
+	issuer, subject, found := strings.Cut(owner, "|")
 	if !found || subject == "" || len(subject) > maxSubjectLen ||
 		subject[0] == ' ' || subject[len(subject)-1] == ' ' {
-		return "", false
+		return "", "", false
 	}
 	for i := 0; i < len(subject); i++ {
 		if subject[i] < 0x20 || subject[i] > 0x7e {
-			return "", false
+			return "", "", false
 		}
 	}
-	return subject, true
+	return issuer, subject, true
 }

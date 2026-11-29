@@ -9,9 +9,12 @@ import (
 	"testing"
 )
 
-const testOwner = "https://login.example.org/oidc/|user-1@example.org"
+const testOwner = "https://idp/|user-1@example.org"
 
-func withOnBehalfOf(c *EndpointConfig) { c.OnBehalfOfHeader = "X-On-Behalf-Of" }
+func withOnBehalfOf(c *EndpointConfig) {
+	c.OnBehalfOfHeader = "X-On-Behalf-Of"
+	c.OnBehalfOfIssuer = "https://idp/"
+}
 
 // With the setting on, POST /tasks names the run owner's subject, and no
 // other request does.
@@ -50,7 +53,7 @@ func TestOnBehalfOfKeepsBarsInTheSubject(t *testing.T) {
 	fake := &fakeTES{}
 	b, _ := newTestBackend(t, fake, withOnBehalfOf)
 
-	if err := b.Submit(WithRunOwner(context.Background(), "https://idp.example.org/|auth0|123"), newTask()); err != nil {
+	if err := b.Submit(WithRunOwner(context.Background(), "https://idp/|auth0|123"), newTask()); err != nil {
 		t.Fatalf("submit: %v", err)
 	}
 
@@ -99,7 +102,8 @@ func TestOnBehalfOfIsOffByDefault(t *testing.T) {
 }
 
 // Subjects proTES refuses (empty, surrounding whitespace, not printable
-// ASCII, over 1024 bytes) and owners without an issuer are not sent; the
+// ASCII, over 1024 bytes), owners without an issuer and owners at another
+// issuer than on_behalf_of_issuer are not sent; the
 // task is submitted without the header, and a warning names the run but not
 // the subject.
 func TestOnBehalfOfSkipsSubjectsTheEndpointWouldRefuse(t *testing.T) {
@@ -114,6 +118,8 @@ func TestOnBehalfOfSkipsSubjectsTheEndpointWouldRefuse(t *testing.T) {
 		"line break":          "https://idp/|alice\r\nX-Evil: 1",
 		"too long":            "https://idp/|" + strings.Repeat("a", 1025),
 		"no issuer separator": "alice",
+		"other issuer":        "https://other-idp/|alice",
+		"issuer prefix":       "https://idp/x|alice",
 	} {
 		fake := &fakeTES{}
 		var logs bytes.Buffer
@@ -162,11 +168,11 @@ func TestOnBehalfOfSendsSubjectsAtTheLimits(t *testing.T) {
 // The setting is read from the config key on_behalf_of_header.
 func TestOnBehalfOfHeaderConfigKey(t *testing.T) {
 	var cfg EndpointConfig
-	if err := json.Unmarshal([]byte(`{"name":"protes","url":"https://p/v1","on_behalf_of_header":"X-On-Behalf-Of"}`), &cfg); err != nil {
+	if err := json.Unmarshal([]byte(`{"name":"protes","url":"https://p/v1","on_behalf_of_header":"X-On-Behalf-Of","on_behalf_of_issuer":"https://idp/"}`), &cfg); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if cfg.OnBehalfOfHeader != "X-On-Behalf-Of" {
-		t.Errorf("OnBehalfOfHeader = %q", cfg.OnBehalfOfHeader)
+	if cfg.OnBehalfOfHeader != "X-On-Behalf-Of" || cfg.OnBehalfOfIssuer != "https://idp/" {
+		t.Errorf("OnBehalfOfHeader = %q, OnBehalfOfIssuer = %q", cfg.OnBehalfOfHeader, cfg.OnBehalfOfIssuer)
 	}
 }
 
@@ -175,22 +181,33 @@ func TestValidateOnBehalfOfHeader(t *testing.T) {
 		header  string
 		headers map[string]string
 		ok      bool
+		issuer  string
 	}{
-		"off":                    {"", nil, true},
-		"X-On-Behalf-Of":         {"X-On-Behalf-Of", nil, true},
-		"underscore":             {"X_On_Behalf_Of", nil, false},
-		"space":                  {"X On", nil, false},
-		"colon":                  {"X-On:", nil, false},
-		"non-ASCII":              {"X-Für", nil, false},
-		"authorization":          {"authorization", nil, false},
-		"via":                    {"Via", nil, false},
-		"accept":                 {"Accept", nil, false},
-		"content-type":           {"Content-Type", nil, false},
-		"also a static header":   {"X-On-Behalf-Of", map[string]string{"x-on-behalf-of": "alice"}, false},
-		"other static header ok": {"X-On-Behalf-Of", map[string]string{"X-Site": "eu"}, true},
-		"static Accept":          {"", map[string]string{"Accept": "text/plain"}, false},
+		"header without issuer":  {"X-On-Behalf-Of", nil, false, "-"},
+		"issuer without header":  {"", nil, false, "https://idp/"},
+		"issuer with bar":        {"X-On-Behalf-Of", nil, false, "https://idp/|x"},
+		"off":                    {"", nil, true, ""},
+		"X-On-Behalf-Of":         {"X-On-Behalf-Of", nil, true, ""},
+		"underscore":             {"X_On_Behalf_Of", nil, false, ""},
+		"space":                  {"X On", nil, false, ""},
+		"colon":                  {"X-On:", nil, false, ""},
+		"non-ASCII":              {"X-Für", nil, false, ""},
+		"authorization":          {"authorization", nil, false, ""},
+		"via":                    {"Via", nil, false, ""},
+		"accept":                 {"Accept", nil, false, ""},
+		"content-type":           {"Content-Type", nil, false, ""},
+		"also a static header":   {"X-On-Behalf-Of", map[string]string{"x-on-behalf-of": "alice"}, false, ""},
+		"other static header ok": {"X-On-Behalf-Of", map[string]string{"X-Site": "eu"}, true, ""},
+		"static Accept":          {"", map[string]string{"Accept": "text/plain"}, false, ""},
 	} {
-		cfg := EndpointConfig{Name: "a", URL: "https://x", OnBehalfOfHeader: tc.header, Headers: tc.headers}
+		issuer := tc.issuer
+		switch {
+		case issuer == "-":
+			issuer = ""
+		case issuer == "" && tc.header != "":
+			issuer = "https://idp/"
+		}
+		cfg := EndpointConfig{Name: "a", URL: "https://x", OnBehalfOfHeader: tc.header, OnBehalfOfIssuer: issuer, Headers: tc.headers}
 		err := cfg.Validate()
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: err = %v, want ok=%v", name, err, tc.ok)
@@ -201,7 +218,10 @@ func TestValidateOnBehalfOfHeader(t *testing.T) {
 // The header name is sent in canonical form, however it is configured.
 func TestOnBehalfOfHeaderNameIsCaseInsensitive(t *testing.T) {
 	fake := &fakeTES{}
-	b, _ := newTestBackend(t, fake, func(c *EndpointConfig) { c.OnBehalfOfHeader = "x-on-behalf-of" })
+	b, _ := newTestBackend(t, fake, func(c *EndpointConfig) {
+		withOnBehalfOf(c)
+		c.OnBehalfOfHeader = "x-on-behalf-of"
+	})
 
 	if err := b.Submit(WithRunOwner(context.Background(), testOwner), newTask()); err != nil {
 		t.Fatalf("submit: %v", err)

@@ -880,18 +880,25 @@ endpoints:
     auth: {type: client_credentials, token_url: https://idp/token,
            client_id: conquest, client_secret_env: PROTES_SECRET}
     on_behalf_of_header: X-On-Behalf-Of  # proTES: custom.controllers.post_task.on_behalf_of_header
+    on_behalf_of_issuer: https://idp/    # issuer of Conquest's client at proTES, as in tokens' iss
 ```
 
 Task creation (`POST /tasks`, no other request) then carries the subject of
 the run's owner (see [Run owners](#run-owners): the `sub` claim, the part of
-`<issuer>|<subject>` after the first `|`), verbatim. Tasks of runs without an
-owner (authentication off, or runs created before it) carry no header. The
-name must be an HTTP header name without `_`, and neither a header Conquest
-sets (`Authorization`, `Accept`, `Via`, ...) nor one in `headers`. Subjects
-proTES would refuse (empty, surrounding spaces, characters other than
-printable ASCII, over 1024 bytes) aren't sent: the task is submitted
-without the header, and Conquest logs a warning with the task and run IDs
-(never the subject).
+`<issuer>|<subject>` after the first `|`), verbatim. A subject is unique only
+at its issuer, and proTES takes it as one at the issuer of Conquest's own
+client there, so `on_behalf_of_issuer` is required and only owners at
+exactly that issuer are named. Tasks of runs without an owner
+(authentication off, or runs created before it) carry no header. The name
+must be an HTTP header name without `_`, and neither a header Conquest sets
+(`Authorization`, `Accept`, `Via`, ...) nor one in `headers` (which may no
+longer set `Accept` either: Conquest overwrote it). Owners at other issuers,
+and subjects proTES would refuse (empty, surrounding spaces, characters
+other than printable ASCII, over 1024 bytes), aren't named: the task is
+submitted without the header, so it counts as Conquest's own at the
+gateway, and Conquest logs a warning with the endpoint, task and run IDs
+(never the subject). Runs that a service client started with its own token
+are named too, with the client's subject: the run's owner is the client.
 
 On the gateway, Conquest's service client must be allowed to act for users
 (proTES: `on_behalf_of: true` for the client, and the same header name in
@@ -899,9 +906,7 @@ On the gateway, Conquest's service client must be allowed to act for users
 `403`, and Conquest treats the task as refused by that endpoint (the next
 backend is tried). proTES then stores the user with the task (`acting_for`)
 and passes it on as `submitter.sub` to TES instances that get the
-submitter's identity; Conquest stays the task's owner there. proTES takes
-the subject as one at the issuer of Conquest's own client: name owners only
-to a gateway whose users log in at that issuer.
+submitter's identity; Conquest stays the task's owner there.
 
 What this discloses: the user's subject, a personal identifier (even if
 pseudonymous), to the endpoint and, through it, to the TES instances it

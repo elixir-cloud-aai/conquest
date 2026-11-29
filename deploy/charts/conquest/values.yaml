@@ -352,6 +352,7 @@ federation:
     #   # Name the run owner's subject on task creation (proTES 0.8.0+:
     #   # X-On-Behalf-Of); discloses it to the endpoint. Off by default.
     #   on_behalf_of_header: X-On-Behalf-Of
+    #   on_behalf_of_issuer: https://login.example.org/oidc/  # required with it
     routing:
       client_hints: false
       rules: []

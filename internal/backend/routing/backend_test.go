@@ -240,7 +240,7 @@ func TestSubmitNamesTheRunOwnerToARemoteEndpoint(t *testing.T) {
 		_, _ = io.WriteString(w, `{"id":"remote-1"}`)
 	}))
 	t.Cleanup(srv.Close)
-	ep := remote.EndpointConfig{Name: "funnel-a", URL: srv.URL + "/v1", OnBehalfOfHeader: "X-On-Behalf-Of"}
+	ep := remote.EndpointConfig{Name: "funnel-a", URL: srv.URL + "/v1", OnBehalfOfHeader: "X-On-Behalf-Of", OnBehalfOfIssuer: "https://idp/"}
 	if err := ep.Validate(); err != nil {
 		t.Fatalf("validate: %v", err)
 	}

@@ -83,10 +83,16 @@ type EndpointConfig struct {
 	// of the run's owner (the part of "<issuer>|<subject>" after the
 	// first "|"), sent verbatim. For gateways that let Conquest act for
 	// users, e.g. proTES' custom.controllers.post_task.on_behalf_of_header
-	// (X-On-Behalf-Of). Runs without an owner, and subjects the gateway
-	// would refuse (not printable ASCII, surrounding spaces, over 1024
-	// bytes), send no header. Empty (default): off.
+	// (X-On-Behalf-Of). Runs without an owner, owners at another issuer
+	// than OnBehalfOfIssuer, and subjects the gateway would refuse (not
+	// printable ASCII, surrounding spaces, over 1024 bytes) send no
+	// header. Empty (default): off.
 	OnBehalfOfHeader string `json:"on_behalf_of_header,omitempty"`
+	// OnBehalfOfIssuer is the issuer whose subjects the endpoint takes
+	// (proTES: the issuer of Conquest's client there), exactly as in the
+	// owners' tokens (iss). Required with OnBehalfOfHeader: a subject is
+	// only unique at its issuer, so owners at other issuers are not named.
+	OnBehalfOfIssuer string `json:"on_behalf_of_issuer,omitempty"`
 	// DataClasses lists the run data classes (run tag conquest.data_class)
 	// whose tasks may go to this endpoint. Empty: none may.
 	DataClasses []string `json:"data_classes,omitempty"`
