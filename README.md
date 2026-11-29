@@ -868,6 +868,47 @@ presigned S3 endpoint (`storageGateway.s3PublicEndpoint`), and must follow
 capabilities: use HTTPS outside trusted networks. Conquest's own task pods
 can use the gateway too (see [Storage Isolation](#storage-isolation)).
 
+**Naming the user a task is for.** Remote endpoints see Conquest's
+credentials, not the user who started the run. A gateway that lets a trusted
+client name the user, for accounting and audit, can be told who that is with
+`on_behalf_of_header` (off by default), e.g. for proTES (from 0.8.0):
+
+```yaml
+endpoints:
+  - name: protes
+    url: https://protes.example.org/ga4gh/tes/v1
+    auth: {type: client_credentials, token_url: https://idp/token,
+           client_id: conquest, client_secret_env: PROTES_SECRET}
+    on_behalf_of_header: X-On-Behalf-Of  # proTES: custom.controllers.post_task.on_behalf_of_header
+```
+
+Task creation (`POST /tasks`, no other request) then carries the subject of
+the run's owner (see [Run owners](#run-owners): the `sub` claim, the part of
+`<issuer>|<subject>` after the first `|`), verbatim. Tasks of runs without an
+owner (authentication off, or runs created before it) carry no header. The
+name must be an HTTP header name without `_`, and neither a header Conquest
+sets (`Authorization`, `Accept`, `Via`, ...) nor one in `headers`. Subjects
+proTES would refuse (empty, surrounding spaces, characters other than
+printable ASCII, over 1024 bytes) aren't sent: the task is submitted
+without the header, and Conquest logs a warning with the task and run IDs
+(never the subject).
+
+On the gateway, Conquest's service client must be allowed to act for users
+(proTES: `on_behalf_of: true` for the client, and the same header name in
+`custom.controllers.post_task.on_behalf_of_header`); otherwise it answers
+`403`, and Conquest treats the task as refused by that endpoint (the next
+backend is tried). proTES then stores the user with the task (`acting_for`)
+and passes it on as `submitter.sub` to TES instances that get the
+submitter's identity; Conquest stays the task's owner there. proTES takes
+the subject as one at the issuer of Conquest's own client: name owners only
+to a gateway whose users log in at that issuer.
+
+What this discloses: the user's subject, a personal identifier (even if
+pseudonymous), to the endpoint and, through it, to the TES instances it
+passes the identity to. Switch it on only where you may disclose it to them
+for accounting and audit, and name them and that purpose in your privacy
+notice.
+
 **Requirements on remote sites** (none of these can be expressed in TES):
 
 - Access to Conquest's objects: through the storage gateway, or else read and
