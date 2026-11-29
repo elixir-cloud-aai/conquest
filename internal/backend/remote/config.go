@@ -182,8 +182,7 @@ func (c *EndpointConfig) Validate() error {
 		return fmt.Errorf("endpoint %s: %w", c.Name, err)
 	}
 	for k := range c.Headers {
-		switch strings.ToLower(k) {
-		case "authorization", "host", "content-length", "content-type", "via", "connection", "transfer-encoding":
+		if setByConquest(k) {
 			return fmt.Errorf("endpoint %s: header %q is set by Conquest", c.Name, k)
 		}
 	}

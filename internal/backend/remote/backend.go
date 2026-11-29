@@ -95,8 +95,9 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 	onBehalfOf, ok := b.cfg.onBehalfOf(ctx)
 	if !ok {
 		// never log the subject: it is personal data
-		b.log.Warn("run owner can't be named to the endpoint; submitting the task without "+b.cfg.OnBehalfOfHeader,
-			"task_id", task.TaskID, "run_id", task.RunID)
+		// (b.log already names the endpoint)
+		b.log.Warn("run owner can't be named to the endpoint; submitting the task without the header",
+			"header", b.cfg.OnBehalfOfHeader, "task_id", task.TaskID, "run_id", task.RunID)
 	}
 	resp, err := b.do(ctx, http.MethodPost, "/tasks", body, onBehalfOf)
 	if err != nil {

@@ -3,6 +3,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
@@ -69,7 +70,8 @@ func TestOnBehalfOfWithoutOwnerSendsNoHeader(t *testing.T) {
 		b, _ := newTestBackend(t, fake, withOnBehalfOf)
 
 		if err := b.Submit(ctx, newTask()); err != nil {
-			t.Fatalf("%s: submit: %v", name, err)
+			t.Errorf("%s: submit: %v", name, err)
+			continue
 		}
 
 		if _, ok := fake.headers[0]["X-On-Behalf-Of"]; ok {
@@ -107,6 +109,8 @@ func TestOnBehalfOfSkipsSubjectsTheEndpointWouldRefuse(t *testing.T) {
 		"trailing space":      "https://idp/|alice ",
 		"non-ASCII":           "https://idp/|jürgen",
 		"control character":   "https://idp/|ali\tce",
+		"DEL":                 "https://idp/|alice\x7f",
+		"only a space":        "https://idp/| ",
 		"line break":          "https://idp/|alice\r\nX-Evil: 1",
 		"too long":            "https://idp/|" + strings.Repeat("a", 1025),
 		"no issuer separator": "alice",
@@ -117,7 +121,8 @@ func TestOnBehalfOfSkipsSubjectsTheEndpointWouldRefuse(t *testing.T) {
 		b.log = slog.New(slog.NewTextHandler(&logs, nil))
 
 		if err := b.Submit(WithRunOwner(context.Background(), owner), newTask()); err != nil {
-			t.Fatalf("%s: submit: %v", name, err)
+			t.Errorf("%s: submit: %v", name, err)
+			continue
 		}
 
 		if _, ok := fake.headers[0]["X-On-Behalf-Of"]; ok {
@@ -132,18 +137,36 @@ func TestOnBehalfOfSkipsSubjectsTheEndpointWouldRefuse(t *testing.T) {
 	}
 }
 
-// A subject of exactly 1024 bytes is still sent.
-func TestOnBehalfOfSendsSubjectsUpToTheLimit(t *testing.T) {
-	fake := &fakeTES{}
-	b, _ := newTestBackend(t, fake, withOnBehalfOf)
-	sub := strings.Repeat("a", 1024)
+// Subjects at the edges of what proTES accepts are sent verbatim: 1024
+// bytes, inner spaces, the last printable ASCII character.
+func TestOnBehalfOfSendsSubjectsAtTheLimits(t *testing.T) {
+	for name, sub := range map[string]string{
+		"1024 bytes":  strings.Repeat("a", 1024),
+		"inner space": "alice smith",
+		"tilde":       "~alice",
+	} {
+		fake := &fakeTES{}
+		b, _ := newTestBackend(t, fake, withOnBehalfOf)
 
-	if err := b.Submit(WithRunOwner(context.Background(), "https://idp/|"+sub), newTask()); err != nil {
-		t.Fatalf("submit: %v", err)
+		if err := b.Submit(WithRunOwner(context.Background(), "https://idp/|"+sub), newTask()); err != nil {
+			t.Errorf("%s: submit: %v", name, err)
+			continue
+		}
+
+		if got := fake.headers[0].Get("X-On-Behalf-Of"); got != sub {
+			t.Errorf("%s: X-On-Behalf-Of = %q (%d bytes), want %q", name, got, len(got), sub)
+		}
 	}
+}
 
-	if got := fake.headers[0].Get("X-On-Behalf-Of"); got != sub {
-		t.Errorf("X-On-Behalf-Of has %d bytes, want 1024", len(got))
+// The setting is read from the config key on_behalf_of_header.
+func TestOnBehalfOfHeaderConfigKey(t *testing.T) {
+	var cfg EndpointConfig
+	if err := json.Unmarshal([]byte(`{"name":"protes","url":"https://p/v1","on_behalf_of_header":"X-On-Behalf-Of"}`), &cfg); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if cfg.OnBehalfOfHeader != "X-On-Behalf-Of" {
+		t.Errorf("OnBehalfOfHeader = %q", cfg.OnBehalfOfHeader)
 	}
 }
 
@@ -165,6 +188,7 @@ func TestValidateOnBehalfOfHeader(t *testing.T) {
 		"content-type":           {"Content-Type", nil, false},
 		"also a static header":   {"X-On-Behalf-Of", map[string]string{"x-on-behalf-of": "alice"}, false},
 		"other static header ok": {"X-On-Behalf-Of", map[string]string{"X-Site": "eu"}, true},
+		"static Accept":          {"", map[string]string{"Accept": "text/plain"}, false},
 	} {
 		cfg := EndpointConfig{Name: "a", URL: "https://x", OnBehalfOfHeader: tc.header, Headers: tc.headers}
 		err := cfg.Validate()

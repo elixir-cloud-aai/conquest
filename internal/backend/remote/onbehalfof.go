@@ -12,10 +12,21 @@ import (
 // longer users (1024 characters, which are bytes in ASCII).
 const maxSubjectLen = 1024
 
-// onBehalfOfName is an HTTP header name (RFC 9110 token) without "_":
-// servers behind CGI/WSGI-style gateways can't tell "_" from "-" and
-// drop such headers, so proTES refuses them.
+// onBehalfOfName is an HTTP header name (RFC 9110 token) without "_",
+// which the character class leaves out on purpose: servers behind
+// CGI/WSGI-style gateways can't tell "_" from "-" and drop such headers,
+// so proTES refuses them.
 var onBehalfOfName = regexp.MustCompile("^[!#$%&'*+.^`|~0-9A-Za-z-]+$")
+
+// setByConquest reports whether Conquest sets the header itself on
+// requests to endpoints, so that configuration must not set it.
+func setByConquest(name string) bool {
+	switch strings.ToLower(name) {
+	case "authorization", "host", "content-length", "content-type", "via", "connection", "transfer-encoding", "accept":
+		return true
+	}
+	return false
+}
 
 type runOwnerKey struct{}
 
@@ -38,11 +49,10 @@ func (c *EndpointConfig) validateOnBehalfOfHeader() error {
 	if name == "" {
 		return nil
 	}
-	if !onBehalfOfName.MatchString(name) || strings.Contains(name, "_") {
+	if !onBehalfOfName.MatchString(name) {
 		return fmt.Errorf("on_behalf_of_header %q must be an HTTP header name without \"_\"", name)
 	}
-	switch strings.ToLower(name) {
-	case "authorization", "host", "content-length", "content-type", "via", "connection", "transfer-encoding", "accept":
+	if setByConquest(name) {
 		return fmt.Errorf("on_behalf_of_header %q is set by Conquest", name)
 	}
 	for k := range c.Headers {
