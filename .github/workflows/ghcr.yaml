@@ -209,7 +209,8 @@ jobs:
         env:
           IMAGE: ci/${{ matrix.name }}:pr
         run: |
-          docker run --rm --user 12345:0 --entrypoint sh "${IMAGE}" -euxc '
+          # HOME is set as the runner image does: the root task image's is /root
+          docker run --rm --user 12345:0 --env HOME=/home/conquest --entrypoint sh "${IMAGE}" -euxc '
             touch /workspace/x
             mkdir /workspace/d && touch /workspace/d/y
             touch "${HOME}/x"
