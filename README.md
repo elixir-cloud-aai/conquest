@@ -231,6 +231,18 @@ as the image's user. Conquest's own task pods run as
 `CONQUEST_POD_RUN_AS_USER` under `restricted` regardless; the runner image
 stays non-root (UID 1000), like Conquest's other images.
 
+The Snakemake images (runner, task and Snakemake 7 runner) are also ready for
+OpenShift, which starts a container as an arbitrary UID from the namespace's
+range with GID 0, whatever `USER` says (the `restricted-v2` SCC). They keep
+`USER 1000:1000` and give group 0 the owner's permissions (`chmod g=u`) on
+`/workspace`, `/opt/conda` (conda environments and package cache) and the home
+directory (`HOME=/home/conquest`), so any UID in group 0 can write there. CI
+checks it for each of these images (`docker run --user 12345:0 ...`: write to
+those paths, create a conda environment directory, run `conda` and
+`snakemake`). Extending it to a derived image: make what it writes to
+group-writable the same way. The group-0 write access covers all of `/opt/conda` (so that conda can install into it), as the OpenShift pattern does. Merging this changes no deployment that pins
+images by digest.
+
 In both profiles, runner and task pods do not mount a ServiceAccount token.
 Only the server talks to the Kubernetes API, so workflow code never holds
 the Conquest ServiceAccount's rights to create and delete Jobs and PVCs.

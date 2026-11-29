@@ -85,9 +85,20 @@ ENV PYTHONWARNINGS="ignore:pkg_resources is deprecated as an API:UserWarning"
 
 # No executor plugin for SM7 — tasks run locally via --cores N.
 
+# OpenShift runs a container as an arbitrary UID from the namespace's range
+# with GID 0 (root group), whatever USER says. Give group 0 the owner's
+# permissions on everything the image writes to (the group-0 pattern), so
+# that UID works as well as 1000: /workspace, /opt/conda (conda envs and
+# package cache), and the home directory (HOME is set because such a UID
+# has no passwd entry; Snakemake and conda keep caches there). /tmp stays
+# world-writable with the sticky bit.
 RUN useradd -u 1000 -m conquest \
     && mkdir -p /workspace /tmp \
-    && chown -R 1000:1000 /workspace /tmp /opt/conda
+    && chown -R 1000:0 /workspace /opt/conda /home/conquest \
+    && chmod -R g=u /workspace /opt/conda /home/conquest \
+    && chmod 1777 /tmp
+
+ENV HOME=/home/conquest
 
 # --chmod avoids a second 32MB layer duplicating the binary just to set a bit.
 COPY --from=go-builder --chmod=755 /conquest /usr/local/bin/conquest

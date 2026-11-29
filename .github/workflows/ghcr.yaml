@@ -92,17 +92,20 @@ jobs:
             file: docker/wdl-runner/Dockerfile
           - name: conquest-smk-9.17.3-runner
             file: docker/smk-runner/Dockerfile
+            arbitrary_uid: "true"
             target: runner
             build_args: SNAKEMAKE_VERSION=9.17.3
           # The same Dockerfile's last stage: the runner as root, for tasks
           # on remote TES servers (see docker/smk-runner/Dockerfile)
           - name: conquest-smk-9.17.3-task
             file: docker/smk-runner/Dockerfile
+            arbitrary_uid: "true"
             target: task
             cache_scope: conquest-smk-9.17.3-runner
             build_args: SNAKEMAKE_VERSION=9.17.3
           - name: conquest-smk-7.32.4-runner
             file: docker/smk-runner/v7.Dockerfile
+            arbitrary_uid: "true"
             build_args: SNAKEMAKE_VERSION=7.32.4
           # Plugin pins per Nextflow version as in images.yaml (nf-runtime).
           # scan_fail "false": the Nextflow framework jar and the nf-amazon
@@ -197,6 +200,24 @@ jobs:
           # runner's) and writes none, so the two jobs don't race on a scope
           cache-from: type=gha,scope=ghcr-${{ matrix.cache_scope || matrix.name }}
           cache-to: ${{ !matrix.cache_scope && format('type=gha,mode=max,scope=ghcr-{0}', matrix.name) || '' }}
+
+      # OpenShift starts containers as an arbitrary UID with GID 0: the
+      # Snakemake images must write to /workspace, /opt/conda and HOME as
+      # such a UID (see the group-0 pattern in docker/smk-runner)
+      - name: Check arbitrary UID
+        if: matrix.arbitrary_uid == 'true'
+        env:
+          IMAGE: ci/${{ matrix.name }}:pr
+        run: |
+          docker run --rm --user 12345:0 --entrypoint sh "${IMAGE}" -euxc '
+            touch /workspace/x
+            mkdir /workspace/d && touch /workspace/d/y
+            touch "${HOME}/x"
+            touch /opt/conda/x /opt/conda/pkgs/x
+            mkdir -p /opt/conda/envs/arbitrary-uid-check
+            conda info > /dev/null
+            snakemake --version
+          '
 
       - name: Scan image
         uses: elixir-cloud-aai/.github/actions/scan-image@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
