@@ -99,6 +99,9 @@ func TestOnBehalfOfIsOffByDefault(t *testing.T) {
 			}
 		}
 	}
+	if body, _ := json.Marshal(fake.created[0]); strings.Contains(string(body), "user-1") || strings.Contains(string(body), "https://idp/") {
+		t.Errorf("task body carries the owner: %s", body)
+	}
 }
 
 // Subjects proTES refuses (empty, surrounding whitespace, not printable
@@ -137,8 +140,14 @@ func TestOnBehalfOfSkipsSubjectsTheEndpointWouldRefuse(t *testing.T) {
 		if !strings.Contains(logs.String(), "run_id=r1") {
 			t.Errorf("%s: no warning naming the run: %s", name, logs.String())
 		}
-		if strings.Contains(logs.String(), "alice") || strings.Contains(logs.String(), "jürgen") {
-			t.Errorf("%s: warning discloses the subject: %s", name, logs.String())
+		subject := owner
+		if _, after, found := strings.Cut(owner, "|"); found {
+			subject = after
+		}
+		for _, leak := range []string{strings.TrimSpace(subject), "alice", "jürgen"} {
+			if leak != "" && strings.Contains(logs.String(), leak) {
+				t.Errorf("%s: warning discloses the subject: %s", name, logs.String())
+			}
 		}
 	}
 }
