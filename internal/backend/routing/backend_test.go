@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -21,10 +23,12 @@ type fakeBackend struct {
 	submitted []string
 	refreshed []string
 	cancelled []string
+	owners    []string // run owner in each Submit's context
 }
 
-func (f *fakeBackend) Submit(_ context.Context, task *domain.Task) error {
+func (f *fakeBackend) Submit(ctx context.Context, task *domain.Task) error {
 	f.submitted = append(f.submitted, task.TaskID)
+	f.owners = append(f.owners, remote.RunOwnerFromContext(ctx))
 	if f.submitErr != nil {
 		return f.submitErr
 	}
@@ -206,6 +210,55 @@ func TestUnknownRunRoutesWithoutRunDetails(t *testing.T) {
 	// no engine, so the nextflow rule doesn't match
 	if len(local.submitted) != 1 {
 		t.Fatalf("local submissions = %d", len(local.submitted))
+	}
+}
+
+// Submit passes the run's owner to the backend, for endpoints that name it
+// (remote on_behalf_of_header); runs without an owner pass none.
+func TestSubmitPassesTheRunOwner(t *testing.T) {
+	for _, owner := range []string{"https://idp/|alice", ""} {
+		b, _, _, tesk := setup(t, map[string]string{DataClassTag: "public"})
+		b.runs.(fakeRuns)["r1"].Owner = owner
+
+		if err := b.Submit(context.Background(), taskWith(nfTask)); err != nil {
+			t.Fatalf("submit: %v", err)
+		}
+
+		if len(tesk.owners) != 1 || tesk.owners[0] != owner {
+			t.Errorf("owner %q: backend saw %q", owner, tesk.owners)
+		}
+	}
+}
+
+// End to end through a real remote backend: after the first candidate
+// refuses, the endpoint that takes the task gets the run owner's subject
+// in its on_behalf_of_header on POST /tasks.
+func TestSubmitNamesTheRunOwnerToARemoteEndpoint(t *testing.T) {
+	var got []http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Clone())
+		_, _ = io.WriteString(w, `{"id":"remote-1"}`)
+	}))
+	t.Cleanup(srv.Close)
+	ep := remote.EndpointConfig{Name: "funnel-a", URL: srv.URL + "/v1", OnBehalfOfHeader: "X-On-Behalf-Of", OnBehalfOfIssuer: "https://idp/"}
+	if err := ep.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	b, _, _, tesk := setup(t, map[string]string{DataClassTag: "public"})
+	tesk.submitErr = &remote.SubmitError{Endpoint: "tesk-b", Refused: true, Err: errors.New("HTTP 503")}
+	b.remotes["funnel-a"] = remote.New(ep, "conquest-test", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	b.runs.(fakeRuns)["r1"].Owner = "https://idp/|alice"
+	task := taskWith(nfTask)
+
+	if err := b.Submit(context.Background(), task); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+
+	if task.BackendName != "funnel-a" || len(got) != 1 {
+		t.Fatalf("task = %+v, requests = %d", task, len(got))
+	}
+	if v := got[0].Get("X-On-Behalf-Of"); v != "alice" {
+		t.Errorf("X-On-Behalf-Of = %q, want alice", v)
 	}
 }
 

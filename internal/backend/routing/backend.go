@@ -75,6 +75,8 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 	if err != nil {
 		return err
 	}
+	// for endpoints that name the user a task is for (on_behalf_of_header)
+	ctx = remote.WithRunOwner(ctx, run.Owner)
 
 	for _, name := range rec.Candidates {
 		target := b.local
@@ -161,6 +163,7 @@ func (b *Backend) runInfo(ctx context.Context, runID string) runInfo {
 		return info
 	}
 	info.Engine = run.WorkflowEngine
+	info.Owner = run.Owner
 	// as runbucket.Access: runs without a run root (stub runs of standalone
 	// TES tasks) are in Conquest's bucket; an unreadable one keeps tasks
 	// local, where the gateway would refuse them anyway
