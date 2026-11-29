@@ -1,0 +1,90 @@
+package remote
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+)
+
+// maxSubjectLen is the longest subject a gateway is sent: proTES refuses
+// longer users (1024 characters, which are bytes in ASCII).
+const maxSubjectLen = 1024
+
+// onBehalfOfName is an HTTP header name (RFC 9110 token) without "_":
+// servers behind CGI/WSGI-style gateways can't tell "_" from "-" and
+// drop such headers, so proTES refuses them.
+var onBehalfOfName = regexp.MustCompile("^[!#$%&'*+.^`|~0-9A-Za-z-]+$")
+
+type runOwnerKey struct{}
+
+// WithRunOwner returns a copy of ctx that carries the owner of the run a
+// task belongs to ("<issuer>|<subject>", see package ownership), for
+// endpoints with OnBehalfOfHeader. It does not scope repository reads, as
+// an ownership context does.
+func WithRunOwner(ctx context.Context, owner string) context.Context {
+	return context.WithValue(ctx, runOwnerKey{}, owner)
+}
+
+// RunOwnerFromContext returns the run owner set by WithRunOwner, or "".
+func RunOwnerFromContext(ctx context.Context) string {
+	owner, _ := ctx.Value(runOwnerKey{}).(string)
+	return owner
+}
+
+func (c *EndpointConfig) validateOnBehalfOfHeader() error {
+	name := c.OnBehalfOfHeader
+	if name == "" {
+		return nil
+	}
+	if !onBehalfOfName.MatchString(name) || strings.Contains(name, "_") {
+		return fmt.Errorf("on_behalf_of_header %q must be an HTTP header name without \"_\"", name)
+	}
+	switch strings.ToLower(name) {
+	case "authorization", "host", "content-length", "content-type", "via", "connection", "transfer-encoding", "accept":
+		return fmt.Errorf("on_behalf_of_header %q is set by Conquest", name)
+	}
+	for k := range c.Headers {
+		if strings.EqualFold(k, name) {
+			return fmt.Errorf("on_behalf_of_header %q is also in headers", name)
+		}
+	}
+	return nil
+}
+
+// onBehalfOf returns the header that names the run owner on task
+// creation, or nil if the endpoint doesn't name owners or the context
+// carries none. ok is false if there is an owner that can't be named.
+func (c *EndpointConfig) onBehalfOf(ctx context.Context) (header http.Header, ok bool) {
+	owner := RunOwnerFromContext(ctx)
+	if c.OnBehalfOfHeader == "" || owner == "" {
+		return nil, true
+	}
+	subject, valid := ownerSubject(owner)
+	if !valid {
+		return nil, false
+	}
+	header = http.Header{}
+	header.Set(c.OnBehalfOfHeader, subject)
+	return header, true
+}
+
+// ownerSubject returns the subject of an owner "<issuer>|<subject>": the
+// part after the first "|" (issuers are URLs, which have no "|"; subjects
+// may have one). valid is false for subjects a gateway would refuse:
+// empty, over maxSubjectLen bytes, with characters other than printable
+// ASCII, or with surrounding spaces.
+func ownerSubject(owner string) (subject string, valid bool) {
+	_, subject, found := strings.Cut(owner, "|")
+	if !found || subject == "" || len(subject) > maxSubjectLen ||
+		subject[0] == ' ' || subject[len(subject)-1] == ' ' {
+		return "", false
+	}
+	for i := 0; i < len(subject); i++ {
+		if subject[i] < 0x20 || subject[i] > 0x7e {
+			return "", false
+		}
+	}
+	return subject, true
+}

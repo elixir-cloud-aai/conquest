@@ -57,6 +57,9 @@ type runInfo struct {
 	// NoBucket says why the run's bucket is unknown (the run can't be read,
 	// or its run root names no bucket); if set, the run's tasks stay local.
 	NoBucket string
+	// Owner of the run (package ownership), "" for runs without one;
+	// passed to the backends for endpoints that name it.
+	Owner string
 }
 
 // taskRequest is the part of a stored TES request routing looks at.

@@ -21,10 +21,12 @@ type fakeBackend struct {
 	submitted []string
 	refreshed []string
 	cancelled []string
+	owners    []string // run owner in each Submit's context
 }
 
-func (f *fakeBackend) Submit(_ context.Context, task *domain.Task) error {
+func (f *fakeBackend) Submit(ctx context.Context, task *domain.Task) error {
 	f.submitted = append(f.submitted, task.TaskID)
+	f.owners = append(f.owners, remote.RunOwnerFromContext(ctx))
 	if f.submitErr != nil {
 		return f.submitErr
 	}
@@ -206,6 +208,23 @@ func TestUnknownRunRoutesWithoutRunDetails(t *testing.T) {
 	// no engine, so the nextflow rule doesn't match
 	if len(local.submitted) != 1 {
 		t.Fatalf("local submissions = %d", len(local.submitted))
+	}
+}
+
+// Submit passes the run's owner to the backend, for endpoints that name it
+// (remote on_behalf_of_header); runs without an owner pass none.
+func TestSubmitPassesTheRunOwner(t *testing.T) {
+	for _, owner := range []string{"https://idp/|alice", ""} {
+		b, _, _, tesk := setup(t, map[string]string{DataClassTag: "public"})
+		b.runs.(fakeRuns)["r1"].Owner = owner
+
+		if err := b.Submit(context.Background(), taskWith(nfTask)); err != nil {
+			t.Fatalf("submit: %v", err)
+		}
+
+		if len(tesk.owners) != 1 || tesk.owners[0] != owner {
+			t.Errorf("owner %q: backend saw %q", owner, tesk.owners)
+		}
 	}
 }
 

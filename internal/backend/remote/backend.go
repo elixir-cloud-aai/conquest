@@ -92,7 +92,13 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 	if err != nil {
 		return &SubmitError{Endpoint: b.cfg.Name, Refused: true, Err: err}
 	}
-	resp, err := b.do(ctx, http.MethodPost, "/tasks", body)
+	onBehalfOf, ok := b.cfg.onBehalfOf(ctx)
+	if !ok {
+		// never log the subject: it is personal data
+		b.log.Warn("run owner can't be named to the endpoint; submitting the task without "+b.cfg.OnBehalfOfHeader,
+			"task_id", task.TaskID, "run_id", task.RunID)
+	}
+	resp, err := b.do(ctx, http.MethodPost, "/tasks", body, onBehalfOf)
 	if err != nil {
 		return &SubmitError{Endpoint: b.cfg.Name, Refused: refusedBeforeSending(err), Err: err}
 	}
@@ -158,7 +164,7 @@ func (b *Backend) Cancel(ctx context.Context, task *domain.Task) error {
 	if task.BackendRef == "" {
 		return nil
 	}
-	resp, err := b.do(ctx, http.MethodPost, "/tasks/"+url.PathEscape(task.BackendRef)+":cancel", []byte("{}"))
+	resp, err := b.do(ctx, http.MethodPost, "/tasks/"+url.PathEscape(task.BackendRef)+":cancel", []byte("{}"), nil)
 	if err != nil {
 		return fmt.Errorf("cancel on endpoint %s: %w", b.cfg.Name, err)
 	}
@@ -272,7 +278,7 @@ func (t *remoteTask) systemLogs() []string {
 }
 
 func (b *Backend) getTask(ctx context.Context, id, view string) (*remoteTask, int, error) {
-	resp, err := b.do(ctx, http.MethodGet, "/tasks/"+url.PathEscape(id)+"?view="+view, nil)
+	resp, err := b.do(ctx, http.MethodGet, "/tasks/"+url.PathEscape(id)+"?view="+view, nil, nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -294,7 +300,9 @@ type response struct {
 	body   []byte
 }
 
-func (b *Backend) do(ctx context.Context, method, path string, body []byte) (*response, error) {
+// do sends one request with the endpoint's headers, plus extra (headers of
+// this request only, e.g. OnBehalfOfHeader on task creation).
+func (b *Backend) do(ctx context.Context, method, path string, body []byte, extra http.Header) (*response, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -305,6 +313,9 @@ func (b *Backend) do(ctx context.Context, method, path string, body []byte) (*re
 	}
 	for k, v := range b.cfg.Headers {
 		req.Header.Set(k, v)
+	}
+	for k, v := range extra {
+		req.Header[k] = v
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

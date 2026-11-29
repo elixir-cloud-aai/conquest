@@ -74,9 +74,19 @@ type EndpointConfig struct {
 	// Tags are added to every task sent to the endpoint, e.g. a proTES
 	// `gateway.backends` choice.
 	Tags map[string]string `json:"tags,omitempty"`
-	// Headers are added to every request to the endpoint, e.g. an
-	// on-behalf-of header a gateway expects. Not for credentials: use Auth.
+	// Headers are added to every request to the endpoint, e.g. a site
+	// header a gateway expects. Not for credentials: use Auth; not for the
+	// run's user: use OnBehalfOfHeader.
 	Headers map[string]string `json:"headers,omitempty"`
+	// OnBehalfOfHeader names the header in which task creation (POST
+	// /tasks, no other request) names the user a task is for: the subject
+	// of the run's owner (the part of "<issuer>|<subject>" after the
+	// first "|"), sent verbatim. For gateways that let Conquest act for
+	// users, e.g. proTES' custom.controllers.post_task.on_behalf_of_header
+	// (X-On-Behalf-Of). Runs without an owner, and subjects the gateway
+	// would refuse (not printable ASCII, surrounding spaces, over 1024
+	// bytes), send no header. Empty (default): off.
+	OnBehalfOfHeader string `json:"on_behalf_of_header,omitempty"`
 	// DataClasses lists the run data classes (run tag conquest.data_class)
 	// whose tasks may go to this endpoint. Empty: none may.
 	DataClasses []string `json:"data_classes,omitempty"`
@@ -176,6 +186,9 @@ func (c *EndpointConfig) Validate() error {
 		case "authorization", "host", "content-length", "content-type", "via", "connection", "transfer-encoding":
 			return fmt.Errorf("endpoint %s: header %q is set by Conquest", c.Name, k)
 		}
+	}
+	if err := c.validateOnBehalfOfHeader(); err != nil {
+		return fmt.Errorf("endpoint %s: %w", c.Name, err)
 	}
 	if c.RequestTimeout.Duration <= 0 {
 		c.RequestTimeout.Duration = 30 * time.Second

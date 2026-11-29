@@ -1,0 +1,189 @@
+package remote
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+)
+
+const testOwner = "https://login.example.org/oidc/|user-1@example.org"
+
+func withOnBehalfOf(c *EndpointConfig) { c.OnBehalfOfHeader = "X-On-Behalf-Of" }
+
+// With the setting on, POST /tasks names the run owner's subject, and no
+// other request does.
+func TestOnBehalfOfHeaderNamesTheRunOwnerOnCreateOnly(t *testing.T) {
+	fake := &fakeTES{state: "RUNNING"}
+	b, _ := newTestBackend(t, fake, withOnBehalfOf)
+	ctx := WithRunOwner(context.Background(), testOwner)
+	task := newTask()
+
+	if err := b.Submit(ctx, task); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if _, err := b.Refresh(ctx, task); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if err := b.Cancel(ctx, task); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+
+	if len(fake.headers) != 3 {
+		t.Fatalf("requests = %d, want 3", len(fake.headers))
+	}
+	if got := fake.headers[0].Values("X-On-Behalf-Of"); len(got) != 1 || got[0] != "user-1@example.org" {
+		t.Errorf("POST /tasks X-On-Behalf-Of = %q, want [user-1@example.org]", got)
+	}
+	for i, h := range fake.headers[1:] {
+		if v := h.Get("X-On-Behalf-Of"); v != "" {
+			t.Errorf("request %d after create sent X-On-Behalf-Of %q", i+2, v)
+		}
+	}
+}
+
+// The subject is everything after the first "|": subjects may contain "|"
+// (e.g. "auth0|123"), issuer URLs can't.
+func TestOnBehalfOfKeepsBarsInTheSubject(t *testing.T) {
+	fake := &fakeTES{}
+	b, _ := newTestBackend(t, fake, withOnBehalfOf)
+
+	if err := b.Submit(WithRunOwner(context.Background(), "https://idp.example.org/|auth0|123"), newTask()); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+
+	if got := fake.headers[0].Get("X-On-Behalf-Of"); got != "auth0|123" {
+		t.Errorf("X-On-Behalf-Of = %q, want auth0|123", got)
+	}
+}
+
+// Runs without an owner (authentication off, or created before it) send
+// no header.
+func TestOnBehalfOfWithoutOwnerSendsNoHeader(t *testing.T) {
+	for name, ctx := range map[string]context.Context{
+		"no owner":    context.Background(),
+		"empty owner": WithRunOwner(context.Background(), ""),
+	} {
+		fake := &fakeTES{}
+		b, _ := newTestBackend(t, fake, withOnBehalfOf)
+
+		if err := b.Submit(ctx, newTask()); err != nil {
+			t.Fatalf("%s: submit: %v", name, err)
+		}
+
+		if _, ok := fake.headers[0]["X-On-Behalf-Of"]; ok {
+			t.Errorf("%s: X-On-Behalf-Of sent: %q", name, fake.headers[0].Get("X-On-Behalf-Of"))
+		}
+	}
+}
+
+// Off by default: the owner is never sent.
+func TestOnBehalfOfIsOffByDefault(t *testing.T) {
+	fake := &fakeTES{}
+	b, _ := newTestBackend(t, fake, nil)
+
+	if err := b.Submit(WithRunOwner(context.Background(), testOwner), newTask()); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+
+	for name, values := range fake.headers[0] {
+		for _, v := range values {
+			if strings.Contains(v, "user-1") {
+				t.Errorf("header %s carries the owner: %q", name, v)
+			}
+		}
+	}
+}
+
+// Subjects proTES refuses (empty, surrounding whitespace, not printable
+// ASCII, over 1024 bytes) and owners without an issuer are not sent; the
+// task is submitted without the header, and a warning names the run but not
+// the subject.
+func TestOnBehalfOfSkipsSubjectsTheEndpointWouldRefuse(t *testing.T) {
+	for name, owner := range map[string]string{
+		"empty subject":       "https://idp/|",
+		"leading space":       "https://idp/| alice",
+		"trailing space":      "https://idp/|alice ",
+		"non-ASCII":           "https://idp/|jürgen",
+		"control character":   "https://idp/|ali\tce",
+		"line break":          "https://idp/|alice\r\nX-Evil: 1",
+		"too long":            "https://idp/|" + strings.Repeat("a", 1025),
+		"no issuer separator": "alice",
+	} {
+		fake := &fakeTES{}
+		var logs bytes.Buffer
+		b, _ := newTestBackend(t, fake, withOnBehalfOf)
+		b.log = slog.New(slog.NewTextHandler(&logs, nil))
+
+		if err := b.Submit(WithRunOwner(context.Background(), owner), newTask()); err != nil {
+			t.Fatalf("%s: submit: %v", name, err)
+		}
+
+		if _, ok := fake.headers[0]["X-On-Behalf-Of"]; ok {
+			t.Errorf("%s: X-On-Behalf-Of sent: %q", name, fake.headers[0].Get("X-On-Behalf-Of"))
+		}
+		if !strings.Contains(logs.String(), "run_id=r1") {
+			t.Errorf("%s: no warning naming the run: %s", name, logs.String())
+		}
+		if strings.Contains(logs.String(), "alice") || strings.Contains(logs.String(), "jürgen") {
+			t.Errorf("%s: warning discloses the subject: %s", name, logs.String())
+		}
+	}
+}
+
+// A subject of exactly 1024 bytes is still sent.
+func TestOnBehalfOfSendsSubjectsUpToTheLimit(t *testing.T) {
+	fake := &fakeTES{}
+	b, _ := newTestBackend(t, fake, withOnBehalfOf)
+	sub := strings.Repeat("a", 1024)
+
+	if err := b.Submit(WithRunOwner(context.Background(), "https://idp/|"+sub), newTask()); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+
+	if got := fake.headers[0].Get("X-On-Behalf-Of"); got != sub {
+		t.Errorf("X-On-Behalf-Of has %d bytes, want 1024", len(got))
+	}
+}
+
+func TestValidateOnBehalfOfHeader(t *testing.T) {
+	for name, tc := range map[string]struct {
+		header  string
+		headers map[string]string
+		ok      bool
+	}{
+		"off":                    {"", nil, true},
+		"X-On-Behalf-Of":         {"X-On-Behalf-Of", nil, true},
+		"underscore":             {"X_On_Behalf_Of", nil, false},
+		"space":                  {"X On", nil, false},
+		"colon":                  {"X-On:", nil, false},
+		"non-ASCII":              {"X-Für", nil, false},
+		"authorization":          {"authorization", nil, false},
+		"via":                    {"Via", nil, false},
+		"accept":                 {"Accept", nil, false},
+		"content-type":           {"Content-Type", nil, false},
+		"also a static header":   {"X-On-Behalf-Of", map[string]string{"x-on-behalf-of": "alice"}, false},
+		"other static header ok": {"X-On-Behalf-Of", map[string]string{"X-Site": "eu"}, true},
+	} {
+		cfg := EndpointConfig{Name: "a", URL: "https://x", OnBehalfOfHeader: tc.header, Headers: tc.headers}
+		err := cfg.Validate()
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok=%v", name, err, tc.ok)
+		}
+	}
+}
+
+// The header name is sent in canonical form, however it is configured.
+func TestOnBehalfOfHeaderNameIsCaseInsensitive(t *testing.T) {
+	fake := &fakeTES{}
+	b, _ := newTestBackend(t, fake, func(c *EndpointConfig) { c.OnBehalfOfHeader = "x-on-behalf-of" })
+
+	if err := b.Submit(WithRunOwner(context.Background(), testOwner), newTask()); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+
+	if got := fake.headers[0].Get("X-On-Behalf-Of"); got != "user-1@example.org" {
+		t.Errorf("X-On-Behalf-Of = %q", got)
+	}
+}
