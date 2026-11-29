@@ -94,4 +94,5 @@ ENTRYPOINT ["/usr/local/bin/conquest"]
 # restricted profile, which sets the UID itself; the runner stays non-root.
 FROM runner AS task
 USER 0:0
-ENV HOME=/root
+# HOME stays the runner's (/home/conquest, group-0 writable), so the task
+# image also works as an arbitrary UID.
