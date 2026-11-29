@@ -186,6 +186,7 @@ func TestValidateOnBehalfOfHeader(t *testing.T) {
 		"header without issuer":  {"X-On-Behalf-Of", nil, false, "-"},
 		"issuer without header":  {"", nil, false, "https://idp/"},
 		"issuer with bar":        {"X-On-Behalf-Of", nil, false, "https://idp/|x"},
+		"issuer with space":      {"X-On-Behalf-Of", nil, false, "https://idp/ "},
 		"off":                    {"", nil, true, ""},
 		"X-On-Behalf-Of":         {"X-On-Behalf-Of", nil, true, ""},
 		"underscore":             {"X_On_Behalf_Of", nil, false, ""},

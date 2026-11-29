@@ -19,7 +19,8 @@ const maxSubjectLen = 1024
 var onBehalfOfName = regexp.MustCompile("^[!#$%&'*+.^`|~0-9A-Za-z-]+$")
 
 // setByConquest reports whether Conquest sets the header itself on
-// requests to endpoints, so that configuration must not set it.
+// requests to endpoints, so that configuration must not set it (do
+// overwrites Accept, Content-Type, Via and Authorization).
 func setByConquest(name string) bool {
 	switch strings.ToLower(name) {
 	case "authorization", "host", "content-length", "content-type", "via", "connection", "transfer-encoding", "accept":
@@ -52,8 +53,9 @@ func (c *EndpointConfig) validateOnBehalfOfHeader() error {
 		}
 		return nil
 	}
-	if c.OnBehalfOfIssuer == "" || strings.Contains(c.OnBehalfOfIssuer, "|") {
-		return fmt.Errorf("on_behalf_of_header needs on_behalf_of_issuer: the issuer whose subjects the endpoint takes, without \"|\"")
+	if c.OnBehalfOfIssuer == "" || strings.Contains(c.OnBehalfOfIssuer, "|") ||
+		strings.TrimSpace(c.OnBehalfOfIssuer) != c.OnBehalfOfIssuer {
+		return fmt.Errorf("on_behalf_of_header needs on_behalf_of_issuer: the issuer whose subjects the endpoint takes, without \"|\" or surrounding spaces")
 	}
 	if !onBehalfOfName.MatchString(name) {
 		return fmt.Errorf("on_behalf_of_header %q must be an HTTP header name without \"_\"", name)

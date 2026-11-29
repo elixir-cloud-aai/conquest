@@ -315,8 +315,11 @@ func (b *Backend) do(ctx context.Context, method, path string, body []byte, extr
 	for k, v := range b.cfg.Headers {
 		req.Header.Set(k, v)
 	}
-	for k, v := range extra {
-		req.Header[k] = v
+	for k, vs := range extra {
+		req.Header.Del(k)
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
