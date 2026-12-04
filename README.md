@@ -231,6 +231,15 @@ as the image's user. Conquest's own task pods run as
 `CONQUEST_POD_RUN_AS_USER` under `restricted` regardless; the runner image
 stays non-root (UID 1000), like Conquest's other images.
 
+Set `CONQUEST_SNAKEMAKE_TASK_IMAGE` (chart: `conquest.snakemakeTaskImage`,
+the default) and any `CONQUEST_SNAKEMAKE_TASK_IMAGES` entry to a task image,
+never to the runner image: as UID 1000, a Snakemake task fails with
+`EXECUTOR_ERROR` on remote TES servers that stage its files as root and give
+it no group-writable volume, while it works on Conquest's own pods and on
+other servers, so runs routed across several servers fail only now and then. Without a task image, Conquest falls back to the
+runner image. Snakemake 7 runs every job in its runner pod and needs no task
+image.
+
 The Snakemake images (runner, task and Snakemake 7 runner) are also ready for
 OpenShift, which starts a container as an arbitrary UID from the namespace's
 range with GID 0, whatever `USER` says (the `restricted-v2` SCC). They keep
@@ -933,7 +942,8 @@ notice.
   per-run buckets, see Run buckets).
 - Executor images pullable from there (Conquest's Snakemake task image too).
 - Files staged so the executor's image user can write next to them:
-  Conquest's Snakemake task image runs as UID 1000.
+  Conquest's Snakemake task image runs as root for that reason (see Pod
+  Security); its runner image (UID 1000) fails as a task image there.
 
 Verified on 2026-11-06 with Funnel develop `a3be3b20` and TESK 1.1.0 /
 tesk-core v0.10.6: `nextflow-io/hello` and `snakemake-hello-world` on each

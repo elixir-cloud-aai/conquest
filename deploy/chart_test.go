@@ -323,3 +323,46 @@ func TestChart_OBCRunBucketsRefusals(t *testing.T) {
 		})
 	}
 }
+
+// repository strips the tag and digest from an image reference.
+func repository(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		ref = ref[:i]
+	}
+	return ref
+}
+
+// Remote TES servers stage task files as their own user (often root), so
+// Snakemake tasks need the root task image, not the UID 1000 runner image
+// (elixir-cloud-aai/generic-issues#196).
+func TestChart_SnakemakeTasksUseTheTaskImage(t *testing.T) {
+	env := serverEnv(t, mustRender(t))
+	runner, task := env["CONQUEST_SNAKEMAKE_RUNNER_IMAGE"], env["CONQUEST_SNAKEMAKE_TASK_IMAGE"]
+	if runner == "" || task == "" {
+		t.Fatalf("runner image %q, task image %q: want both set", runner, task)
+	}
+	if repository(task) == repository(runner) {
+		t.Errorf("task image %q is the runner image %q", task, runner)
+	}
+	if !strings.HasSuffix(repository(task), "-task") {
+		t.Errorf("task image %q is not a -task image", task)
+	}
+	// Per-version task images: none may be that version's runner image.
+	var runners, tasks map[string]string
+	if raw := env["CONQUEST_SNAKEMAKE_RUNNER_IMAGES"]; raw != "" {
+		if err := yaml.Unmarshal([]byte(raw), &runners); err != nil {
+			t.Fatalf("parse CONQUEST_SNAKEMAKE_RUNNER_IMAGES: %v", err)
+		}
+	}
+	if raw := env["CONQUEST_SNAKEMAKE_TASK_IMAGES"]; raw != "" {
+		if err := yaml.Unmarshal([]byte(raw), &tasks); err != nil {
+			t.Fatalf("parse CONQUEST_SNAKEMAKE_TASK_IMAGES: %v", err)
+		}
+	}
+	for version, image := range tasks {
+		if r, ok := runners[version]; ok && repository(image) == repository(r) {
+			t.Errorf("task image of Snakemake %s %q is its runner image", version, image)
+		}
+	}
+}
