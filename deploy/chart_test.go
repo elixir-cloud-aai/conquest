@@ -348,21 +348,9 @@ func TestChart_SnakemakeTasksUseTheTaskImage(t *testing.T) {
 	if !strings.HasSuffix(repository(task), "-task") {
 		t.Errorf("task image %q is not a -task image", task)
 	}
-	// Per-version task images: none may be that version's runner image.
-	var runners, tasks map[string]string
-	if raw := env["CONQUEST_SNAKEMAKE_RUNNER_IMAGES"]; raw != "" {
-		if err := yaml.Unmarshal([]byte(raw), &runners); err != nil {
-			t.Fatalf("parse CONQUEST_SNAKEMAKE_RUNNER_IMAGES: %v", err)
-		}
-	}
-	if raw := env["CONQUEST_SNAKEMAKE_TASK_IMAGES"]; raw != "" {
-		if err := yaml.Unmarshal([]byte(raw), &tasks); err != nil {
-			t.Fatalf("parse CONQUEST_SNAKEMAKE_TASK_IMAGES: %v", err)
-		}
-	}
-	for version, image := range tasks {
-		if r, ok := runners[version]; ok && repository(image) == repository(r) {
-			t.Errorf("task image of Snakemake %s %q is its runner image", version, image)
-		}
+	// Per-version task images (CONQUEST_SNAKEMAKE_TASK_IMAGES): no default
+	// entry may name a runner image.
+	if v := env["CONQUEST_SNAKEMAKE_TASK_IMAGES"]; strings.Contains(v, "-runner") {
+		t.Errorf("CONQUEST_SNAKEMAKE_TASK_IMAGES = %s names a runner image", v)
 	}
 }

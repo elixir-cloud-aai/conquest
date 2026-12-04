@@ -236,9 +236,9 @@ the default) and any `CONQUEST_SNAKEMAKE_TASK_IMAGES` entry to a task image,
 never to the runner image: as UID 1000, a Snakemake task fails with
 `EXECUTOR_ERROR` on remote TES servers that stage its files as root and give
 it no group-writable volume, while it works on Conquest's own pods and on
-other servers, so runs routed across several servers fail only now and then. Without a task image, Conquest falls back to the
-runner image. Snakemake 7 runs every job in its runner pod and needs no task
-image.
+other servers, so runs routed across several servers fail only now and
+then. Without a task image, Conquest falls back to the runner image.
+Snakemake 7 runs every job in its runner pod and needs no task image.
 
 The Snakemake images (runner, task and Snakemake 7 runner) are also ready for
 OpenShift, which starts a container as an arbitrary UID from the namespace's
