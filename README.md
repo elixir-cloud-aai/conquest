@@ -1109,6 +1109,8 @@ No config files.
 | `CONQUEST_RUNNER_IMAGE`             | —                    | Default Nextflow runner image     |
 | `CONQUEST_WDL_RUNNER_IMAGE`         | —                    | Default WDL runner image          |
 | `CONQUEST_SNAKEMAKE_RUNNER_IMAGE`   | —                    | Default Snakemake runner image    |
+| `CONQUEST_SNAKEMAKE_TASK_IMAGE`     | — (runner image)     | Default Snakemake task image, never the runner image (chart `conquest.snakemakeTaskImage`; see Pod Security) |
+| `CONQUEST_SNAKEMAKE_TASK_IMAGES`    | —                    | Task images per Snakemake version, JSON (chart `conquest.snakemakeTaskImages`) |
 
 See [`internal/config/config.go`](internal/config/config.go) for the full list.
 
@@ -1270,6 +1272,49 @@ and nf-amazon plugin bundle Java libraries with such findings.
 Accepted findings are listed with reasons in `.trivyignore.yaml`.
 GHCR has `sha-*` tags only (no `latest` or version tags yet).
 The workflow's header shows how to verify them.
+
+### Chart default images
+
+The chart's default images are upstream's Docker Hub images
+(`docker.io/anurag1201/*`), all pinned to one upstream commit. They hold
+upstream's code only, not this repository's own changes (token
+authentication, run owners, storage isolation and run buckets, runner
+callback tokens, run retention, CORS, service info): with the default
+images, the server ignores those settings, `auth.enabled` included. For
+them, set every image to this repository's GHCR images, pinned by digest.
+
+Upgrading from the chart's earlier defaults (`sha-d618619`) to
+`sha-3147d10`, which adds the Snakemake task image:
+
+- **Two database migrations**, run by the chart's `migrate` init container
+  before the new server starts: `000007_task_routing` adds `tasks.backend_name`
+  (default `''`) and `tasks.route`; `000008_task_dispatch` adds
+  `tasks.dispatch_attempts` (default `0`), `dispatch_not_before`,
+  `dispatch_lease_until` and the partial index `idx_tasks_undispatched`. They
+  only add columns and an index, so existing rows need no backfill; the index
+  is built without `CONCURRENTLY`, which blocks writes to `tasks` while it
+  builds (moments on small tables).
+- **Asynchronous task dispatch, on by default** (see Task dispatch): creating
+  a TES task now stores it `QUEUED` and answers at once, and a background
+  dispatcher submits it. A submission that fails now surfaces as the task's
+  `SYSTEM_ERROR` (after up to `CONQUEST_DISPATCH_MAX_ATTEMPTS` retries, about
+  15 minutes) instead of an error on the create request.
+  `conquest.env.CONQUEST_ASYNC_DISPATCH: "false"` restores submitting before
+  answering. A rolling update needs no step: old pods leave the tasks that new
+  pods queue alone, and the new pods submit them.
+- **Other behaviour**: task memory is floored at 128 MiB
+  (`CONQUEST_TASK_MIN_RAM_GB`, `0` restores no floor); a task that ends in
+  `SYSTEM_ERROR` (e.g. its image can't be pulled) has its Job deleted at
+  once, so its pod is no longer there to inspect; tasks whose outputs never
+  reach S3 fail; per-task routing to remote TES endpoints and the storage
+  gateway come along but stay off until configured.
+- **Rolling back** to `sha-d618619`: first stop task creation and let the
+  queue drain (or set `CONQUEST_ASYNC_DISPATCH: "false"` and wait until no task
+  is `QUEUED` without a backend), since the old server has no dispatcher and
+  leaves such tasks `QUEUED` for good. Then run the two down migrations
+  (`migrate -path /migrations -database <DSN> down 2` with the new server
+  image): the old image's `migrate` init container doesn't know version 8 and
+  fails otherwise.
 
 ## Design Decisions
 
