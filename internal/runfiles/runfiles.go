@@ -24,8 +24,11 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/anuragxxd/conquest/internal/domain"
+	"github.com/anuragxxd/conquest/internal/ownership"
 	"github.com/anuragxxd/conquest/internal/repository/pg"
 	"github.com/anuragxxd/conquest/internal/runbucket"
 	"github.com/anuragxxd/conquest/internal/storage"
@@ -48,6 +51,10 @@ const DefaultExpiry = 5 * time.Minute
 
 // MaxExpiry caps Config.Expiry: a presigned URL can't be revoked.
 const MaxExpiry = time.Hour
+
+// DefaultStorageTimeout bounds the object store calls of one request, so a
+// stalled store answers 502 instead of holding the request.
+const DefaultStorageTimeout = 30 * time.Second
 
 // prefixes are the top-level directories below a run's root that are
 // served.
@@ -76,6 +83,9 @@ type Config struct {
 	BaseURL string
 	// Expiry bounds each presigned URL; zero: DefaultExpiry.
 	Expiry time.Duration
+	// StorageTimeout bounds the object store calls of one request; zero:
+	// DefaultStorageTimeout.
+	StorageTimeout time.Duration
 }
 
 // Server serves runs' files.
@@ -99,11 +109,14 @@ func New(cfg Config, runs Runs, objects Objects, log *slog.Logger) (*Server, err
 			return nil, fmt.Errorf("run files: base URL %q: want http(s)://host[/path]", cfg.BaseURL)
 		}
 	}
-	if cfg.Expiry > MaxExpiry {
-		return nil, fmt.Errorf("run files: expiry %s above %s", cfg.Expiry, MaxExpiry)
+	if cfg.Expiry < 0 || cfg.Expiry > MaxExpiry {
+		return nil, fmt.Errorf("run files: expiry %s not in 0..%s", cfg.Expiry, MaxExpiry)
 	}
-	if cfg.Expiry <= 0 {
+	if cfg.Expiry == 0 {
 		cfg.Expiry = DefaultExpiry
+	}
+	if cfg.StorageTimeout <= 0 {
+		cfg.StorageTimeout = DefaultStorageTimeout
 	}
 	if log == nil {
 		log = slog.Default()
@@ -122,6 +135,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	// Fail closed: only callers scoped to an owner (authentication on) are
+	// served; an unscoped context would see every run.
+	if _, scoped := ownership.FromContext(ctx); !scoped {
+		notFound(w)
+		return
+	}
 	run, err := s.runs.Run(ctx, runID)
 	if errors.Is(err, pg.ErrNotFound) || (err == nil && run == nil) {
 		notFound(w)
@@ -138,6 +157,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	key := s.runs.LayoutOf(run).RunRoot(run.RunID) + rel
 
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.StorageTimeout)
+	defer cancel()
 	bucket, client, err := s.objects.Client(ctx, run.RunID)
 	if err != nil {
 		s.log.Error("run files: run storage", "run_id", runID, "err", err)
@@ -232,8 +253,11 @@ func validSegment(seg string) bool {
 	if seg == "" || seg == "." || seg == ".." {
 		return false
 	}
+	if !utf8.ValidString(seg) {
+		return false
+	}
 	for _, c := range seg {
-		if c == '/' || c == '\\' || c < 0x20 || c == 0x7f {
+		if c == '/' || c == '\\' || unicode.IsControl(c) {
 			return false
 		}
 	}

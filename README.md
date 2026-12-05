@@ -803,7 +803,10 @@ with some but not all required fields set; the chart refuses to render.
 ### Run files
 
 On by default (`CONQUEST_RUN_FILES`, chart `runFiles.enabled`; package
-`internal/runfiles`), where the server reaches S3 (`CONQUEST_S3_ENDPOINT`).
+`internal/runfiles`), where the server reaches S3 (`CONQUEST_S3_ENDPOINT`)
+and authentication is on (`CONQUEST_AUTH_ENABLED`): without it there are
+no run owners to check, so the route stays off (and answers `404` to any
+request that reaches it without an authenticated caller).
 A run's logs and outputs live in its private bucket, so `s3://` URIs are of
 no use to its callers. Instead, `GET
 /ga4gh/wes/v1/runs/{run_id}/files/{key}` answers `302` with a redirect to
@@ -820,9 +823,10 @@ needed.
   owners) and CORS as the run.
 - **What:** only objects below `logs/` (run log, task logs) and `outputs/`.
   Other keys (the run's request, its work tree), keys with empty, `.` or
-  `..` segments, encoded slashes or backslashes, control characters,
-  prefixes (`.../`), objects that don't exist and runs whose data was
-  deleted (Run retention) all answer `404`.
+  `..` segments, encoded slashes or backslashes, control characters
+  (Unicode's included) or invalid UTF-8, prefixes (`.../`), objects that
+  don't exist and runs whose data was deleted (Run retention) all answer
+  `404`.
 - **Responses:** WES responses name these objects by their files URL
   instead of `s3://`: `run_log.stdout`, each task log's `stdout` and the
   files in WDL `outputs`. Directory outputs (`.../`) keep their `s3://`
@@ -838,7 +842,7 @@ needed.
 
 The route answers `GET` only (`HEAD`: `405`), as the presigned URLs are
 signed for `GET`. When the object store fails (checking the object or
-presigning its URL), it answers `502`, as the storage gateway does: the
+presigning its URL) or doesn't answer within 30 s, it answers `502`, as the storage gateway does: the
 fault is upstream of Conquest, and no redirect is sent.
 
 `CONQUEST_RUN_FILES=false` turns the route off, and responses name logs

@@ -201,7 +201,9 @@ func TestKeysOutsideLogsAndOutputsGet404(t *testing.T) {
 		files + "logs//run.log",
 		files + "logs/%5C..%5Crequest",
 		files + "logs/run.log%00",
-		files + "%6Cogs/run.log", // "logs" spelled escaped: still logs, see below
+		files + "logs/run%C2%85.log", // U+0085, a C1 control
+		files + "logs/run%FF.log",    // not UTF-8
+		files + "%6Cogs/run.log",     // "logs" spelled escaped: still logs, see below
 	} {
 		rec := f.get(path, "alice")
 		if path == files+"%6Cogs/run.log" {
@@ -289,7 +291,7 @@ func TestURLWithoutBaseURL(t *testing.T) {
 func TestNewRefusesBadConfig(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, cfg := range []Config{{BaseURL: "ftp://x"}, {BaseURL: "https://x/?q"}, {BaseURL: "conquest.example.org"},
-		{Expiry: MaxExpiry + time.Second}} {
+		{Expiry: MaxExpiry + time.Second}, {Expiry: -time.Second}} {
 		if _, err := New(cfg, &ownedRuns{}, access{&bucketObjects{}}, log); err == nil {
 			t.Errorf("New(%+v): no error", cfg)
 		}
@@ -391,5 +393,61 @@ func TestRunsFromBeforeAuthGet404(t *testing.T) {
 	}
 	if len(f.objects.presign) != 0 {
 		t.Errorf("presigned %v, want nothing", f.objects.presign)
+	}
+}
+
+// A caller without an ownership scope (authentication off) gets 404, never
+// a redirect: the route serves only callers it can check.
+func TestUnscopedCallersGet404(t *testing.T) {
+	f := newFixture(t, "conquest")
+	if rec := f.get(files+"logs/run.log", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unscoped GET: %d, want 404", rec.Code)
+	}
+	if len(f.objects.presign) != 0 {
+		t.Errorf("presigned %v, want nothing", f.objects.presign)
+	}
+}
+
+// slowStorage blocks Exists until its context ends.
+type slowStorage struct{ *bucketObjects }
+
+func (s slowStorage) Exists(ctx context.Context, _, _ string) (bool, error) {
+	<-ctx.Done()
+	return false, ctx.Err()
+}
+
+func (s slowStorage) Client(context.Context, string) (string, runbucket.Client, error) {
+	return s.bucket, s, nil
+}
+
+func (s slowStorage) PresignClient(context.Context, string) (string, runbucket.Client, error) {
+	return s.bucket, s, nil
+}
+
+// Storage calls are bounded: a stalled object store answers 502 after
+// Config.StorageTimeout, not never.
+func TestStalledStorageTimesOut(t *testing.T) {
+	f := newFixture(t, "conquest")
+	s, err := New(Config{StorageTimeout: 20 * time.Millisecond}, f.runs, slowStorage{f.objects}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Get(RoutePattern, s.ServeHTTP)
+	done := make(chan int, 1)
+	go func() {
+		rec := (&fixture{router: r}).get(files+"logs/run.log", "alice")
+		done <- rec.Code
+	}()
+	select {
+	case code := <-done:
+		if code != http.StatusBadGateway {
+			t.Errorf("stalled storage: %d, want 502", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stalled storage: no answer")
+	}
+	if d, _ := New(Config{}, f.runs, access{f.objects}, nil); d.cfg.StorageTimeout != DefaultStorageTimeout {
+		t.Errorf("default storage timeout %v, want %v", d.cfg.StorageTimeout, DefaultStorageTimeout)
 	}
 }

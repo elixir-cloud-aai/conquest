@@ -33,16 +33,19 @@ func TestNewRunFiles(t *testing.T) {
 	if f, err := newRunFiles(&config.Config{RunFiles: false}, stubRuns{}, stubObjects{}, log); f != nil || err != nil {
 		t.Errorf("off: %v, %v; want nil, nil", f, err)
 	}
-	if f, err := newRunFiles(&config.Config{RunFiles: true}, stubRuns{}, nil, log); f != nil || err != nil {
+	if f, err := newRunFiles(&config.Config{RunFiles: true, PublicURL: "https://conquest.example.org"}, stubRuns{}, stubObjects{}, log); f != nil || err != nil {
+		t.Errorf("without authentication: %v, %v; want nil, nil", f, err)
+	}
+	if f, err := newRunFiles(&config.Config{RunFiles: true, AuthEnabled: true}, stubRuns{}, nil, log); f != nil || err != nil {
 		t.Errorf("without S3: %v, %v; want nil, nil", f, err)
 	}
-	if _, err := newRunFiles(&config.Config{RunFiles: true, PublicURL: "conquest.example.org"}, stubRuns{}, stubObjects{}, log); err == nil {
+	if _, err := newRunFiles(&config.Config{RunFiles: true, AuthEnabled: true, PublicURL: "conquest.example.org"}, stubRuns{}, stubObjects{}, log); err == nil {
 		t.Error("bad public URL: no error")
 	}
-	if f, err := newRunFiles(&config.Config{RunFiles: true, PublicURL: "https://conquest.example.org"}, stubRuns{}, stubObjects{}, log); f == nil || err != nil {
+	if f, err := newRunFiles(&config.Config{RunFiles: true, AuthEnabled: true, PublicURL: "https://conquest.example.org"}, stubRuns{}, stubObjects{}, log); f == nil || err != nil {
 		t.Errorf("on: %v, %v; want a server", f, err)
 	}
-	if f, err := newRunFiles(&config.Config{RunFiles: true, RunFilesURLExpiry: 2 * time.Minute}, stubRuns{}, stubObjects{}, log); err != nil || f.Expiry() != 2*time.Minute {
+	if f, err := newRunFiles(&config.Config{RunFiles: true, AuthEnabled: true, RunFilesURLExpiry: 2 * time.Minute}, stubRuns{}, stubObjects{}, log); err != nil || f.Expiry() != 2*time.Minute {
 		t.Errorf("expiry: %v, %v; want a server presigning for 2m", f, err)
 	}
 }
