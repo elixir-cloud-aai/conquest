@@ -5,6 +5,7 @@ package deploy
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"slices"
@@ -348,9 +349,17 @@ func TestChart_SnakemakeTasksUseTheTaskImage(t *testing.T) {
 	if !strings.HasSuffix(repository(task), "-task") {
 		t.Errorf("task image %q is not a -task image", task)
 	}
-	// Per-version task images (CONQUEST_SNAKEMAKE_TASK_IMAGES): no default
-	// entry may name a runner image.
-	if v := env["CONQUEST_SNAKEMAKE_TASK_IMAGES"]; strings.Contains(v, "-runner") {
-		t.Errorf("CONQUEST_SNAKEMAKE_TASK_IMAGES = %s names a runner image", v)
+	// Per-version task images (CONQUEST_SNAKEMAKE_TASK_IMAGES): every
+	// default entry must be a -task image.
+	if v := env["CONQUEST_SNAKEMAKE_TASK_IMAGES"]; v != "" {
+		var images map[string]string
+		if err := json.Unmarshal([]byte(v), &images); err != nil {
+			t.Fatalf("CONQUEST_SNAKEMAKE_TASK_IMAGES = %s: %v", v, err)
+		}
+		for version, image := range images {
+			if !strings.HasSuffix(repository(image), "-task") {
+				t.Errorf("task image %q of Snakemake %s is not a -task image", image, version)
+			}
+		}
 	}
 }
