@@ -1109,8 +1109,8 @@ No config files.
 | `CONQUEST_RUNNER_IMAGE`             | —                    | Default Nextflow runner image     |
 | `CONQUEST_WDL_RUNNER_IMAGE`         | —                    | Default WDL runner image          |
 | `CONQUEST_SNAKEMAKE_RUNNER_IMAGE`   | —                    | Default Snakemake runner image    |
-| `CONQUEST_SNAKEMAKE_TASK_IMAGE`     | — (runner image)     | Default Snakemake task image, never the runner image (chart `conquest.snakemakeTaskImage`; see Pod Security) |
-| `CONQUEST_SNAKEMAKE_TASK_IMAGES`    | —                    | Task images per Snakemake version, JSON (chart `conquest.snakemakeTaskImages`) |
+| `CONQUEST_SNAKEMAKE_TASK_IMAGE`     | — (runner image)     | Default Snakemake task image (see Pod Security) |
+| `CONQUEST_SNAKEMAKE_TASK_IMAGES`    | —                    | Task images per Snakemake version (JSON) |
 
 See [`internal/config/config.go`](internal/config/config.go) for the full list.
 
