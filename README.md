@@ -1301,7 +1301,9 @@ Upgrading from the chart's earlier defaults (`sha-d618619`) to
   15 minutes) instead of an error on the create request.
   `conquest.env.CONQUEST_ASYNC_DISPATCH: "false"` restores submitting before
   answering. A rolling update needs no step: old pods leave the tasks that new
-  pods queue alone, and the new pods submit them.
+  pods queue alone, and the new pods submit them. Turn on routing to remote
+  TES endpoints only after the rollout: old pods take a remote task for a
+  Kubernetes Job and fail it.
 - **Other behaviour**: task memory is floored at 128 MiB
   (`CONQUEST_TASK_MIN_RAM_GB`, `0` restores no floor); a task that ends in
   `SYSTEM_ERROR` (e.g. its image can't be pulled) has its Job deleted at
@@ -1313,8 +1315,10 @@ Upgrading from the chart's earlier defaults (`sha-d618619`) to
   first stop new runs and let the active ones finish, with asynchronous
   dispatch still on (`CONQUEST_ASYNC_DISPATCH: "false"` doesn't help here:
   the server then starts no dispatcher, and tasks already queued stay
-  queued). Check that no such task is left (`SELECT count(*) FROM tasks
-  WHERE state = 'QUEUED' AND COALESCE(backend_ref, '') = ''` gives `0`).
+  queued), and the old server takes tasks on remote endpoints for
+  Kubernetes Jobs and fails them. Check that no task is left active
+  (`SELECT count(*) FROM tasks WHERE state NOT IN ('COMPLETE',
+  'EXECUTOR_ERROR', 'SYSTEM_ERROR', 'CANCELED', 'PREEMPTED')` gives `0`).
   Then scale the Deployment to 0 replicas, so that no new pod re-applies the
   migrations and no new server reads the dropped columns; run the two down
   migrations with the new server image
