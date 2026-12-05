@@ -103,6 +103,9 @@ func New(cfg Config, runs Runs, objects Objects, log *slog.Logger) (*Server, err
 	return &Server{cfg: cfg, runs: runs, objects: objects, log: log}, nil
 }
 
+// Expiry is how long the presigned URLs the Server redirects to are valid.
+func (s *Server) Expiry() time.Duration { return s.cfg.Expiry }
+
 // ServeHTTP answers GET RoutePattern.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	runID, rel, ok := parsePath(r.URL.EscapedPath())

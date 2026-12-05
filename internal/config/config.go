@@ -14,6 +14,10 @@ import (
 	"github.com/anuragxxd/conquest/internal/storage"
 )
 
+// MaxRunFilesURLExpiry caps CONQUEST_RUN_FILES_URL_EXPIRY: a presigned
+// URL can't be revoked, so it must stop working soon.
+const MaxRunFilesURLExpiry = time.Hour
+
 type Config struct {
 	HTTPAddr                      string
 	PostgresDSN                   string
@@ -117,6 +121,10 @@ type Config struct {
 	// (CONQUEST_PUBLIC_URL), the prefix of run file URLs. Default:
 	// StorageGatewayURL; empty: those URLs are paths on this server.
 	PublicURL string
+	// RunFilesURLExpiry bounds each presigned run file URL
+	// (CONQUEST_RUN_FILES_URL_EXPIRY, at most MaxRunFilesURLExpiry); zero:
+	// the run files default (5m).
+	RunFilesURLExpiry time.Duration
 	// StorageGatewaySecret signs gateway URLs (at least 32 bytes).
 	StorageGatewaySecret string
 	// S3PublicEndpoint is the S3 endpoint as remote endpoints reach it, used
@@ -361,6 +369,14 @@ func Load() (*Config, error) {
 		}
 		c.RunRetention = d
 	}
+	if v := strings.TrimSpace(os.Getenv("CONQUEST_RUN_FILES_URL_EXPIRY")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 || d > MaxRunFilesURLExpiry {
+			return nil, fmt.Errorf("CONQUEST_RUN_FILES_URL_EXPIRY must be a duration above 0 and at most %s, such as 5m, got %q", MaxRunFilesURLExpiry, v)
+		}
+		c.RunFilesURLExpiry = d
+	}
+
 	if c.RunRetention > 0 && c.S3Endpoint == "" {
 		return nil, fmt.Errorf("CONQUEST_RUN_RETENTION needs CONQUEST_S3_ENDPOINT to delete runs' objects")
 	}

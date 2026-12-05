@@ -796,7 +796,9 @@ On by default (`CONQUEST_RUN_FILES`, chart `runFiles.enabled`; package
 A run's logs and outputs live in its private bucket, so `s3://` URIs are of
 no use to its callers. Instead, `GET
 /ga4gh/wes/v1/runs/{run_id}/files/{key}` answers `302` with a redirect to
-a URL presigned for exactly that object, valid for 5 minutes and in the
+a URL presigned for exactly that object, valid for 5 minutes by default
+(`CONQUEST_RUN_FILES_URL_EXPIRY`, chart `runFiles.urlExpiry`, at most `1h`;
+a presigned URL can't be revoked) and in the
 run's own bucket (shared or per-run, see Run buckets), with
 `Cache-Control: no-store`. `key` is relative to the run's root and must lie
 below its `logs/` or `outputs/` prefix, each segment percent-encoded as
@@ -1131,6 +1133,7 @@ No config files.
 | `CONQUEST_CORS_ALLOWED_ORIGINS`     | —                    | Exact origins of browser front ends (see CORS) |
 | `CONQUEST_RUN_FILES`                | `true`               | Serve run logs and outputs (see Run files) |
 | `CONQUEST_PUBLIC_URL`               | storage gateway URL  | Base URL of run file URLs (see Run files) |
+| `CONQUEST_RUN_FILES_URL_EXPIRY`     | `5m`                 | Validity of presigned run file URLs, at most `1h` (see Run files) |
 | `CONQUEST_SERVICE_INFO_*`           | —                    | GA4GH service-info base fields (see Service info) |
 | `CONQUEST_RECONCILER_INTERVAL`      | `5s`                 | How often reconcilers poll K8s    |
 | `CONQUEST_ASYNC_DISPATCH`           | `true`               | Submit TES tasks in the background |
@@ -1218,7 +1221,9 @@ authenticated.
 - **Run files** (see Run files): on by default (`runFiles.enabled`); set
   `runFiles.publicURL` to the address WES callers use (default
   `storageGateway.publicURL` with the gateway), and
-  `storageGateway.s3PublicEndpoint` to an S3 address they reach.
+  `storageGateway.s3PublicEndpoint` to an S3 address they reach;
+  `runFiles.urlExpiry` shortens or lengthens the presigned URLs (default
+  `5m`, at most `1h`).
 - **Routes**: the chart creates no Ingress or HTTPRoute. Route publicly
   only what callers outside the cluster need: `/ga4gh/wes/v1/` for
   workflow submitters and, with remote TES endpoints

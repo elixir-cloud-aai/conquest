@@ -354,3 +354,41 @@ func TestStorageFailuresAre502(t *testing.T) {
 		}
 	}
 }
+
+// Config.Expiry bounds the presigned URLs; Expiry reports it.
+func TestExpiryIsConfigurable(t *testing.T) {
+	objects := &bucketObjects{bucket: "conquest", keys: map[string]bool{"v1/workflow-runs/" + runID + "/logs/run.log": true}}
+	runs := &ownedRuns{runs: map[string]*domain.Run{runID: run("conquest")}, owner: map[string]string{runID: "alice"}}
+	s, err := New(Config{Expiry: 90 * time.Second}, runs, access{objects}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Expiry() != 90*time.Second {
+		t.Errorf("Expiry() = %v, want 90s", s.Expiry())
+	}
+	r := chi.NewRouter()
+	r.Get(RoutePattern, s.ServeHTTP)
+	f := &fixture{router: r, objects: objects, runs: runs, server: s}
+	if rec := f.get(files+"logs/run.log", "alice"); rec.Code != http.StatusFound {
+		t.Fatalf("GET: %d, want 302", rec.Code)
+	}
+	if got := objects.presign[0]; !strings.HasSuffix(got, " 1m30s") {
+		t.Errorf("presigned %q, want an expiry of 1m30s", got)
+	}
+	if d, _ := New(Config{}, runs, access{objects}, nil); d.Expiry() != DefaultExpiry {
+		t.Errorf("default Expiry() = %v, want %v", d.Expiry(), DefaultExpiry)
+	}
+}
+
+// Runs from before auth belong to nobody: the repository's owner scope
+// hides them from every caller, so their files answer 404 too.
+func TestRunsFromBeforeAuthGet404(t *testing.T) {
+	f := newFixture(t, "conquest")
+	f.runs.owner[runID] = "" // stored without an owner
+	if rec := f.get(files+"logs/run.log", "alice"); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET: %d, want 404", rec.Code)
+	}
+	if len(f.objects.presign) != 0 {
+		t.Errorf("presigned %v, want nothing", f.objects.presign)
+	}
+}

@@ -19,10 +19,10 @@ func newRunFiles(cfg *config.Config, runs runfiles.Runs, objects runfiles.Object
 		log.Warn("run files off: they need CONQUEST_S3_ENDPOINT; WES responses name logs and outputs by s3:// URIs")
 		return nil, nil
 	}
-	files, err := runfiles.New(runfiles.Config{BaseURL: cfg.PublicURL}, runs, objects, log)
+	files, err := runfiles.New(runfiles.Config{BaseURL: cfg.PublicURL, Expiry: cfg.RunFilesURLExpiry}, runs, objects, log)
 	if err != nil {
 		return nil, fmt.Errorf("CONQUEST_PUBLIC_URL: %w", err)
 	}
-	log.Info("run files on: run logs and outputs are served to their callers", "public_url", cfg.PublicURL)
+	log.Info("run files on: run logs and outputs are served to their callers", "public_url", cfg.PublicURL, "url_expiry", files.Expiry())
 	return files, nil
 }

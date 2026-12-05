@@ -339,3 +339,14 @@ func TestChart_RunFiles(t *testing.T) {
 		t.Errorf("CONQUEST_RUN_FILES = %q, CONQUEST_PUBLIC_URL = %q", env["CONQUEST_RUN_FILES"], env["CONQUEST_PUBLIC_URL"])
 	}
 }
+
+// runFiles.urlExpiry sets CONQUEST_RUN_FILES_URL_EXPIRY; unset by default.
+func TestChart_RunFilesURLExpiry(t *testing.T) {
+	if v, ok := serverEnv(t, mustRender(t))["CONQUEST_RUN_FILES_URL_EXPIRY"]; ok {
+		t.Errorf("default CONQUEST_RUN_FILES_URL_EXPIRY = %q, want unset", v)
+	}
+	env := serverEnv(t, mustRender(t, "runFiles.urlExpiry=2m"))
+	if env["CONQUEST_RUN_FILES_URL_EXPIRY"] != "2m" {
+		t.Errorf("CONQUEST_RUN_FILES_URL_EXPIRY = %q, want 2m", env["CONQUEST_RUN_FILES_URL_EXPIRY"])
+	}
+}

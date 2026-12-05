@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/anuragxxd/conquest/internal/config"
 	"github.com/anuragxxd/conquest/internal/domain"
@@ -39,5 +40,8 @@ func TestNewRunFiles(t *testing.T) {
 	}
 	if f, err := newRunFiles(&config.Config{RunFiles: true, PublicURL: "https://conquest.example.org"}, stubRuns{}, stubObjects{}, log); f == nil || err != nil {
 		t.Errorf("on: %v, %v; want a server", f, err)
+	}
+	if f, err := newRunFiles(&config.Config{RunFiles: true, RunFilesURLExpiry: 2 * time.Minute}, stubRuns{}, stubObjects{}, log); err != nil || f.Expiry() != 2*time.Minute {
+		t.Errorf("expiry: %v, %v; want a server presigning for 2m", f, err)
 	}
 }

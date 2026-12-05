@@ -303,6 +303,10 @@ spec:
             - name: CONQUEST_PUBLIC_URL
               value: {{ . | quote }}
             {{- end }}
+            {{- with $runFiles.urlExpiry }}
+            - name: CONQUEST_RUN_FILES_URL_EXPIRY
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.cors.allowedOrigins }}
             - name: CONQUEST_CORS_ALLOWED_ORIGINS
               value: {{ join "," . | quote }}
