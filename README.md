@@ -1300,10 +1300,12 @@ Upgrading from the chart's earlier defaults (`sha-d618619`) to
   `SYSTEM_ERROR` (after up to `CONQUEST_DISPATCH_MAX_ATTEMPTS` retries, about
   15 minutes) instead of an error on the create request.
   `conquest.env.CONQUEST_ASYNC_DISPATCH: "false"` restores submitting before
-  answering. A rolling update needs no step: old pods leave the tasks that new
-  pods queue alone, and the new pods submit them. Turn on routing to remote
-  TES endpoints only after the rollout: old pods take a remote task for a
-  Kubernetes Job and fail it.
+  answering. Roll this upgrade out with `conquest.strategy: {type:
+  Recreate}` (or with no runs active): during a rolling update, a new pod's
+  dispatcher can claim a task that an old pod has just stored and is still
+  submitting itself, so the task is submitted twice, and an old pod takes a
+  task routed to a remote TES endpoint for a Kubernetes Job and fails it.
+  Turn on routing to remote endpoints only after the rollout.
 - **Other behaviour**: task memory is floored at 128 MiB
   (`CONQUEST_TASK_MIN_RAM_GB`, `0` restores no floor); a task that ends in
   `SYSTEM_ERROR` (e.g. its image can't be pulled) has its Job deleted at
