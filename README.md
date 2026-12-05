@@ -1321,6 +1321,9 @@ Run files (see Run files) are on after the upgrade to a chart with them:
 WES responses then name logs and output files by https URLs on this server
 instead of `s3://` URIs. Clients that read the `s3://` URIs (with their own
 S3 access) must follow the URLs instead, or set `runFiles.enabled: false`.
+During a rolling update (the chart's default strategy), a files URL from a
+new pod can briefly reach an old pod without the route and get `404`;
+`conquest.strategy: {type: Recreate}` avoids that window.
 The route needs no database migration and no route of its own: it lies
 below `/ga4gh/wes/v1/`.
 
