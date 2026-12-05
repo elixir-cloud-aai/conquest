@@ -231,6 +231,15 @@ as the image's user. Conquest's own task pods run as
 `CONQUEST_POD_RUN_AS_USER` under `restricted` regardless; the runner image
 stays non-root (UID 1000), like Conquest's other images.
 
+Set `CONQUEST_SNAKEMAKE_TASK_IMAGE` (chart: `conquest.snakemakeTaskImage`,
+the default) and any `CONQUEST_SNAKEMAKE_TASK_IMAGES` entry to a task image,
+never to the runner image: as UID 1000, a Snakemake task fails with
+`EXECUTOR_ERROR` on remote TES servers that stage its files as root and give
+it no group-writable volume, while it works on Conquest's own pods and on
+other servers, so runs routed across several servers fail only now and
+then. Without a task image, Conquest falls back to the runner image.
+Snakemake 7 runs every job in its runner pod and needs no task image.
+
 The Snakemake images (runner, task and Snakemake 7 runner) are also ready for
 OpenShift, which starts a container as an arbitrary UID from the namespace's
 range with GID 0, whatever `USER` says (the `restricted-v2` SCC). They keep
@@ -933,7 +942,8 @@ notice.
   per-run buckets, see Run buckets).
 - Executor images pullable from there (Conquest's Snakemake task image too).
 - Files staged so the executor's image user can write next to them:
-  Conquest's Snakemake task image runs as UID 1000.
+  Conquest's Snakemake task image runs as root for that reason (see Pod
+  Security); its runner image (UID 1000) fails as a task image there.
 
 Verified on 2026-11-06 with Funnel develop `a3be3b20` and TESK 1.1.0 /
 tesk-core v0.10.6: `nextflow-io/hello` and `snakemake-hello-world` on each
@@ -1099,6 +1109,8 @@ No config files.
 | `CONQUEST_RUNNER_IMAGE`             | —                    | Default Nextflow runner image     |
 | `CONQUEST_WDL_RUNNER_IMAGE`         | —                    | Default WDL runner image          |
 | `CONQUEST_SNAKEMAKE_RUNNER_IMAGE`   | —                    | Default Snakemake runner image    |
+| `CONQUEST_SNAKEMAKE_TASK_IMAGE`     | — (runner image)     | Default Snakemake task image (see Pod Security) |
+| `CONQUEST_SNAKEMAKE_TASK_IMAGES`    | —                    | Task images per Snakemake version (JSON) |
 
 See [`internal/config/config.go`](internal/config/config.go) for the full list.
 
@@ -1260,6 +1272,61 @@ and nf-amazon plugin bundle Java libraries with such findings.
 Accepted findings are listed with reasons in `.trivyignore.yaml`.
 GHCR has `sha-*` tags only (no `latest` or version tags yet).
 The workflow's header shows how to verify them.
+
+### Chart default images
+
+The chart's default images are upstream's Docker Hub images
+(`docker.io/anurag1201/*`), all pinned to one upstream commit. They hold
+upstream's code only, not this repository's own changes (token
+authentication, run owners, storage isolation and run buckets, runner
+callback tokens, run retention, CORS, service info): with the default
+images, the server ignores those settings, `auth.enabled` included. For
+them, set every image to this repository's GHCR images, pinned by digest.
+
+Upgrading from the chart's earlier defaults (`sha-d618619`) to
+`sha-3147d10`, which adds the Snakemake task image:
+
+- **Two database migrations**, run by the chart's `migrate` init container
+  before the new server starts: `000007_task_routing` adds `tasks.backend_name`
+  (default `''`) and `tasks.route`; `000008_task_dispatch` adds
+  `tasks.dispatch_attempts` (default `0`), `dispatch_not_before`,
+  `dispatch_lease_until` and the partial index `idx_tasks_undispatched`. They
+  only add columns and an index, so existing rows need no backfill; the index
+  is built without `CONCURRENTLY`, which blocks writes to `tasks` while it
+  builds (moments on small tables).
+- **Asynchronous task dispatch, on by default** (see Task dispatch): creating
+  a TES task now stores it `QUEUED` and answers at once, and a background
+  dispatcher submits it. A submission that fails now surfaces as the task's
+  `SYSTEM_ERROR` (after up to `CONQUEST_DISPATCH_MAX_ATTEMPTS` retries, about
+  15 minutes) instead of an error on the create request.
+  `conquest.env.CONQUEST_ASYNC_DISPATCH: "false"` restores submitting before
+  answering. Roll this upgrade out with `conquest.strategy: {type:
+  Recreate}` (or with no runs active): during a rolling update, a new pod's
+  dispatcher can claim a task that an old pod has just stored and is still
+  submitting itself, so the task is submitted twice, and an old pod takes a
+  task routed to a remote TES endpoint for a Kubernetes Job and fails it.
+  Turn on routing to remote endpoints only after the rollout.
+- **Other behaviour**: task memory is floored at 128 MiB
+  (`CONQUEST_TASK_MIN_RAM_GB`, `0` restores no floor); a task that ends in
+  `SYSTEM_ERROR` (e.g. its image can't be pulled) has its Job deleted at
+  once, so its pod is no longer there to inspect; tasks whose outputs never
+  reach S3 fail; per-task routing to remote TES endpoints and the storage
+  gateway come along but stay off until configured.
+- **Rolling back** to `sha-d618619`: the old server has no dispatcher and
+  leaves every task that is `QUEUED` without a backend there for good, so
+  first stop new runs and let the active ones finish, with asynchronous
+  dispatch still on (`CONQUEST_ASYNC_DISPATCH: "false"` doesn't help here:
+  the server then starts no dispatcher, and tasks already queued stay
+  queued), and the old server takes tasks on remote endpoints for
+  Kubernetes Jobs and fails them. Check that no task is left active
+  (`SELECT count(*) FROM tasks WHERE state NOT IN ('COMPLETE',
+  'EXECUTOR_ERROR', 'SYSTEM_ERROR', 'CANCELED', 'PREEMPTED')` gives `0`).
+  Then scale the Deployment to 0 replicas, so that no new pod re-applies the
+  migrations and no new server reads the dropped columns; run the two down
+  migrations with the new server image
+  (`migrate -path /migrations -database <DSN> down 2`), since the old image's
+  `migrate` init container doesn't know version 8 and fails otherwise; and
+  only then roll the chart back to the old tags.
 
 ## Design Decisions
 
