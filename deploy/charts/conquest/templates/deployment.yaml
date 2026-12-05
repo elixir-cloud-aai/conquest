@@ -298,7 +298,7 @@ spec:
                   key: runner-secret
             {{- $runFiles := .Values.runFiles | default dict }}
             - name: CONQUEST_RUN_FILES
-              value: {{ ternary "true" "false" (ne $runFiles.enabled false) | quote }}
+              value: {{ ternary "false" "true" (eq (toString $runFiles.enabled) "false") | quote }}
             {{- with $runFiles.publicURL }}
             - name: CONQUEST_PUBLIC_URL
               value: {{ . | quote }}

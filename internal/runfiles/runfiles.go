@@ -31,7 +31,9 @@ import (
 	"github.com/anuragxxd/conquest/internal/storage"
 )
 
-// RoutePattern is the chi pattern of the route.
+// RoutePattern is the chi pattern of the route; wes.FilesRoute mounts it
+// (the tests check that both are equal and that runsPrefix and
+// filesSegment frame it).
 const RoutePattern = "/ga4gh/wes/v1/runs/{run_id}/files/*"
 
 // runsPrefix and filesSegment frame the route's paths.
@@ -43,6 +45,9 @@ const (
 // DefaultExpiry bounds each presigned URL: long enough to follow the
 // redirect, short enough that a leaked URL soon stops working.
 const DefaultExpiry = 5 * time.Minute
+
+// MaxExpiry caps Config.Expiry: a presigned URL can't be revoked.
+const MaxExpiry = time.Hour
 
 // prefixes are the top-level directories below a run's root that are
 // served.
@@ -93,6 +98,9 @@ func New(cfg Config, runs Runs, objects Objects, log *slog.Logger) (*Server, err
 			u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 			return nil, fmt.Errorf("run files: base URL %q: want http(s)://host[/path]", cfg.BaseURL)
 		}
+	}
+	if cfg.Expiry > MaxExpiry {
+		return nil, fmt.Errorf("run files: expiry %s above %s", cfg.Expiry, MaxExpiry)
 	}
 	if cfg.Expiry <= 0 {
 		cfg.Expiry = DefaultExpiry

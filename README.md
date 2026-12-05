@@ -441,7 +441,9 @@ in `CONQUEST_S3_BUCKET`, the server's own):
 
 - WES: the outputs of WDL runs are read from the run's bucket, and the log
   URIs (`run_log.stdout`, task logs) name it (`CONQUEST_S3_BUCKET` if the
-  run root can't be read). Runs whose data was deleted (see
+  run root can't be read); with run files on, responses carry their files
+  URLs instead (see [Run files](#run-files)), which serve the objects from
+  that bucket. Runs whose data was deleted (see
   [Run retention](#run-retention)) have neither.
 - Storage gateway: each task gets only its run's bucket, other buckets
   (`CONQUEST_S3_BUCKET` included) get `403`; URLs are presigned, and
@@ -824,6 +826,9 @@ needed.
   script (not only download it), the bucket must allow the page's origin
   (S3 CORS); downloads by link or by a client outside the browser need
   nothing more.
+
+The route answers `GET` only (`HEAD`: `405`), as the presigned URLs are
+signed for `GET`.
 
 `CONQUEST_RUN_FILES=false` turns the route off, and responses name logs
 and outputs by `s3://` URIs as before.

@@ -154,3 +154,21 @@ func TestWithoutRunFilesURIsStayS3(t *testing.T) {
 		t.Errorf("files route without run files: %d, want 404", rec.Code)
 	}
 }
+
+// Rewriting outputs keeps every other value exactly: large integers keep
+// their digits, and outputs without a file URI come back byte for byte.
+func TestOutputURLsKeepOtherValues(t *testing.T) {
+	h := NewHandler(nil)
+	h.SetFiles(&fakeFiles{})
+	run := &domain.Run{RunID: "a"}
+	layout := storage.Layout{Bucket: "run-a"}
+	plain := json.RawMessage(`{"z":1,"n":12345678901234567890,"s":"<b>"}`)
+	if got := h.outputURLs(run, layout, plain); string(got) != string(plain) {
+		t.Errorf("unchanged outputs = %s, want %s", got, plain)
+	}
+	in := json.RawMessage(`{"n":9007199254740993,"f":"s3://run-a/` + layout.RunRoot("a") + `outputs/files/x.txt"}`)
+	got := string(h.outputURLs(run, layout, in))
+	if !strings.Contains(got, `"n":9007199254740993`) || !strings.Contains(got, `"https://files/outputs/files/x.txt"`) {
+		t.Errorf("outputs = %s, want n kept and f rewritten", got)
+	}
+}

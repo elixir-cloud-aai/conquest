@@ -15,7 +15,8 @@ import (
 )
 
 // MaxRunFilesURLExpiry caps CONQUEST_RUN_FILES_URL_EXPIRY: a presigned
-// URL can't be revoked, so it must stop working soon.
+// URL can't be revoked, so it must stop working soon. It equals
+// runfiles.MaxExpiry (tested in cmd/conquest).
 const MaxRunFilesURLExpiry = time.Hour
 
 type Config struct {
@@ -369,16 +370,16 @@ func Load() (*Config, error) {
 		}
 		c.RunRetention = d
 	}
+	if c.RunRetention > 0 && c.S3Endpoint == "" {
+		return nil, fmt.Errorf("CONQUEST_RUN_RETENTION needs CONQUEST_S3_ENDPOINT to delete runs' objects")
+	}
+
 	if v := strings.TrimSpace(os.Getenv("CONQUEST_RUN_FILES_URL_EXPIRY")); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d <= 0 || d > MaxRunFilesURLExpiry {
 			return nil, fmt.Errorf("CONQUEST_RUN_FILES_URL_EXPIRY must be a duration above 0 and at most %s, such as 5m, got %q", MaxRunFilesURLExpiry, v)
 		}
 		c.RunFilesURLExpiry = d
-	}
-
-	if c.RunRetention > 0 && c.S3Endpoint == "" {
-		return nil, fmt.Errorf("CONQUEST_RUN_RETENTION needs CONQUEST_S3_ENDPOINT to delete runs' objects")
 	}
 
 	if c.RunnerSecret != "" && len(c.RunnerSecret) < runnerauth.MinSecretBytes {

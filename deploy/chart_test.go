@@ -53,6 +53,11 @@ func render(t *testing.T, sets ...string) ([]object, error) {
 	}
 	args := []string{"template", "t", "charts/conquest", "--namespace", "conquest"}
 	for _, s := range sets {
+		// "string:" sets a string value (--set-string)
+		if v, ok := strings.CutPrefix(s, "string:"); ok {
+			args = append(args, "--set-string", v)
+			continue
+		}
 		args = append(args, "--set", s)
 	}
 	cmd := exec.Command(helm, args...)
@@ -348,5 +353,13 @@ func TestChart_RunFilesURLExpiry(t *testing.T) {
 	env := serverEnv(t, mustRender(t, "runFiles.urlExpiry=2m"))
 	if env["CONQUEST_RUN_FILES_URL_EXPIRY"] != "2m" {
 		t.Errorf("CONQUEST_RUN_FILES_URL_EXPIRY = %q, want 2m", env["CONQUEST_RUN_FILES_URL_EXPIRY"])
+	}
+}
+
+// runFiles.enabled given as the string "false" (e.g. --set-string) turns run
+// files off too.
+func TestChart_RunFilesOffAsString(t *testing.T) {
+	if v := serverEnv(t, mustRender(t, "string:runFiles.enabled=false"))["CONQUEST_RUN_FILES"]; v != "false" {
+		t.Errorf("CONQUEST_RUN_FILES = %q, want false", v)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/anuragxxd/conquest/internal/config"
 	"github.com/anuragxxd/conquest/internal/domain"
 	"github.com/anuragxxd/conquest/internal/runbucket"
+	"github.com/anuragxxd/conquest/internal/runfiles"
 	"github.com/anuragxxd/conquest/internal/storage"
 )
 
@@ -43,5 +44,12 @@ func TestNewRunFiles(t *testing.T) {
 	}
 	if f, err := newRunFiles(&config.Config{RunFiles: true, RunFilesURLExpiry: 2 * time.Minute}, stubRuns{}, stubObjects{}, log); err != nil || f.Expiry() != 2*time.Minute {
 		t.Errorf("expiry: %v, %v; want a server presigning for 2m", f, err)
+	}
+}
+
+// The config cap of CONQUEST_RUN_FILES_URL_EXPIRY is the run files cap.
+func TestRunFilesExpiryCap(t *testing.T) {
+	if config.MaxRunFilesURLExpiry != runfiles.MaxExpiry {
+		t.Fatalf("config %s, runfiles %s", config.MaxRunFilesURLExpiry, runfiles.MaxExpiry)
 	}
 }

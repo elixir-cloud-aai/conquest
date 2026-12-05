@@ -288,7 +288,8 @@ func TestURLWithoutBaseURL(t *testing.T) {
 
 func TestNewRefusesBadConfig(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	for _, cfg := range []Config{{BaseURL: "ftp://x"}, {BaseURL: "https://x/?q"}, {BaseURL: "conquest.example.org"}} {
+	for _, cfg := range []Config{{BaseURL: "ftp://x"}, {BaseURL: "https://x/?q"}, {BaseURL: "conquest.example.org"},
+		{Expiry: MaxExpiry + time.Second}} {
 		if _, err := New(cfg, &ownedRuns{}, access{&bucketObjects{}}, log); err == nil {
 			t.Errorf("New(%+v): no error", cfg)
 		}

@@ -1,6 +1,7 @@
 package wes
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,7 +36,7 @@ type Handler struct {
 	files Files
 }
 
-// Files serves runs' logs and outputs (GET filesRoute) and names them by
+// Files serves runs' logs and outputs (GET FilesRoute) and names them by
 // URL; runfiles.Server satisfies it.
 type Files interface {
 	http.Handler
@@ -44,8 +45,9 @@ type Files interface {
 	URL(run *domain.Run, layout storage.Layout, uri string) string
 }
 
-// filesRoute is the route of Files (runfiles.RoutePattern).
-const filesRoute = "/ga4gh/wes/v1/runs/{run_id}/files/*"
+// FilesRoute is the route of Files; it must equal runfiles.RoutePattern
+// (tested there).
+const FilesRoute = "/ga4gh/wes/v1/runs/{run_id}/files/*"
 
 // SetFiles serves runs' logs and outputs with f, and names them by its URLs
 // in responses. Call it before Routes.
@@ -88,7 +90,7 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Get("/ga4gh/wes/v1/runs/{run_id}/tasks", h.ListRunTasks)
 	r.Get("/ga4gh/wes/v1/runs/{run_id}/tasks/{task_id}", h.GetRunTask)
 	if h.files != nil {
-		r.Get(filesRoute, h.files.ServeHTTP)
+		r.Get(FilesRoute, h.files.ServeHTTP)
 	}
 }
 
@@ -337,20 +339,34 @@ func (h *Handler) fileURL(run *domain.Run, layout storage.Layout, uri string) st
 
 // outputURLs returns the workflow outputs with every string value that is
 // an object URI of run replaced by its fileURL; outputs as they are without
-// Files or if they aren't JSON.
+// Files, if they aren't JSON or if no value changed. Numbers keep their
+// digits.
 func (h *Handler) outputURLs(run *domain.Run, layout storage.Layout, outputs json.RawMessage) json.RawMessage {
 	if h.files == nil || len(outputs) == 0 {
 		return outputs
 	}
+	dec := json.NewDecoder(bytes.NewReader(outputs))
+	dec.UseNumber()
 	var v any
-	if err := json.Unmarshal(outputs, &v); err != nil {
+	if err := dec.Decode(&v); err != nil {
 		return outputs
 	}
-	out, err := json.Marshal(mapStrings(v, func(s string) string { return h.fileURL(run, layout, s) }))
-	if err != nil {
+	changed := false
+	v = mapStrings(v, func(s string) string {
+		u := h.fileURL(run, layout, s)
+		changed = changed || u != s
+		return u
+	})
+	if !changed {
 		return outputs
 	}
-	return out
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return outputs
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n")
 }
 
 // mapStrings returns v, a decoded JSON value, with f applied to every
