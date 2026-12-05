@@ -323,3 +323,19 @@ func TestChart_OBCRunBucketsRefusals(t *testing.T) {
 		})
 	}
 }
+
+// Run files (CONQUEST_RUN_FILES) are on by default; runFiles.enabled false
+// turns them off, and runFiles.publicURL sets their base URL.
+func TestChart_RunFiles(t *testing.T) {
+	env := serverEnv(t, mustRender(t))
+	if v, ok := env["CONQUEST_RUN_FILES"]; ok && v != "true" {
+		t.Errorf("default CONQUEST_RUN_FILES = %q, want unset or true", v)
+	}
+	if v, ok := env["CONQUEST_PUBLIC_URL"]; ok {
+		t.Errorf("default CONQUEST_PUBLIC_URL = %q, want unset", v)
+	}
+	env = serverEnv(t, mustRender(t, "runFiles.enabled=false", "runFiles.publicURL=https://conquest.example.org"))
+	if env["CONQUEST_RUN_FILES"] != "false" || env["CONQUEST_PUBLIC_URL"] != "https://conquest.example.org" {
+		t.Errorf("CONQUEST_RUN_FILES = %q, CONQUEST_PUBLIC_URL = %q", env["CONQUEST_RUN_FILES"], env["CONQUEST_PUBLIC_URL"])
+	}
+}
