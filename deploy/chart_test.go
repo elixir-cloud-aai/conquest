@@ -5,6 +5,7 @@ package deploy
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"slices"
@@ -361,5 +362,44 @@ func TestChart_RunFilesURLExpiry(t *testing.T) {
 func TestChart_RunFilesOffAsString(t *testing.T) {
 	if v := serverEnv(t, mustRender(t, "string:runFiles.enabled=false"))["CONQUEST_RUN_FILES"]; v != "false" {
 		t.Errorf("CONQUEST_RUN_FILES = %q, want false", v)
+	}
+}
+
+// repository strips the tag and digest from an image reference.
+func repository(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		ref = ref[:i]
+	}
+	return ref
+}
+
+// Remote TES servers stage task files as their own user (often root), so
+// Snakemake tasks need the root task image, not the UID 1000 runner image
+// (elixir-cloud-aai/generic-issues#196).
+func TestChart_SnakemakeTasksUseTheTaskImage(t *testing.T) {
+	env := serverEnv(t, mustRender(t))
+	runner, task := env["CONQUEST_SNAKEMAKE_RUNNER_IMAGE"], env["CONQUEST_SNAKEMAKE_TASK_IMAGE"]
+	if runner == "" || task == "" {
+		t.Fatalf("runner image %q, task image %q: want both set", runner, task)
+	}
+	if repository(task) == repository(runner) {
+		t.Errorf("task image %q is the runner image %q", task, runner)
+	}
+	if !strings.HasSuffix(repository(task), "-task") {
+		t.Errorf("task image %q is not a -task image", task)
+	}
+	// Per-version task images (CONQUEST_SNAKEMAKE_TASK_IMAGES): every
+	// default entry must be a -task image.
+	if v := env["CONQUEST_SNAKEMAKE_TASK_IMAGES"]; v != "" {
+		var images map[string]string
+		if err := json.Unmarshal([]byte(v), &images); err != nil {
+			t.Fatalf("CONQUEST_SNAKEMAKE_TASK_IMAGES = %s: %v", v, err)
+		}
+		for version, image := range images {
+			if !strings.HasSuffix(repository(image), "-task") {
+				t.Errorf("task image %q of Snakemake %s is not a -task image", image, version)
+			}
+		}
 	}
 }

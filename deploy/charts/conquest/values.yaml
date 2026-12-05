@@ -3,26 +3,35 @@ conquest:
 
   # Every Conquest image below is pinned to the same commit. CI publishes
   # sha-<commit> for all of them on each push to master; bump them together.
+  # sha-3147d10 is the newest upstream commit that publishes every image,
+  # the Snakemake task image included.
   image:
     repository: docker.io/anurag1201/conquest
-    tag: sha-d618619
+    tag: sha-3147d10
     pullPolicy: Always
 
   runnerImage:
     repository: docker.io/anurag1201/conquest-nf-24.10.4-runner
-    tag: sha-d618619
+    tag: sha-3147d10
 
   wdlRunnerImage:
     repository: docker.io/anurag1201/conquest-wdl-runner
-    tag: sha-d618619
+    tag: sha-3147d10
 
   snakemakeRunnerImage:
     repository: docker.io/anurag1201/conquest-smk-9.17.3-runner
-    tag: sha-d618619
+    tag: sha-3147d10
 
+  # Image of the Snakemake tasks Conquest sends to TES: the runner image's
+  # last build stage (docker/smk-runner/Dockerfile, target task) as root.
+  # Remote TES servers may stage a task's files as root and run the executor
+  # as the image's user; as the runner's UID 1000, Snakemake then can't
+  # replace the directories they created and the task fails.
+  # Never set it to the runner image. Conquest's own task pods run as
+  # podSecurity.runAsUser under the restricted profile either way.
   snakemakeTaskImage:
-    repository: docker.io/anurag1201/conquest-smk-9.17.3-runner
-    tag: sha-d618619
+    repository: docker.io/anurag1201/conquest-smk-9.17.3-task
+    tag: sha-3147d10
 
   snakemakeDefaultJobs: 32
   snakemakeDefaultDiskMB: 8192
@@ -63,9 +72,9 @@ conquest:
   # Optional per-version runner image overrides keyed by resolved Nextflow
   # version, e.g. {"25.04.3": "docker.io/anurag1201/conquest-nf-25.04.3-runner:v1.0.0"}.
   nextflowRunnerImages:
-    "25.04.3": docker.io/anurag1201/conquest-nf-25.04.3-runner:sha-d618619
-    "25.10.2": docker.io/anurag1201/conquest-nf-25.10.2-runner:sha-d618619
-    "25.10.4": docker.io/anurag1201/conquest-nf-25.10.4-runner:sha-d618619
+    "25.04.3": docker.io/anurag1201/conquest-nf-25.04.3-runner:sha-3147d10
+    "25.10.2": docker.io/anurag1201/conquest-nf-25.10.2-runner:sha-3147d10
+    "25.10.4": docker.io/anurag1201/conquest-nf-25.10.4-runner:sha-3147d10
 
   # Optional per-version WDL runner image overrides keyed by resolved
   # miniwdl version, e.g. {"1.12.1": "docker.io/anurag1201/conquest-wdl-runner:v1.0.0"}.
@@ -78,11 +87,17 @@ conquest:
   # Optional per-version Snakemake runner/task image overrides keyed by resolved
   # Snakemake version, e.g. {"7.32.4": "docker.io/anurag1201/conquest-smk-7.32.4-runner:v1.0.0"}.
   # The default snakemakeRunnerImage/snakemakeTaskImage above is used for the
-  # platform default version (9.17.3). Non-default versions must have an entry here.
+  # platform default version (9.17.3). Non-default versions must have a runner
+  # image here. A task image is needed only for versions that send their jobs
+  # to TES (all but Snakemake 7), and as above it must be a -task image, never
+  # the runner image (without one, Conquest falls back to the version's runner
+  # image). Snakemake 7 runs every job inside its runner pod and uses no task
+  # image. Example:
+  #   snakemakeTaskImages:
+  #     "9.x.y": docker.io/anurag1201/conquest-smk-9.x.y-task:v1.0.0
   snakemakeRunnerImages:
-    "7.32.4": docker.io/anurag1201/conquest-smk-7.32.4-runner:sha-d618619
-  snakemakeTaskImages:
-    "7.32.4": docker.io/anurag1201/conquest-smk-7.32.4-runner:sha-d618619
+    "7.32.4": docker.io/anurag1201/conquest-smk-7.32.4-runner:sha-3147d10
+  snakemakeTaskImages: {}
 
   service:
     type: ClusterIP
