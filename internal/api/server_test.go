@@ -13,6 +13,7 @@ import (
 	"github.com/anuragxxd/conquest/internal/api/wes"
 	"github.com/anuragxxd/conquest/internal/controller"
 	"github.com/anuragxxd/conquest/internal/cors"
+	"github.com/anuragxxd/conquest/internal/domain"
 	"github.com/anuragxxd/conquest/internal/storage"
 )
 
@@ -63,6 +64,24 @@ func TestNewRouterWithAuth_GuardsOnlyThePublicAPIs(t *testing.T) {
 		if w.Code == http.StatusUnauthorized || w.Code == http.StatusNotFound || w.Code == http.StatusMethodNotAllowed {
 			t.Errorf("GET %s: status %d, want an open route", path, w.Code)
 		}
+	}
+}
+
+// noFiles stands in for runfiles.Server.
+type noFiles struct{}
+
+func (noFiles) ServeHTTP(w http.ResponseWriter, _ *http.Request)       { w.WriteHeader(http.StatusFound) }
+func (noFiles) URL(_ *domain.Run, _ storage.Layout, uri string) string { return uri }
+
+// The run files route is guarded like the rest of the WES API.
+func TestNewRouterWithAuth_GuardsRunFiles(t *testing.T) {
+	h := wes.NewHandler(nil)
+	h.SetFiles(noFiles{})
+	router := NewRouterWithAuth(h, tes.NewHandler(nil, nil, nil, nil), denyAll)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ga4gh/wes/v1/runs/r1/files/logs/run.log", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("GET run file: status %d, want 401", w.Code)
 	}
 }
 

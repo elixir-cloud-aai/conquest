@@ -296,6 +296,13 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.runner.existingSecret | default (printf "%s-runner" (include "conquest.fullname" . | trunc 56 | trimSuffix "-")) }}
                   key: runner-secret
+            {{- $runFiles := .Values.runFiles | default dict }}
+            - name: CONQUEST_RUN_FILES
+              value: {{ ternary "true" "false" (ne $runFiles.enabled false) | quote }}
+            {{- with $runFiles.publicURL }}
+            - name: CONQUEST_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.cors.allowedOrigins }}
             - name: CONQUEST_CORS_ALLOWED_ORIGINS
               value: {{ join "," . | quote }}

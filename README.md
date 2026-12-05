@@ -544,6 +544,7 @@ Conquest implements both GA4GH v1.1 specifications.
 | `/ga4gh/wes/v1/runs/{id}/cancel`       | POST   | Cancel a run               |
 | `/ga4gh/wes/v1/runs/{id}/tasks`        | GET    | List tasks for a run       |
 | `/ga4gh/wes/v1/runs/{id}/tasks/{tid}`  | GET    | Get task details           |
+| `/ga4gh/wes/v1/runs/{id}/files/{key}`  | GET    | Redirect to a log or output (see Run files) |
 
 **TES** is used internally by the workflow runners, but also exposed publicly:
 
@@ -787,6 +788,43 @@ together), and optionally `_DESCRIPTION`, `_CONTACT_URL`,
 answer then also has `type` `org.ga4gh:wes:1.1.0`. Unset (default), the
 answer is as before, without these fields. The server refuses to start
 with some but not all required fields set; the chart refuses to render.
+
+### Run files
+
+On by default (`CONQUEST_RUN_FILES`, chart `runFiles.enabled`; package
+`internal/runfiles`), where the server reaches S3 (`CONQUEST_S3_ENDPOINT`).
+A run's logs and outputs live in its private bucket, so `s3://` URIs are of
+no use to its callers. Instead, `GET
+/ga4gh/wes/v1/runs/{run_id}/files/{key}` answers `302` with a redirect to
+a URL presigned for exactly that object, valid for 5 minutes and in the
+run's own bucket (shared or per-run, see Run buckets), with
+`Cache-Control: no-store`. `key` is relative to the run's root and must lie
+below its `logs/` or `outputs/` prefix, each segment percent-encoded as
+needed.
+
+- **Who:** the route sits with the WES API: the same authentication (no or
+  an invalid token: `401`), ownership (another caller's run: `404`, see Run
+  owners) and CORS as the run.
+- **What:** only objects below `logs/` (run log, task logs) and `outputs/`.
+  Other keys (the run's request, its work tree), keys with empty, `.` or
+  `..` segments, encoded slashes or backslashes, control characters,
+  prefixes (`.../`), objects that don't exist and runs whose data was
+  deleted (Run retention) all answer `404`.
+- **Responses:** WES responses name these objects by their files URL
+  instead of `s3://`: `run_log.stdout`, each task log's `stdout` and the
+  files in WDL `outputs`. Directory outputs (`.../`) keep their `s3://`
+  URI. The URLs start with `CONQUEST_PUBLIC_URL` (chart
+  `runFiles.publicURL`; default `CONQUEST_STORAGE_GATEWAY_URL`, the same
+  server), or are paths on this server without one.
+- **Where:** the presigned URLs name `CONQUEST_S3_PUBLIC_ENDPOINT` if set,
+  else `CONQUEST_S3_ENDPOINT`, so callers must reach that endpoint. Browsers
+  follow the redirect without the token; to read a file from a page's
+  script (not only download it), the bucket must allow the page's origin
+  (S3 CORS); downloads by link or by a client outside the browser need
+  nothing more.
+
+`CONQUEST_RUN_FILES=false` turns the route off, and responses name logs
+and outputs by `s3://` URIs as before.
 
 ## Federation: Remote TES Endpoints
 
@@ -1091,6 +1129,8 @@ No config files.
 | `CONQUEST_STORAGE_GATEWAY_SECRET`   | —                    | Signs storage gateway URLs (>= 32 bytes) |
 | `CONQUEST_RUNNER_SECRET`            | —                    | Derives runner tokens (>= 32 bytes; see Runner callbacks) |
 | `CONQUEST_CORS_ALLOWED_ORIGINS`     | —                    | Exact origins of browser front ends (see CORS) |
+| `CONQUEST_RUN_FILES`                | `true`               | Serve run logs and outputs (see Run files) |
+| `CONQUEST_PUBLIC_URL`               | storage gateway URL  | Base URL of run file URLs (see Run files) |
 | `CONQUEST_SERVICE_INFO_*`           | —                    | GA4GH service-info base fields (see Service info) |
 | `CONQUEST_RECONCILER_INTERVAL`      | `5s`                 | How often reconcilers poll K8s    |
 | `CONQUEST_ASYNC_DISPATCH`           | `true`               | Submit TES tasks in the background |
@@ -1175,6 +1215,10 @@ authenticated.
 - **Browser front ends and registries**: `cors.allowedOrigins` (exact
   origins, see CORS) and `serviceInfo.*` (see Service info) are empty by
   default.
+- **Run files** (see Run files): on by default (`runFiles.enabled`); set
+  `runFiles.publicURL` to the address WES callers use (default
+  `storageGateway.publicURL` with the gateway), and
+  `storageGateway.s3PublicEndpoint` to an S3 address they reach.
 - **Routes**: the chart creates no Ingress or HTTPRoute. Route publicly
   only what callers outside the cluster need: `/ga4gh/wes/v1/` for
   workflow submitters and, with remote TES endpoints
@@ -1245,6 +1289,12 @@ with `obc` and warns with `shared`.
 In every mode, a WES run submission now ends within 25 s of the handler's
 start, and a submission whose client disconnected or whose time ran out
 before the run was stored stores no run (see obc).
+Run files (see Run files) are on after the upgrade to a chart with them:
+WES responses then name logs and output files by https URLs on this server
+instead of `s3://` URIs. Clients that read the `s3://` URIs (with their own
+S3 access) must follow the URLs instead, or set `runFiles.enabled: false`.
+The route needs no database migration and no route of its own: it lies
+below `/ga4gh/wes/v1/`.
 
 CI publishes the images of every push to `master`: to Docker Hub
 (`docker.io/anurag1201/*`, `.github/workflows/images.yaml`, this repository
