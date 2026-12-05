@@ -23,6 +23,9 @@ func newRunFiles(cfg *config.Config, runs runfiles.Runs, objects runfiles.Object
 	if err != nil {
 		return nil, fmt.Errorf("CONQUEST_PUBLIC_URL: %w", err)
 	}
+	if cfg.PublicURL == "" {
+		log.Warn("run files: no CONQUEST_PUBLIC_URL (or CONQUEST_STORAGE_GATEWAY_URL): WES responses name logs and outputs by paths on this server, not absolute URLs")
+	}
 	log.Info("run files on: run logs and outputs are served to their callers", "public_url", cfg.PublicURL, "url_expiry", files.Expiry())
 	return files, nil
 }

@@ -61,3 +61,19 @@ func TestThroughTheRouter(t *testing.T) {
 		}
 	}
 }
+
+// The route answers GET only: a HEAD redirect would fail at S3, as the
+// presigned URLs are signed for GET.
+func TestHeadIsNotAllowed(t *testing.T) {
+	f := newFixture(t, "conquest")
+	h := wes.NewHandler(nil)
+	h.SetFiles(f.server)
+	router := api.NewRouterWithAuth(h, tes.NewHandler(nil, nil, nil, nil), bearerOwner)
+	req := httptest.NewRequest(http.MethodHead, files+"logs/run.log", nil)
+	req.Header.Set("Authorization", "Bearer alice")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed || len(f.objects.presign) != 0 {
+		t.Errorf("HEAD: %d, presigned %v; want 405, nothing", rec.Code, f.objects.presign)
+	}
+}

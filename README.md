@@ -828,7 +828,9 @@ needed.
   nothing more.
 
 The route answers `GET` only (`HEAD`: `405`), as the presigned URLs are
-signed for `GET`.
+signed for `GET`. When the object store fails (checking the object or
+presigning its URL), it answers `502`, as the storage gateway does: the
+fault is upstream of Conquest, and no redirect is sent.
 
 `CONQUEST_RUN_FILES=false` turns the route off, and responses name logs
 and outputs by `s3://` URIs as before.

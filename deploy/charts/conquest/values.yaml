@@ -289,7 +289,8 @@ runFiles:
   enabled: true
   # This server's base URL as WES callers reach it (CONQUEST_PUBLIC_URL),
   # the prefix of the file URLs. Default: storageGateway.publicURL when the
-  # gateway is enabled, else the URLs are paths on this server.
+  # gateway is enabled, else the URLs are paths on this server (not
+  # absolute URLs, as WES expects: set it whenever the gateway is off).
   publicURL: ""
   # How long each presigned URL is valid (CONQUEST_RUN_FILES_URL_EXPIRY), a
   # Go duration above 0 and at most 1h. Empty: 5m.
