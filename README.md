@@ -1308,13 +1308,19 @@ Upgrading from the chart's earlier defaults (`sha-d618619`) to
   once, so its pod is no longer there to inspect; tasks whose outputs never
   reach S3 fail; per-task routing to remote TES endpoints and the storage
   gateway come along but stay off until configured.
-- **Rolling back** to `sha-d618619`: first stop task creation and let the
-  queue drain (or set `CONQUEST_ASYNC_DISPATCH: "false"` and wait until no task
-  is `QUEUED` without a backend), since the old server has no dispatcher and
-  leaves such tasks `QUEUED` for good. Then run the two down migrations
-  (`migrate -path /migrations -database <DSN> down 2` with the new server
-  image): the old image's `migrate` init container doesn't know version 8 and
-  fails otherwise.
+- **Rolling back** to `sha-d618619`: the old server has no dispatcher and
+  leaves every task that is `QUEUED` without a backend there for good, so
+  first stop new runs and let the active ones finish, with asynchronous
+  dispatch still on (`CONQUEST_ASYNC_DISPATCH: "false"` doesn't help here:
+  the server then starts no dispatcher, and tasks already queued stay
+  queued). Check that no such task is left (`SELECT count(*) FROM tasks
+  WHERE state = 'QUEUED' AND COALESCE(backend_ref, '') = ''` gives `0`).
+  Then scale the Deployment to 0 replicas, so that no new pod re-applies the
+  migrations and no new server reads the dropped columns; run the two down
+  migrations with the new server image
+  (`migrate -path /migrations -database <DSN> down 2`), since the old image's
+  `migrate` init container doesn't know version 8 and fails otherwise; and
+  only then roll the chart back to the old tags.
 
 ## Design Decisions
 
