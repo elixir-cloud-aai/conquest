@@ -30,6 +30,27 @@ type Handler struct {
 	// submitTimeout bounds a run submission from the handler's start; zero:
 	// only the request's context.
 	submitTimeout time.Duration
+	// files serves runs' logs and outputs and names them by URL; nil: none,
+	// and responses carry s3:// URIs.
+	files Files
+}
+
+// Files serves runs' logs and outputs (GET filesRoute) and names them by
+// URL; runfiles.Server satisfies it.
+type Files interface {
+	http.Handler
+	// URL returns the URL that serves uri, an object URI of run in layout,
+	// or uri itself if it serves none.
+	URL(run *domain.Run, layout storage.Layout, uri string) string
+}
+
+// filesRoute is the route of Files (runfiles.RoutePattern).
+const filesRoute = "/ga4gh/wes/v1/runs/{run_id}/files/*"
+
+// SetFiles serves runs' logs and outputs with f, and names them by its URLs
+// in responses. Call it before Routes.
+func (h *Handler) SetFiles(f Files) {
+	h.files = f
 }
 
 // SetSubmitTimeout bounds each run submission, body included, to d from the
@@ -66,6 +87,9 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Post("/ga4gh/wes/v1/runs/{run_id}/cancel", h.CancelRun)
 	r.Get("/ga4gh/wes/v1/runs/{run_id}/tasks", h.ListRunTasks)
 	r.Get("/ga4gh/wes/v1/runs/{run_id}/tasks/{task_id}", h.GetRunTask)
+	if h.files != nil {
+		r.Get(filesRoute, h.files.ServeHTTP)
+	}
 }
 
 func (h *Handler) GetServiceInfo(w http.ResponseWriter, r *http.Request) {
@@ -166,11 +190,11 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request) {
 		Request:     &req,
 		State:       run.State,
 		TaskLogsURL: result.TaskLogsURL,
-		Outputs:     result.Outputs,
+		Outputs:     h.outputURLs(run, layout, result.Outputs),
 		RunLog: &Log{
 			StartTime: controller.TimeStr(run.StartedAt),
 			EndTime:   controller.TimeStr(run.FinishedAt),
-			Stdout:    layout.RunLogURI(run.RunID),
+			Stdout:    h.fileURL(run, layout, layout.RunLogURI(run.RunID)),
 		},
 	}
 	if run.DataDeletedAt != nil {
@@ -249,14 +273,14 @@ func (h *Handler) ListRunTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	layout, deleted, err := h.runLogs(r.Context(), runID)
+	run, layout, err := h.runLogs(r.Context(), runID)
 	if err != nil {
 		handleGetError(w, err)
 		return
 	}
 	logs := make([]TaskLog, 0, len(result.Tasks))
 	for _, t := range result.Tasks {
-		logs = append(logs, taskLog(t, layout, deleted))
+		logs = append(logs, h.taskLog(t, run, layout))
 	}
 
 	writeJSON(w, http.StatusOK, TaskListResponse{
@@ -275,31 +299,79 @@ func (h *Handler) GetRunTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	layout, deleted, err := h.runLogs(r.Context(), runID)
+	run, layout, err := h.runLogs(r.Context(), runID)
 	if err != nil {
 		handleGetError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, taskLog(task, layout, deleted))
+	writeJSON(w, http.StatusOK, h.taskLog(task, run, layout))
 }
 
-// taskLog returns the WES log of a task of a run with the given layout,
-// whose data was deleted at deleted (nil: it exists).
-func taskLog(t *domain.Task, layout storage.Layout, deleted *time.Time) TaskLog {
+// taskLog returns the WES log of a task of run (nil: unknown) with the
+// given layout.
+func (h *Handler) taskLog(t *domain.Task, run *domain.Run, layout storage.Layout) TaskLog {
 	l := TaskLog{
 		ID:        t.TaskID,
 		Name:      t.EngineTaskName,
 		StartTime: controller.TimeStr(t.StartedAt),
 		EndTime:   controller.TimeStr(t.FinishedAt),
 		ExitCode:  t.ExitCode,
-		Stdout:    layout.TaskLogURI(t.RunID, t.TaskID, int(t.Attempt), 0),
+		Stdout:    h.fileURL(run, layout, layout.TaskLogURI(t.RunID, t.TaskID, int(t.Attempt), 0)),
 		TesURI:    fmt.Sprintf("/ga4gh/tes/v1/tasks/%s", t.TESTaskID),
 	}
-	if deleted != nil {
+	if run != nil && run.DataDeletedAt != nil {
 		l.Stdout = ""
-		l.SystemLogs = dataDeletedLogs(*deleted)
+		l.SystemLogs = dataDeletedLogs(*run.DataDeletedAt)
 	}
 	return l
+}
+
+// fileURL returns the URL that serves uri, an object URI of run in layout,
+// with Files; uri itself without Files or run.
+func (h *Handler) fileURL(run *domain.Run, layout storage.Layout, uri string) string {
+	if h.files == nil || run == nil {
+		return uri
+	}
+	return h.files.URL(run, layout, uri)
+}
+
+// outputURLs returns the workflow outputs with every string value that is
+// an object URI of run replaced by its fileURL; outputs as they are without
+// Files or if they aren't JSON.
+func (h *Handler) outputURLs(run *domain.Run, layout storage.Layout, outputs json.RawMessage) json.RawMessage {
+	if h.files == nil || len(outputs) == 0 {
+		return outputs
+	}
+	var v any
+	if err := json.Unmarshal(outputs, &v); err != nil {
+		return outputs
+	}
+	out, err := json.Marshal(mapStrings(v, func(s string) string { return h.fileURL(run, layout, s) }))
+	if err != nil {
+		return outputs
+	}
+	return out
+}
+
+// mapStrings returns v, a decoded JSON value, with f applied to every
+// string in it.
+func mapStrings(v any, f func(string) string) any {
+	switch t := v.(type) {
+	case string:
+		return f(t)
+	case []any:
+		for i := range t {
+			t[i] = mapStrings(t[i], f)
+		}
+		return t
+	case map[string]any:
+		for k := range t {
+			t[k] = mapStrings(t[k], f)
+		}
+		return t
+	default:
+		return v
+	}
 }
 
 // dataDeletedLogs are the system logs of a run, or a task of a run, whose
@@ -367,19 +439,19 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// runLogs returns the layout of the run's objects, in the run's bucket,
-// and when the run's data was deleted (nil: it exists); the server's layout
-// and nil if there is no such run. Any other error is returned: the run's
-// data may be gone, so its log URIs can't be given.
-func (h *Handler) runLogs(ctx context.Context, runID string) (storage.Layout, *time.Time, error) {
+// runLogs returns the run and the layout of its objects, in the run's
+// bucket; nil and the server's layout if there is no such run. Any other
+// error is returned: the run's data may be gone (run.DataDeletedAt), so
+// its log URIs can't be given.
+func (h *Handler) runLogs(ctx context.Context, runID string) (*domain.Run, storage.Layout, error) {
 	run, err := h.ctrl.Run(ctx, runID)
 	if errors.Is(err, pg.ErrNotFound) || (err == nil && run == nil) {
-		return h.ctrl.Layout(), nil, nil
+		return nil, h.ctrl.Layout(), nil
 	}
 	if err != nil {
-		return storage.Layout{}, nil, err
+		return nil, storage.Layout{}, err
 	}
-	return h.ctrl.LayoutOf(run), run.DataDeletedAt, nil
+	return run, h.ctrl.LayoutOf(run), nil
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
