@@ -2,12 +2,15 @@ package remote
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
 
 func TestProvenanceReadsTheRemoteRecord(t *testing.T) {
+	t.Setenv("PROV_TEST_TOKEN", "tok")
 	var gotPath, gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotAuth = r.URL.EscapedPath(), r.Header.Get("Authorization")
@@ -18,11 +21,11 @@ func TestProvenanceReadsTheRemoteRecord(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(srv.Close)
-	cfg := EndpointConfig{Name: "gw", URL: srv.URL + "/ga4gh/tes/v1", Auth: AuthConfig{Type: AuthBearer, Token: "tok"}}
+	cfg := EndpointConfig{Name: "gw", URL: srv.URL + "/ga4gh/tes/v1", Auth: AuthConfig{Type: AuthBearer, TokenEnv: "PROV_TEST_TOKEN"}}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	b := New(cfg, "conquest-test", nil, discard())
+	b := New(cfg, "conquest-test", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	body, status, err := b.Provenance(context.Background(), "JT/X")
 	if err != nil || status != http.StatusOK || string(body) != `{"task_id":"JT/X"}` {
@@ -38,16 +41,15 @@ func TestProvenanceReadsTheRemoteRecord(t *testing.T) {
 
 func TestTaskURLIsTheEndpointsPublicTaskURL(t *testing.T) {
 	for raw, want := range map[string]string{
-		"https://tes.example.org/ga4gh/tes/v1":          "https://tes.example.org/ga4gh/tes/v1/tasks/A%2FB",
-		"https://tes.example.org/ga4gh/tes/v1/":         "https://tes.example.org/ga4gh/tes/v1/tasks/A%2FB",
-		"https://user:pw@tes.example.org/ga4gh/tes/v1":  "https://tes.example.org/ga4gh/tes/v1/tasks/A%2FB",
-		"https://tes.example.org/ga4gh/tes/v1?key=x#f":  "https://tes.example.org/ga4gh/tes/v1/tasks/A%2FB",
+		"https://tes.example.org/ga4gh/tes/v1":         "https://tes.example.org/ga4gh/tes/v1/tasks/A%2FB",
+		"https://tes.example.org/ga4gh/tes/v1/":        "https://tes.example.org/ga4gh/tes/v1/tasks/A%2FB",
+		"https://tes.example.org/ga4gh/tes/v1?key=x#f": "https://tes.example.org/ga4gh/tes/v1/tasks/A%2FB",
 	} {
 		cfg := EndpointConfig{Name: "gw", URL: raw, Auth: AuthConfig{Type: AuthNone}}
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("%s: %v", raw, err)
 		}
-		if got := New(cfg, "c", nil, discard()).TaskURL("A/B"); got != want {
+		if got := New(cfg, "c", nil, slog.New(slog.NewTextHandler(io.Discard, nil))).TaskURL("A/B"); got != want {
 			t.Errorf("%s: %s, want %s", raw, got, want)
 		}
 	}

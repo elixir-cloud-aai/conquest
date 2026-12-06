@@ -319,3 +319,17 @@ func TestUnknownOutcomeIsNotRetryable(t *testing.T) {
 		t.Fatalf("err = %v: a task that may exist on tesk-b must not be submitted again", err)
 	}
 }
+
+func TestRemoteNamesOnlyRemoteEndpoints(t *testing.T) {
+	ep := remote.New(remote.EndpointConfig{Name: "gw", URL: "https://tes.example.org/ga4gh/tes/v1"}, "c", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	b := newBackend(&Config{}, &fakeBackend{name: "local"}, map[string]backend.TaskBackend{"gw": ep, "stub": &fakeBackend{name: "stub"}},
+		nil, "conquest", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if got, ok := b.Remote("gw"); !ok || got != ep {
+		t.Errorf("Remote(gw) = %v, %v", got, ok)
+	}
+	for _, name := range []string{"", "local", "stub", "unknown"} {
+		if _, ok := b.Remote(name); ok {
+			t.Errorf("Remote(%q) found", name)
+		}
+	}
+}

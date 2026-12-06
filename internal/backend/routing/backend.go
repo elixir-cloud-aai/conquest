@@ -141,6 +141,13 @@ func (b *Backend) Cancel(ctx context.Context, task *domain.Task) error {
 	return target.Cancel(ctx, task)
 }
 
+// Remote returns the remote endpoint named name; false for the local
+// backend and unknown names.
+func (b *Backend) Remote(name string) (*remote.Backend, bool) {
+	r, ok := b.remotes[name].(*remote.Backend)
+	return r, ok
+}
+
 func (b *Backend) backendFor(task *domain.Task) (backend.TaskBackend, bool) {
 	if task.BackendName == "" {
 		return b.local, true

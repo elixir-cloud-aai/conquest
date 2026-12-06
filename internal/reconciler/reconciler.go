@@ -32,14 +32,25 @@ func DefaultConfig() Config {
 	}
 }
 
+// TaskObserver hears of each task that reached a final state, after the
+// state is stored and before the backend details are. It may add to
+// status.Details, which are then kept with the task.
+type TaskObserver interface {
+	TaskEnded(ctx context.Context, task *domain.Task, status *backend.BackendStatus)
+}
+
 // Reconciler periodically polls active tasks and syncs their state.
 type Reconciler struct {
-	tasks   repository.TaskStore
-	events  repository.EventStore
-	backend backend.TaskBackend
-	cfg     Config
-	log     *slog.Logger
+	tasks    repository.TaskStore
+	events   repository.EventStore
+	backend  backend.TaskBackend
+	cfg      Config
+	log      *slog.Logger
+	observer TaskObserver
 }
+
+// SetTaskObserver sets the observer of tasks that reach a final state.
+func (r *Reconciler) SetTaskObserver(o TaskObserver) { r.observer = o }
 
 // New creates a Reconciler.
 func New(
@@ -190,6 +201,10 @@ func (r *Reconciler) reconcileTask(ctx context.Context, task *domain.Task) {
 				"err", err,
 			)
 		}
+	}
+
+	if r.observer != nil && status.Phase.IsTerminal() {
+		r.observer.TaskEnded(ctx, task, status)
 	}
 
 	// Update backend state blob.
