@@ -3,7 +3,9 @@
 //
 // GET /ga4gh/wes/v1/runs/{run_id}/files/{key} answers with a short-lived
 // redirect (302) to a URL presigned for exactly that object, in the run's
-// own bucket and with the run's credentials. key is relative to the run's
+// own bucket and with the run's credentials; with Accept: application/json
+// it answers 200 with that URL and its expiry as JSON instead, for browser
+// clients. key is relative to the run's
 // root and must lie below its logs/ or outputs/ prefix. The run is read with
 // the request's context, so the repository's ownership scope applies: other
 // callers' runs, runs whose data was deleted, keys outside those prefixes
@@ -187,8 +189,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// expires_at from before signing: the URL lives at least that long
-	expiresAt := s.now().Add(s.cfg.Expiry).UTC()
-	target, err := presigner.Presign(ctx, http.MethodGet, bucket, key, s.cfg.Expiry)
+	// S3 presigned URLs count whole seconds from a whole-second signing
+	// time: expires_at, taken before signing in whole seconds, is never
+	// later than the URL's own expiry
+	expiry := s.cfg.Expiry.Truncate(time.Second)
+	expiresAt := s.now().UTC().Truncate(time.Second).Add(expiry)
+	target, err := presigner.Presign(ctx, http.MethodGet, bucket, key, expiry)
 	if err != nil {
 		s.log.Error("run files: presign", "run_id", runID, "key", key, "err", err)
 		writeError(w, http.StatusBadGateway, "presign failed")
@@ -220,7 +226,7 @@ type fileLink struct {
 // token (no CORS at S3) get the URL as JSON and navigate to it.
 func wantsJSON(r *http.Request) bool {
 	for _, header := range r.Header.Values("Accept") {
-		for _, part := range strings.Split(header, ",") {
+		for _, part := range splitAccept(header) {
 			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(part))
 			if err != nil || mediaType != "application/json" {
 				continue
@@ -338,4 +344,24 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 		Msg        string `json:"msg"`
 		StatusCode int    `json:"status_code"`
 	}{msg, status})
+}
+
+// splitAccept splits an Accept header at commas outside quoted strings.
+func splitAccept(header string) []string {
+	var parts []string
+	start, quoted, escaped := 0, false, false
+	for i, c := range header {
+		switch {
+		case escaped:
+			escaped = false
+		case quoted && c == '\\':
+			escaped = true
+		case c == '"':
+			quoted = !quoted
+		case c == ',' && !quoted:
+			parts = append(parts, header[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, header[start:])
 }

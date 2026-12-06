@@ -44,6 +44,8 @@ func TestJSONModeGivesThePresignedURL(t *testing.T) {
 		"application/json; charset=utf-8",
 		"text/html;q=0.9, application/json",
 		"application/json, */*",
+		`text/html;x="a,b", application/json`,
+		`application/json;x="a,\"b,c"`,
 	} {
 		rec := f.getAccept(files+"logs/run.log", "alice", accept)
 		if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" {
@@ -139,5 +141,33 @@ func TestJSONModeAcrossAcceptLines(t *testing.T) {
 	}
 	if rec := f.getAccept(files+"logs/run.log", "alice", "text/html", "*/*"); rec.Code != http.StatusFound {
 		t.Errorf("two Accept lines without JSON: %d, want 302", rec.Code)
+	}
+}
+
+// expires_at never promises more than the presigned URL holds: whole
+// seconds from a whole-second time before signing.
+func TestJSONModeExpiryInWholeSeconds(t *testing.T) {
+	f := newFixture(t, "conquest")
+	s, err := New(Config{Expiry: 1500 * time.Millisecond}, f.runs, access{f.objects}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.now = func() time.Time { return time.Date(2026, 12, 6, 17, 0, 0, 900_000_000, time.UTC) }
+	r := chi.NewRouter()
+	r.Get(RoutePattern, s.ServeHTTP)
+	f.router = r
+	rec := f.getAccept(files+"logs/run.log", "alice", "application/json")
+	if !strings.Contains(rec.Body.String(), `"expires_at":"2026-12-06T17:00:01Z"`) {
+		t.Errorf("body %s, want expires_at at 17:00:01", rec.Body)
+	}
+	if last := f.objects.presign[len(f.objects.presign)-1]; !strings.HasSuffix(last, " 1s") {
+		t.Errorf("presigned %q, want 1s", last)
+	}
+}
+
+func TestSplitAccept(t *testing.T) {
+	got := strings.Join(splitAccept(`a;x="1,2", b;y="q\",r", c`), "|")
+	if want := `a;x="1,2"| b;y="q\",r"| c`; got != want {
+		t.Errorf("split %q, want %q", got, want)
 	}
 }

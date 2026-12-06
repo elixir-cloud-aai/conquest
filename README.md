@@ -847,7 +847,8 @@ needed.
   `Cache-Control: no-store` and
   `{"url": "<presigned URL>", "expires_at": "<RFC 3339, UTC>"}`; the page
   then navigates to `url`, which needs no CORS. Errors stay the same
-  (`401`, `404`, `502` with a WES error body). Without `application/json`
+  (`401`, `404`, `500`, `502` with a WES error body). `expires_at` is in
+  whole seconds and never later than the URL's own expiry. Without `application/json`
   in `Accept` (also `*/*` alone) the route redirects, as before; both
   answers carry `Vary: Accept`. A page on another origin reaches the route
   only if its origin is allowed (`CONQUEST_CORS_ALLOWED_ORIGINS`, see
