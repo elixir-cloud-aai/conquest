@@ -311,6 +311,17 @@ runFiles:
   # Go duration above 0 and at most 1h. Empty: 5m.
   urlExpiry: ""
 
+# Task provenance (federation only): when a task sent to a remote TES
+# endpoint ends, the server reads the endpoint's provenance record of it
+# (GET <endpoint>/tasks/<id>/provenance, a proTES extension) with the
+# endpoint's credentials and stores it under the run's outputs
+# (outputs/provenance/<task id>/attempt-<NNN>.json), where run files serve
+# it to the run's owner (CONQUEST_TASK_PROVENANCE). Endpoints without
+# provenance answer 404 or 501, which the task's system logs note. Needs
+# CONQUEST_S3_ENDPOINT.
+taskProvenance:
+  enabled: true
+
 # CORS: exact origins of browser front ends (e.g. a portal) that may call
 # the public WES and TES APIs with a bearer token; preflight requests are
 # answered without a token. Never "*". Empty (default): no CORS headers.

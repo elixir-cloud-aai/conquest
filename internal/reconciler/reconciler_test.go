@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 
 	"github.com/anuragxxd/conquest/internal/backend"
@@ -85,8 +86,9 @@ func (s *stubBackend) Refresh(context.Context, *domain.Task) (*backend.BackendSt
 }
 
 type stubTaskStore struct {
-	calls       []string
-	transitions []string
+	calls        []string
+	transitions  []string
+	backendState json.RawMessage
 }
 
 func (s *stubTaskStore) Create(context.Context, *domain.Task) error { return nil }
@@ -123,8 +125,9 @@ func (s *stubTaskStore) SetBackendAssignment(context.Context, string, string, st
 	return nil
 }
 
-func (s *stubTaskStore) SetBackendState(context.Context, string, json.RawMessage) error {
+func (s *stubTaskStore) SetBackendState(_ context.Context, _ string, state json.RawMessage) error {
 	s.calls = append(s.calls, "SetBackendState")
+	s.backendState = state
 	return nil
 }
 
@@ -160,5 +163,68 @@ func TestReconcileTask_MovesSubmittedQueuedTaskOn(t *testing.T) {
 	want := []string{"QUEUED->INITIALIZING", "INITIALIZING->RUNNING"}
 	if len(store.transitions) != 2 || store.transitions[0] != want[0] || store.transitions[1] != want[1] {
 		t.Fatalf("transitions = %v, want %v", store.transitions, want)
+	}
+}
+
+// observer records the tasks it was told about and adds a detail.
+type observer struct {
+	ended  []string
+	events *stubEventStore // events appended before the observer ran
+	seen   int
+}
+
+func (o *observer) TaskEnded(_ context.Context, task *domain.Task, status *backend.BackendStatus) {
+	o.ended = append(o.ended, task.TaskID+" "+string(status.Phase))
+	if o.events != nil {
+		o.seen = len(o.events.events)
+	}
+	if status.Details == nil {
+		status.Details = map[string]any{}
+	}
+	status.Details["observed"] = true
+}
+
+// The observer hears of terminal states only, after they are stored, and
+// what it adds to the details is kept with the task.
+func TestReconcileTask_TellsTheObserverOfTerminalStates(t *testing.T) {
+	for phase, wantEnded := range map[domain.State]bool{
+		domain.StateComplete:      true,
+		domain.StateExecutorError: true,
+		domain.StateSystemError:   true,
+		domain.StateCanceled:      true,
+		domain.StateRunning:       false,
+	} {
+		store := &stubTaskStore{}
+		events := &stubEventStore{}
+		obs := &observer{events: events}
+		be := &stubBackend{status: &backend.BackendStatus{Phase: phase, Reason: "r"}}
+		r := New(store, events, be, DefaultConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		r.SetTaskObserver(obs)
+		task := domain.NewTask("run-1")
+		task.TESTaskID = task.TaskID
+		task.State = domain.StateRunning
+		if phase == domain.StateRunning {
+			task.State = domain.StateInitializing
+		}
+
+		r.reconcileTask(context.Background(), task)
+
+		if got := len(obs.ended) == 1; got != wantEnded {
+			t.Errorf("%s: ended %v, want %v", phase, obs.ended, wantEnded)
+			continue
+		}
+		if !wantEnded {
+			continue
+		}
+		if obs.seen != 1 {
+			t.Errorf("%s: %d events before the observer, want the state change", phase, obs.seen)
+		}
+		if !slices.Contains(store.calls, "UpdateState") {
+			t.Errorf("%s: calls %v, want UpdateState", phase, store.calls)
+		}
+		var state map[string]any
+		if err := json.Unmarshal(store.backendState, &state); err != nil || state["observed"] != true {
+			t.Errorf("%s: backend state %s, want the observer's detail", phase, store.backendState)
+		}
 	}
 }

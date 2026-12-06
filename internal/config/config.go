@@ -118,6 +118,10 @@ type Config struct {
 	// them by those URLs in WES responses instead of s3:// URIs. Needs
 	// S3Endpoint.
 	RunFiles bool
+	// TaskProvenance stores each remote task's provenance record, read from
+	// its endpoint when it ends, under its run's outputs
+	// (CONQUEST_TASK_PROVENANCE, default true; see internal/provenance).
+	TaskProvenance bool
 	// PublicURL is this server's base URL as WES callers reach it
 	// (CONQUEST_PUBLIC_URL), the prefix of run file URLs. Default:
 	// StorageGatewayURL; empty: those URLs are paths on this server.
@@ -205,6 +209,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	taskProvenance, err := envBoolStrict("CONQUEST_TASK_PROVENANCE", true)
+	if err != nil {
+		return nil, err
+	}
 
 	nextflowRunnerImages := map[string]string{}
 	if raw := strings.TrimSpace(os.Getenv("CONQUEST_NEXTFLOW_RUNNER_IMAGES")); raw != "" {
@@ -245,6 +253,7 @@ func Load() (*Config, error) {
 		AuthConfigFile:                envOr("CONQUEST_AUTH_CONFIG", "/etc/conquest/auth/config.yaml"),
 		StorageGatewayURL:             strings.TrimSpace(os.Getenv("CONQUEST_STORAGE_GATEWAY_URL")),
 		RunFiles:                      runFiles,
+		TaskProvenance:                taskProvenance,
 		PublicURL:                     strings.TrimSpace(os.Getenv("CONQUEST_PUBLIC_URL")),
 		StorageGatewaySecret:          os.Getenv("CONQUEST_STORAGE_GATEWAY_SECRET"),
 		RunnerSecret:                  os.Getenv("CONQUEST_RUNNER_SECRET"),

@@ -32,14 +32,25 @@ func DefaultConfig() Config {
 	}
 }
 
+// TaskObserver hears of each task that reached a final state, after the
+// state is stored and before the backend details are. It may add to
+// status.Details, which are then kept with the task.
+type TaskObserver interface {
+	TaskEnded(ctx context.Context, task *domain.Task, status *backend.BackendStatus)
+}
+
 // Reconciler periodically polls active tasks and syncs their state.
 type Reconciler struct {
-	tasks   repository.TaskStore
-	events  repository.EventStore
-	backend backend.TaskBackend
-	cfg     Config
-	log     *slog.Logger
+	tasks    repository.TaskStore
+	events   repository.EventStore
+	backend  backend.TaskBackend
+	cfg      Config
+	log      *slog.Logger
+	observer TaskObserver
 }
+
+// SetTaskObserver sets the observer of tasks that reach a final state.
+func (r *Reconciler) SetTaskObserver(o TaskObserver) { r.observer = o }
 
 // New creates a Reconciler.
 func New(
@@ -192,6 +203,26 @@ func (r *Reconciler) reconcileTask(ctx context.Context, task *domain.Task) {
 		}
 	}
 
+	// Append event.
+	payload, _ := json.Marshal(domain.StateChangePayload{
+		FromState: task.State,
+		ToState:   status.Phase,
+		Reason:    status.Reason,
+	})
+	event := domain.NewEvent(task.RunID, task.TaskID, domain.EventTaskStateChanged, payload)
+	if err := r.events.Append(ctx, event); err != nil {
+		r.log.Error("failed to append state change event",
+			"task_id", task.TESTaskID,
+			"err", err,
+		)
+	}
+
+	// after the event: a slow observer mustn't let the run's end be
+	// recorded before its tasks' ends
+	if r.observer != nil && status.Phase.IsTerminal() {
+		r.observer.TaskEnded(ctx, task, status)
+	}
+
 	// Update backend state blob.
 	if status.PodName != "" || len(status.Details) > 0 {
 		state := map[string]any{"reason": status.Reason}
@@ -210,17 +241,4 @@ func (r *Reconciler) reconcileTask(ctx context.Context, task *domain.Task) {
 		}
 	}
 
-	// Append event.
-	payload, _ := json.Marshal(domain.StateChangePayload{
-		FromState: task.State,
-		ToState:   status.Phase,
-		Reason:    status.Reason,
-	})
-	event := domain.NewEvent(task.RunID, task.TaskID, domain.EventTaskStateChanged, payload)
-	if err := r.events.Append(ctx, event); err != nil {
-		r.log.Error("failed to append state change event",
-			"task_id", task.TESTaskID,
-			"err", err,
-		)
-	}
 }
