@@ -3,7 +3,9 @@
 //
 // GET /ga4gh/wes/v1/runs/{run_id}/files/{key} answers with a short-lived
 // redirect (302) to a URL presigned for exactly that object, in the run's
-// own bucket and with the run's credentials. key is relative to the run's
+// own bucket and with the run's credentials; with Accept: application/json
+// it answers 200 with that URL and its expiry as JSON instead, for browser
+// clients. key is relative to the run's
 // root and must lie below its logs/ or outputs/ prefix. The run is read with
 // the request's context, so the repository's ownership scope applies: other
 // callers' runs, runs whose data was deleted, keys outside those prefixes
@@ -20,8 +22,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -94,6 +98,7 @@ type Server struct {
 	runs    Runs
 	objects Objects
 	log     *slog.Logger
+	now     func() time.Time
 }
 
 // New returns a Server.
@@ -121,7 +126,7 @@ func New(cfg Config, runs Runs, objects Objects, log *slog.Logger) (*Server, err
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{cfg: cfg, runs: runs, objects: objects, log: log}, nil
+	return &Server{cfg: cfg, runs: runs, objects: objects, log: log, now: time.Now}, nil
 }
 
 // Expiry is how long the presigned URLs the Server redirects to are valid.
@@ -134,6 +139,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		notFound(w)
 		return
 	}
+	// the answer depends on Accept (redirect or JSON)
+	w.Header().Add("Vary", "Accept")
 	ctx := r.Context()
 	// Fail closed: only callers scoped to an owner (authentication on) are
 	// served; an unscoped context would see every run.
@@ -181,16 +188,59 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "run storage unavailable")
 		return
 	}
-	target, err := presigner.Presign(ctx, http.MethodGet, bucket, key, s.cfg.Expiry)
+	// expires_at from before signing: the URL lives at least that long
+	// S3 presigned URLs count whole seconds from a whole-second signing
+	// time: expires_at, taken before signing in whole seconds, is never
+	// later than the URL's own expiry
+	expiry := s.cfg.Expiry.Truncate(time.Second)
+	expiresAt := s.now().UTC().Truncate(time.Second).Add(expiry)
+	target, err := presigner.Presign(ctx, http.MethodGet, bucket, key, expiry)
 	if err != nil {
 		s.log.Error("run files: presign", "run_id", runID, "key", key, "err", err)
 		writeError(w, http.StatusBadGateway, "presign failed")
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	if wantsJSON(r) {
+		s.log.Info("run files: presigned URL", "run_id", runID, "key", rel)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(fileLink{target.String(), expiresAt.Format(time.RFC3339)})
+		return
+	}
 	s.log.Info("run files: redirect", "run_id", runID, "key", rel)
 	w.Header().Set("Location", target.String())
-	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusFound)
+}
+
+// fileLink is the JSON answer: the presigned URL and when it expires
+// (RFC 3339, UTC).
+type fileLink struct {
+	URL       string `json:"url"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+// wantsJSON reports whether the request accepts application/json (with a
+// q above 0): browser clients that can't follow the redirect with their
+// token (no CORS at S3) get the URL as JSON and navigate to it.
+func wantsJSON(r *http.Request) bool {
+	for _, header := range r.Header.Values("Accept") {
+		for _, part := range splitAccept(header) {
+			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(part))
+			if err != nil || mediaType != "application/json" {
+				continue
+			}
+			if q, ok := params["q"]; ok {
+				// RFC 9110: q is 0 to 1; NaN, Inf and others don't count
+				if v, err := strconv.ParseFloat(q, 64); err != nil || !(v > 0 && v <= 1) {
+					continue
+				}
+			}
+			return true
+		}
+	}
+	return false
 }
 
 // URL returns the files URL of uri, an s3:// URI of an object below the
@@ -294,4 +344,24 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 		Msg        string `json:"msg"`
 		StatusCode int    `json:"status_code"`
 	}{msg, status})
+}
+
+// splitAccept splits an Accept header at commas outside quoted strings.
+func splitAccept(header string) []string {
+	var parts []string
+	start, quoted, escaped := 0, false, false
+	for i, c := range header {
+		switch {
+		case escaped:
+			escaped = false
+		case quoted && c == '\\':
+			escaped = true
+		case c == '"':
+			quoted = !quoted
+		case c == ',' && !quoted:
+			parts = append(parts, header[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, header[start:])
 }
