@@ -169,3 +169,11 @@ func (c *S3Client) DeletePrefix(ctx context.Context, bucket, prefix string) erro
 func (c *S3Client) Presign(ctx context.Context, method, bucket, key string, expires time.Duration) (*url.URL, error) {
 	return c.mc.Presign(ctx, method, bucket, key, expires, nil)
 }
+
+// PresignGet returns a URL that GETs the object without credentials until
+// it expires, like Presign. params (S3's response-content-disposition,
+// response-content-type, ...) are signed into the URL, so the store
+// answers with those response headers and nobody can drop them.
+func (c *S3Client) PresignGet(ctx context.Context, bucket, key string, expires time.Duration, params url.Values) (*url.URL, error) {
+	return c.mc.PresignedGetObject(ctx, bucket, key, expires, params)
+}

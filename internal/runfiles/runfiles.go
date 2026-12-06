@@ -5,7 +5,10 @@
 // redirect (302) to a URL presigned for exactly that object, in the run's
 // own bucket and with the run's credentials; with Accept: application/json
 // it answers 200 with that URL and its expiry as JSON instead, for browser
-// clients. key is relative to the run's
+// clients. Either URL makes the object store send the object as a download
+// (Content-Disposition: attachment, Content-Type: application/octet-stream),
+// so that no output, e.g. HTML or SVG a workflow wrote, is rendered on the
+// store's origin (generic-issues#202). key is relative to the run's
 // root and must lie below its logs/ or outputs/ prefix. The run is read with
 // the request's context, so the repository's ownership scope applies: other
 // callers' runs, runs whose data was deleted, keys outside those prefixes
@@ -25,6 +28,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -78,6 +82,13 @@ type Runs interface {
 type Objects interface {
 	Client(ctx context.Context, runID string) (string, runbucket.Client, error)
 	PresignClient(ctx context.Context, runID string) (string, runbucket.Client, error)
+}
+
+// downloadPresigner presigns GETs with signed response header overrides;
+// objstore.S3Client satisfies it. A PresignClient without it is refused
+// (502): its URLs would let browsers render outputs.
+type downloadPresigner interface {
+	PresignGet(ctx context.Context, bucket, key string, expires time.Duration, params url.Values) (*url.URL, error)
 }
 
 // Config configures a Server.
@@ -194,7 +205,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// later than the URL's own expiry
 	expiry := s.cfg.Expiry.Truncate(time.Second)
 	expiresAt := s.now().UTC().Truncate(time.Second).Add(expiry)
-	target, err := presigner.Presign(ctx, http.MethodGet, bucket, key, expiry)
+	dl, ok := presigner.(downloadPresigner)
+	if !ok {
+		s.log.Error("run files: the object store client can't presign downloads", "run_id", runID)
+		writeError(w, http.StatusBadGateway, "presign failed")
+		return
+	}
+	target, err := dl.PresignGet(ctx, bucket, key, expiry, downloadParams(path.Base(rel)))
 	if err != nil {
 		s.log.Error("run files: presign", "run_id", runID, "key", key, "err", err)
 		writeError(w, http.StatusBadGateway, "presign failed")
@@ -212,6 +229,85 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("run files: redirect", "run_id", runID, "key", rel)
 	w.Header().Set("Location", target.String())
 	w.WriteHeader(http.StatusFound)
+}
+
+// downloadParams are the response overrides of every run-file URL: a
+// download named after the object, of a type no browser renders.
+func downloadParams(name string) url.Values {
+	return url.Values{
+		"response-content-disposition": {contentDisposition(name)},
+		"response-content-type":        {"application/octet-stream"},
+	}
+}
+
+// contentDisposition returns an attachment disposition for a file name
+// (RFC 6266): filename as a quoted string of printable ASCII, with '"' and
+// '\' escaped and other characters replaced by '_'; if a character had to
+// be replaced and the name is valid UTF-8, also filename* with the name
+// itself (RFC 8187). An empty name (or ".") is "download"; invalid UTF-8
+// becomes '_'; names longer than maxNameRunes are shortened, keeping their
+// extension, so the URL that carries them stays short.
+func contentDisposition(name string) string {
+	if name == "" || name == "." {
+		name = "download"
+	}
+	name = shorten(strings.ToValidUTF8(name, "_"), maxNameRunes)
+	var fallback strings.Builder
+	replaced := false
+	for _, r := range name {
+		switch {
+		case r == '"' || r == '\\':
+			fallback.WriteByte('\\')
+			fallback.WriteRune(r)
+		case r >= 0x20 && r < 0x7f:
+			fallback.WriteRune(r)
+		default:
+			fallback.WriteByte('_')
+			replaced = true
+		}
+	}
+	d := `attachment; filename="` + fallback.String() + `"`
+	if replaced {
+		d += "; filename*=UTF-8''" + extValue(name)
+	}
+	return d
+}
+
+// maxNameRunes bounds the file name in a Content-Disposition: it appears
+// twice there, percent-encoded in the presigned URL.
+const maxNameRunes = 200
+
+// shorten cuts a valid UTF-8 name to at most max runes, keeping an
+// extension of up to 16 runes.
+func shorten(name string, max int) string {
+	runes := []rune(name)
+	if len(runes) <= max {
+		return name
+	}
+	ext := []rune(path.Ext(name))
+	if len(ext) > 16 {
+		ext = nil
+	}
+	return string(runes[:max-len(ext)]) + string(ext)
+}
+
+// extValue percent-encodes s as the value-chars of RFC 8187: attr-chars
+// as they are, every other byte as %XX.
+func extValue(s string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') ||
+			strings.IndexByte("!#$&+-.^_`|~", c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(hex[c>>4])
+		b.WriteByte(hex[c&15])
+	}
+	return b.String()
 }
 
 // fileLink is the JSON answer: the presigned URL and when it expires

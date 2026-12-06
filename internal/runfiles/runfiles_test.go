@@ -62,15 +62,23 @@ type bucketObjects struct {
 	objstore.Client
 	bucket  string
 	keys    map[string]bool
-	presign []string // presigned "METHOD bucket/key expiry"
+	presign []string     // presigned "METHOD bucket/key expiry"
+	params  []url.Values // the response overrides of each presigned URL
 }
 
 func (b *bucketObjects) Exists(_ context.Context, bucket, key string) (bool, error) {
 	return bucket == b.bucket && b.keys[key], nil
 }
 
-func (b *bucketObjects) Presign(_ context.Context, method, bucket, key string, expires time.Duration) (*url.URL, error) {
-	b.presign = append(b.presign, method+" "+bucket+"/"+key+" "+expires.String())
+// Presign is the plain presign of runbucket.Client; the server must not
+// use it, as its URLs carry no response overrides.
+func (b *bucketObjects) Presign(context.Context, string, string, string, time.Duration) (*url.URL, error) {
+	return nil, errors.New("Presign: use PresignGet")
+}
+
+func (b *bucketObjects) PresignGet(_ context.Context, bucket, key string, expires time.Duration, params url.Values) (*url.URL, error) {
+	b.presign = append(b.presign, http.MethodGet+" "+bucket+"/"+key+" "+expires.String())
+	b.params = append(b.params, params)
 	return presigned(bucket + "/" + key), nil
 }
 
@@ -309,11 +317,11 @@ func (f failingStorage) Exists(ctx context.Context, bucket, key string) (bool, e
 	return f.bucketObjects.Exists(ctx, bucket, key)
 }
 
-func (f failingStorage) Presign(ctx context.Context, method, bucket, key string, expires time.Duration) (*url.URL, error) {
+func (f failingStorage) PresignGet(ctx context.Context, bucket, key string, expires time.Duration, params url.Values) (*url.URL, error) {
 	if f.at == "presign" {
 		return nil, errors.New("no keys")
 	}
-	return f.bucketObjects.Presign(ctx, method, bucket, key, expires)
+	return f.bucketObjects.PresignGet(ctx, bucket, key, expires, params)
 }
 
 func (f failingStorage) Client(context.Context, string) (string, runbucket.Client, error) {
