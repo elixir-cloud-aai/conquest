@@ -72,7 +72,9 @@ type RunController struct {
 	artifacts   objstore.Client
 	runBuckets  runbucket.Provisioner // nil: every run uses layout.Bucket
 	runObjects  RunObjects            // nil: artifacts, in the run's bucket
-	log         *slog.Logger
+	// servableOutputs filters listed outputs (SetServableOutputs); nil: all
+	servableOutputs func(rel string) bool
+	log             *slog.Logger
 }
 
 // RunObjects gives the server a run's bucket and a client with the run's
@@ -410,6 +412,13 @@ func (c *RunController) GetRun(ctx context.Context, runID string) (*RunLog, erro
 		outputs, err = c.loadWorkflowOutputs(ctx, run)
 		if err != nil {
 			c.log.Warn("failed to load workflow outputs artifact", "run_id", run.RunID, "err", err)
+		}
+	}
+	// Nextflow and Snakemake: the objects below the outputs prefix
+	if (c.artifacts != nil || c.runObjects != nil) && listsOutputs(run) {
+		outputs, err = c.listOutputs(ctx, run)
+		if err != nil {
+			c.log.Warn("failed to list run outputs", "run_id", run.RunID, "err", err)
 		}
 	}
 

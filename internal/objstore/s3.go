@@ -86,6 +86,33 @@ func (c *S3Client) ListPrefix(ctx context.Context, bucket, prefix string) ([]str
 	return keys, nil
 }
 
+// maxPageKeys is the largest page S3 lists (max-keys).
+const maxPageKeys = 1000
+
+// ListPrefixMax returns at most limit keys matching a prefix, in key order
+// (as S3 lists them), and stops listing there; more reports whether keys
+// were left out.
+func (c *S3Client) ListPrefixMax(ctx context.Context, bucket, prefix string, limit int) (keys []string, more bool, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// pages of limit+1 keys, but never above S3's maximum page size
+	pageSize := min(limit+1, maxPageKeys)
+	for obj := range c.mc.ListObjects(ctx, bucket, minio.ListObjectsOptions{
+		Prefix:    prefix,
+		Recursive: true,
+		MaxKeys:   pageSize,
+	}) {
+		if obj.Err != nil {
+			return nil, false, obj.Err
+		}
+		if len(keys) == limit {
+			return keys, true, nil
+		}
+		keys = append(keys, obj.Key)
+	}
+	return keys, false, nil
+}
+
 // DeletePrefix deletes every object whose key starts with prefix, in
 // batches (S3 DeleteObjects) as it lists them. Nothing to delete is no
 // error. It refuses an empty prefix, which would empty the bucket.

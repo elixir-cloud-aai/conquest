@@ -400,6 +400,7 @@ func run(log *slog.Logger) error {
 	}
 	if files != nil {
 		wesHandler.SetFiles(files)
+		runCtrl.SetServableOutputs(runfiles.Servable)
 	}
 	// Task provenance: remote tasks' records attached to their runs.
 	var provObjects provenance.Objects

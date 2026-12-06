@@ -448,7 +448,7 @@ without a run root, such as the stub runs of standalone TES tasks, are in
 credentials (the provisioner's, kept in memory and never logged; for runs
 in `CONQUEST_S3_BUCKET`, the server's own):
 
-- WES: the outputs of WDL runs are read from the run's bucket, and the log
+- WES: the outputs of WDL runs are read, and those of finished Nextflow and Snakemake runs listed, from the run's bucket, and the log
   URIs (`run_log.stdout`, task logs) name it (`CONQUEST_S3_BUCKET` if the
   run root can't be read); with run files on, responses carry their files
   URLs instead (see [Run files](#run-files)), which serve the objects from
@@ -832,8 +832,8 @@ needed.
   `404`.
 - **Responses:** WES responses name these objects by their files URL
   instead of `s3://`: `run_log.stdout`, each task log's `stdout` and the
-  files in WDL `outputs`. Directory outputs (`.../`) keep their `s3://`
-  URI. The URLs start with `CONQUEST_PUBLIC_URL` (chart
+  files in `outputs` (see Run outputs below). Directory outputs (`.../`)
+  keep their `s3://` URI. The URLs start with `CONQUEST_PUBLIC_URL` (chart
   `runFiles.publicURL`; default `CONQUEST_STORAGE_GATEWAY_URL`, the same
   server), or are paths on this server without one.
 - **Where:** the presigned URLs name `CONQUEST_S3_PUBLIC_ENDPOINT` if set,
@@ -855,6 +855,27 @@ needed.
   answers carry `Vary: Accept`. A page on another origin reaches the route
   only if its origin is allowed (`CONQUEST_CORS_ALLOWED_ORIGINS`, see
   CORS), as for any WES call with a token.
+
+**Run outputs** (`outputs` of `GET /runs/{run_id}`; its shape depends on
+the engine, and only string values that name run objects become URLs):
+
+- WDL runs: the workflow's outputs document, as miniwdl writes it
+  (workflow-qualified names; values may be nested or not strings).
+- Nextflow and Snakemake runs, once finished: the objects their workflows
+  wrote below the run's outputs prefix (`<run root>outputs/`; the
+  Snakemake runner gets it as `CONQUEST_OUTPUT_DIR_URI`), as an object
+  of path relative to that prefix -> URL, e.g.
+  `{"hello/world.txt": "https://.../files/outputs/hello/world.txt"}`.
+  - The list is read from the bucket at each request, and the listing
+    stops after the first 1000 objects below the prefix in path order
+    (with the S3 store: before the exclusions below) (the response gives no sign of more; the
+    server log does). It takes at most 10 s.
+  - Left out: directory markers, remote tasks' provenance records under
+    `provenance/`, and, with run files, keys the route can't serve (e.g.
+    empty or `..` segments).
+  - `outputs` stays empty while the run is running, without such objects,
+    and after a failed listing (logged). While run retention deletes the
+    run's data, the list can shrink between requests.
 
 The route answers `GET` only (`HEAD`: `405`), as the presigned URLs are
 signed for `GET`. When the object store fails (checking the object or
@@ -1399,6 +1420,8 @@ S3 access) must follow the URLs instead, or set `runFiles.enabled: false`.
 During a rolling update (the chart's default strategy), a files URL from a
 new pod can briefly reach an old pod without the route and get `404`;
 `conquest.strategy: {type: Recreate}` avoids that window.
+Also new: finished Nextflow and Snakemake runs list their outputs in
+`outputs` (see Run outputs), where they had none. No migration.
 The route needs no database migration and no route of its own: it lies
 below `/ga4gh/wes/v1/`.
 With federation, task logs then name remote tasks by their URL at the

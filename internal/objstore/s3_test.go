@@ -20,6 +20,7 @@ type fakeS3 struct {
 	listFails bool
 	failKey   string // DeleteObjects reports an error for this key
 	deleted   []string
+	maxKeys   []string // max-keys of each list request
 }
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +36,7 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, `<Error><Code>AccessDenied</Code><Message>no</Message></Error>`)
 			return
 		}
+		f.maxKeys = append(f.maxKeys, q.Get("max-keys"))
 		prefix := q.Get("prefix")
 		var b strings.Builder
 		b.WriteString(`<ListBucketResult><Name>b</Name><IsTruncated>false</IsTruncated>`)
@@ -123,5 +125,28 @@ func TestDeletePrefix_StopsWithTheContext(t *testing.T) {
 	}
 	if len(f.deleted) != 0 {
 		t.Fatalf("deleted %v after cancel", f.deleted)
+	}
+}
+
+func TestListPrefixMax_StopsAtMax(t *testing.T) {
+	f := &fakeS3{keys: []string{"p/a", "p/b", "p/c", "q/d"}}
+	c := fakeClient(t, f)
+	for _, tc := range []struct {
+		limit int
+		keys  string
+		more  bool
+	}{{2, "p/a,p/b", true}, {3, "p/a,p/b,p/c", false}, {5, "p/a,p/b,p/c", false}, {1000, "p/a,p/b,p/c", false}} {
+		keys, more, err := c.ListPrefixMax(context.Background(), "bkt", "p/", tc.limit)
+		if err != nil || strings.Join(keys, ",") != tc.keys || more != tc.more {
+			t.Errorf("limit %d: %v %v %v, want %s %v", tc.limit, keys, more, err, tc.keys, tc.more)
+		}
+	}
+	// limit+1 per page, never above S3's 1000
+	if strings.Join(f.maxKeys, ",") != "3,4,6,1000" {
+		t.Errorf("max-keys asked %v, want max+1 each", f.maxKeys)
+	}
+	f.listFails = true
+	if _, _, err := c.ListPrefixMax(context.Background(), "bkt", "p/", 2); err == nil {
+		t.Error("list fails: no error")
 	}
 }
