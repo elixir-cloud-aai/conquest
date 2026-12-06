@@ -11,16 +11,33 @@ import (
 	"github.com/anuragxxd/conquest/internal/objstore"
 )
 
-// maxListedOutputs caps the outputs listed for one run.
+// maxListedOutputs caps the outputs listed for one run, so that a run with
+// very many output files neither slows down nor bloats GetRun (a var so
+// that tests can lower it).
 var maxListedOutputs = 1000
 
 // listOutputsTimeout bounds the listing of one run's outputs.
 const listOutputsTimeout = 10 * time.Second
 
-// listedOutputsPrefixesSkipped are subdirectories of the outputs prefix
-// that aren't workflow outputs: remote tasks' provenance records, which
-// task logs name.
-var listedOutputsPrefixesSkipped = []string{"provenance/"}
+// skippedOutputPrefixes are subdirectories of the outputs prefix that
+// aren't workflow outputs: remote tasks' provenance records, which task
+// logs name.
+var skippedOutputPrefixes = []string{"provenance/"}
+
+// maxLister lists at most max keys below a prefix, in key order, and says
+// whether there were more (objstore.S3Client); stores without it are
+// listed in full.
+type maxLister interface {
+	ListPrefixMax(ctx context.Context, bucket, prefix string, max int) ([]string, bool, error)
+}
+
+// SetServableOutputs makes listed outputs only the keys (relative to the
+// run's root) that servable accepts: those the run-files route serves
+// (runfiles.Servable), so responses never mix files URLs with s3:// URIs.
+// Without it, every key is listed.
+func (c *RunController) SetServableOutputs(servable func(rel string) bool) {
+	c.servableOutputs = servable
+}
 
 // listsOutputs reports whether run's outputs are the objects below its
 // outputs prefix: finished Nextflow and Snakemake runs, whose engines write
@@ -33,8 +50,9 @@ func listsOutputs(run *domain.Run) bool {
 
 // listOutputs returns run's outputs as a JSON object of path (relative to
 // the outputs prefix) -> object URI, in path order, at most
-// maxListedOutputs; nil when there are none. WES responses name the URIs
-// by their run-files URLs.
+// maxListedOutputs; nil when there are none. With SetServableOutputs, only
+// keys that the run-files route serves are listed (WES responses name them
+// by its URLs).
 func (c *RunController) listOutputs(ctx context.Context, run *domain.Run) (json.RawMessage, error) {
 	layout := c.LayoutOf(run)
 	var store objstore.Client = c.artifacts
@@ -48,7 +66,16 @@ func (c *RunController) listOutputs(ctx context.Context, run *domain.Run) (json.
 	ctx, cancel := context.WithTimeout(ctx, listOutputsTimeout)
 	defer cancel()
 	prefix := layout.OutputsDir(run.RunID)
-	keys, err := store.ListPrefix(ctx, layout.Bucket, prefix)
+	// with ListPrefixMax, keys left out by the filters below can make the
+	// list a little shorter than the cap
+	var keys []string
+	var more bool
+	var err error
+	if l, ok := store.(maxLister); ok {
+		keys, more, err = l.ListPrefixMax(ctx, layout.Bucket, prefix, maxListedOutputs)
+	} else {
+		keys, err = store.ListPrefix(ctx, layout.Bucket, prefix)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -57,14 +84,18 @@ func (c *RunController) listOutputs(ctx context.Context, run *domain.Run) (json.
 	outputs := map[string]string{}
 	for _, key := range keys {
 		rel, ok := strings.CutPrefix(key, prefix)
-		if !ok || rel == "" || strings.HasSuffix(rel, "/") || skippedOutput(rel) {
+		if !ok || rel == "" || strings.HasSuffix(rel, "/") || skippedOutput(rel) ||
+			(c.servableOutputs != nil && !c.servableOutputs("outputs/"+rel)) {
 			continue
 		}
 		if len(outputs) == maxListedOutputs {
-			c.log.Warn("run outputs: more than listed", "run_id", run.RunID, "listed", maxListedOutputs)
+			more = true
 			break
 		}
 		outputs[rel] = base + rel
+	}
+	if more {
+		c.log.Info("run outputs: listed the first only", "run_id", run.RunID, "listed", len(outputs))
 	}
 	if len(outputs) == 0 {
 		return nil, nil
@@ -72,8 +103,10 @@ func (c *RunController) listOutputs(ctx context.Context, run *domain.Run) (json.
 	return json.Marshal(outputs)
 }
 
+// skippedOutput reports whether rel, relative to the outputs prefix, lies
+// below one of skippedOutputPrefixes.
 func skippedOutput(rel string) bool {
-	for _, p := range listedOutputsPrefixesSkipped {
+	for _, p := range skippedOutputPrefixes {
 		if strings.HasPrefix(rel, p) {
 			return true
 		}

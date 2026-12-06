@@ -397,6 +397,7 @@ func run(log *slog.Logger) error {
 	}
 	if files != nil {
 		wesHandler.SetFiles(files)
+		runCtrl.SetServableOutputs(runfiles.Servable)
 	}
 	tesHandler := tes.NewHandler(runStore, taskStore, eventStore, tasks)
 	if runnerTokens != nil {

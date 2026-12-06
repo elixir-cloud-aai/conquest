@@ -128,3 +128,101 @@ func TestGetRun_CapsListedOutputs(t *testing.T) {
 		t.Errorf("outputs %s, want %s", result.Outputs, want)
 	}
 }
+
+// maxListingClient lists through ListPrefixMax, as the S3 client does.
+type maxListingClient struct {
+	listingClient
+	max []int
+}
+
+func (c *maxListingClient) ListPrefixMax(ctx context.Context, bucket, prefix string, max int) ([]string, bool, error) {
+	c.max = append(c.max, max)
+	keys, err := c.listingClient.ListPrefix(ctx, bucket, prefix)
+	if len(keys) > max {
+		return keys[:max], true, err
+	}
+	return keys, false, err
+}
+
+func (c *maxListingClient) Presign(context.Context, string, string, string, time.Duration) (*url.URL, error) {
+	return nil, errors.New("not used")
+}
+
+type maxListingObjects struct{ client *maxListingClient }
+
+func (o maxListingObjects) Client(context.Context, string) (string, runbucket.Client, error) {
+	return "run-a", o.client, nil
+}
+
+// A store that can stop listing is asked for no more than the cap.
+func TestGetRun_ListsNoMoreThanTheCap(t *testing.T) {
+	old := maxListedOutputs
+	maxListedOutputs = 2
+	t.Cleanup(func() { maxListedOutputs = old })
+	client := &maxListingClient{listingClient: listingClient{keys: []string{outputsOfA + "a", outputsOfA + "b", outputsOfA + "c"}}}
+	ctrl := runObjectsController(&runStoreStub{getRun: finishedRun("snakemake")})
+	ctrl.SetRunObjects(maxListingObjects{client})
+	result, err := ctrl.GetRun(context.Background(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(client.max) != 1 || client.max[0] != 2 || len(client.listed) != 1 {
+		t.Errorf("asked max %v, listed %v", client.max, client.listed)
+	}
+	if want := `{"a":"s3://run-a/` + outputsOfA + `a","b":"s3://run-a/` + outputsOfA + `b"}`; string(result.Outputs) != want {
+		t.Errorf("outputs %s, want %s", result.Outputs, want)
+	}
+}
+
+// With SetServableOutputs, keys the filter refuses aren't listed; it gets
+// keys relative to the run's root.
+func TestGetRun_ListsOnlyServableOutputs(t *testing.T) {
+	client := &listingClient{keys: []string{outputsOfA + "ok.txt", outputsOfA + "odd//key"}}
+	ctrl := listingController(finishedRun("snakemake"), client)
+	var asked []string
+	ctrl.SetServableOutputs(func(rel string) bool {
+		asked = append(asked, rel)
+		return !strings.Contains(rel, "//")
+	})
+	result, err := ctrl.GetRun(context.Background(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"ok.txt":"s3://run-a/` + outputsOfA + `ok.txt"}`; string(result.Outputs) != want {
+		t.Errorf("outputs %s, want %s", result.Outputs, want)
+	}
+	if strings.Join(asked, ",") != "outputs/odd//key,outputs/ok.txt" {
+		t.Errorf("filter asked %v", asked)
+	}
+}
+
+// Without per-run clients, the shared store lists the run's prefix in the
+// bucket of its root.
+func TestGetRun_ListsOutputsWithTheSharedStore(t *testing.T) {
+	ctrl := runObjectsController(&runStoreStub{getRun: finishedRun("nextflow")})
+	store := &sharedListing{listingClient{keys: []string{outputsOfA + "x.txt"}}}
+	ctrl.SetArtifactStore(store)
+	result, err := ctrl.GetRun(context.Background(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"x.txt":"s3://run-a/` + outputsOfA + `x.txt"}`; string(result.Outputs) != want {
+		t.Errorf("outputs %s, want %s", result.Outputs, want)
+	}
+	if len(store.listed) != 1 || store.listed[0] != "run-a/"+outputsOfA {
+		t.Errorf("listed %v", store.listed)
+	}
+}
+
+// sharedListing is the shared artifact store (no Presign needed).
+type sharedListing struct{ listingClient }
+
+// A run whose client can't be had lists nothing and fails nothing.
+func TestGetRun_ListsNoOutputsWithoutTheRunsClient(t *testing.T) {
+	ctrl := runObjectsController(&runStoreStub{getRun: finishedRun("snakemake")})
+	ctrl.SetRunObjects(&runObjectsStub{})
+	result, err := ctrl.GetRun(context.Background(), "a")
+	if err != nil || result.Outputs != nil {
+		t.Errorf("outputs %s, err %v; want neither", result.Outputs, err)
+	}
+}

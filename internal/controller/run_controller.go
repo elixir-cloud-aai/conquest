@@ -72,7 +72,9 @@ type RunController struct {
 	artifacts   objstore.Client
 	runBuckets  runbucket.Provisioner // nil: every run uses layout.Bucket
 	runObjects  RunObjects            // nil: artifacts, in the run's bucket
-	log         *slog.Logger
+	// servableOutputs filters listed outputs (SetServableOutputs); nil: all
+	servableOutputs func(rel string) bool
+	log             *slog.Logger
 }
 
 // RunObjects gives the server a run's bucket and a client with the run's

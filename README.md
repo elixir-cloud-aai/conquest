@@ -847,11 +847,16 @@ needed.
   wrote below the run's outputs prefix (`<run root>outputs/`; the
   Snakemake runner gets it as `CONQUEST_OUTPUT_DIR_URI`), as an object
   of path relative to that prefix -> URL, e.g.
-  `{"hello/world.txt": "https://.../files/outputs/hello/world.txt"}`. The
-  list is read from the bucket each time (at most 1000 entries in path
-  order; directory markers and remote tasks' provenance records under
-  `provenance/` left out). Without them, or while the run is running,
-  `outputs` stays empty; a failed listing is logged and leaves it empty.
+  `{"hello/world.txt": "https://.../files/outputs/hello/world.txt"}`.
+  - The list is read from the bucket at each request, and the listing
+    stops after the first 1000 entries in path order (the response gives
+    no sign of more; the server log does). It takes at most 10 s.
+  - Left out: directory markers, remote tasks' provenance records under
+    `provenance/`, and, with run files, keys the route can't serve (e.g.
+    empty or `..` segments).
+  - `outputs` stays empty while the run is running, without such objects,
+    and after a failed listing (logged). While run retention deletes the
+    run's data, the list can shrink between requests.
 
 The route answers `GET` only (`HEAD`: `405`), as the presigned URLs are
 signed for `GET`. When the object store fails (checking the object or
@@ -1337,8 +1342,8 @@ S3 access) must follow the URLs instead, or set `runFiles.enabled: false`.
 During a rolling update (the chart's default strategy), a files URL from a
 new pod can briefly reach an old pod without the route and get `404`;
 `conquest.strategy: {type: Recreate}` avoids that window.
-Finished Nextflow and Snakemake runs then list their outputs in
-`outputs` (see Run outputs), where they had none; no migration.
+Also new: finished Nextflow and Snakemake runs list their outputs in
+`outputs` (see Run outputs), where they had none. No migration.
 The route needs no database migration and no route of its own: it lies
 below `/ga4gh/wes/v1/`.
 

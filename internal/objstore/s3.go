@@ -86,6 +86,28 @@ func (c *S3Client) ListPrefix(ctx context.Context, bucket, prefix string) ([]str
 	return keys, nil
 }
 
+// ListPrefixMax returns at most max keys matching a prefix, in key order
+// (as S3 lists them), and stops listing there; more reports whether keys
+// were left out.
+func (c *S3Client) ListPrefixMax(ctx context.Context, bucket, prefix string, max int) (keys []string, more bool, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	for obj := range c.mc.ListObjects(ctx, bucket, minio.ListObjectsOptions{
+		Prefix:    prefix,
+		Recursive: true,
+		MaxKeys:   max + 1,
+	}) {
+		if obj.Err != nil {
+			return nil, false, obj.Err
+		}
+		if len(keys) == max {
+			return keys, true, nil
+		}
+		keys = append(keys, obj.Key)
+	}
+	return keys, false, nil
+}
+
 // DeletePrefix deletes every object whose key starts with prefix, in
 // batches (S3 DeleteObjects) as it lists them. Nothing to delete is no
 // error. It refuses an empty prefix, which would empty the bucket.

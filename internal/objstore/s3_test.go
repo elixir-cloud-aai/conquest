@@ -125,3 +125,21 @@ func TestDeletePrefix_StopsWithTheContext(t *testing.T) {
 		t.Fatalf("deleted %v after cancel", f.deleted)
 	}
 }
+
+func TestListPrefixMax_StopsAtMax(t *testing.T) {
+	f := &fakeS3{keys: []string{"p/a", "p/b", "p/c", "q/d"}}
+	c := fakeClient(t, f)
+	for max, want := range map[int]struct {
+		keys string
+		more bool
+	}{2: {"p/a,p/b", true}, 3: {"p/a,p/b,p/c", false}, 5: {"p/a,p/b,p/c", false}} {
+		keys, more, err := c.ListPrefixMax(context.Background(), "bkt", "p/", max)
+		if err != nil || strings.Join(keys, ",") != want.keys || more != want.more {
+			t.Errorf("max %d: %v %v %v, want %s %v", max, keys, more, err, want.keys, want.more)
+		}
+	}
+	f.listFails = true
+	if _, _, err := c.ListPrefixMax(context.Background(), "bkt", "p/", 2); err == nil {
+		t.Error("list fails: no error")
+	}
+}

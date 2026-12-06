@@ -264,6 +264,21 @@ func validSegment(seg string) bool {
 	return true
 }
 
+// Servable reports whether the route serves rel, a key relative to a run's
+// root: below logs/ or outputs/, an object, every segment valid. URL names
+// exactly these keys by files URLs.
+func Servable(rel string) bool {
+	if !served(rel) {
+		return false
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if !validSegment(seg) {
+			return false
+		}
+	}
+	return true
+}
+
 // served reports whether rel, a key relative to a run's root, lies below
 // one of the served prefixes and names an object, not a prefix.
 func served(rel string) bool {

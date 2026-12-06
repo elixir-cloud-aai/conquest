@@ -451,3 +451,14 @@ func TestStalledStorageTimesOut(t *testing.T) {
 		t.Errorf("default storage timeout %v, want %v", d.cfg.StorageTimeout, DefaultStorageTimeout)
 	}
 }
+
+func TestServable(t *testing.T) {
+	for rel, want := range map[string]bool{
+		"outputs/a/b.txt": true, "logs/run.log": true, "outputs/a//b": false, "outputs/../x": false,
+		"outputs/a\\b": false, "outputs/a/": false, "request/x": false, "outputs/\x01": false,
+	} {
+		if got := Servable(rel); got != want {
+			t.Errorf("Servable(%q) = %v, want %v", rel, got, want)
+		}
+	}
+}
