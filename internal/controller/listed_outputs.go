@@ -54,6 +54,9 @@ func listsOutputs(run *domain.Run) bool {
 // keys that the run-files route serves are listed (WES responses name them
 // by its URLs).
 func (c *RunController) listOutputs(ctx context.Context, run *domain.Run) (json.RawMessage, error) {
+	// the bound covers getting the run's client too
+	ctx, cancel := context.WithTimeout(ctx, listOutputsTimeout)
+	defer cancel()
 	layout := c.LayoutOf(run)
 	var store objstore.Client = c.artifacts
 	if c.runObjects != nil {
@@ -63,8 +66,6 @@ func (c *RunController) listOutputs(ctx context.Context, run *domain.Run) (json.
 		}
 		layout.Bucket, store = bucket, client
 	}
-	ctx, cancel := context.WithTimeout(ctx, listOutputsTimeout)
-	defer cancel()
 	prefix := layout.OutputsDir(run.RunID)
 	// with ListPrefixMax, keys left out by the filters below can make the
 	// list a little shorter than the cap

@@ -131,16 +131,18 @@ func TestDeletePrefix_StopsWithTheContext(t *testing.T) {
 func TestListPrefixMax_StopsAtMax(t *testing.T) {
 	f := &fakeS3{keys: []string{"p/a", "p/b", "p/c", "q/d"}}
 	c := fakeClient(t, f)
-	for max, want := range map[int]struct {
-		keys string
-		more bool
-	}{2: {"p/a,p/b", true}, 3: {"p/a,p/b,p/c", false}, 5: {"p/a,p/b,p/c", false}} {
-		keys, more, err := c.ListPrefixMax(context.Background(), "bkt", "p/", max)
-		if err != nil || strings.Join(keys, ",") != want.keys || more != want.more {
-			t.Errorf("max %d: %v %v %v, want %s %v", max, keys, more, err, want.keys, want.more)
+	for _, tc := range []struct {
+		limit int
+		keys  string
+		more  bool
+	}{{2, "p/a,p/b", true}, {3, "p/a,p/b,p/c", false}, {5, "p/a,p/b,p/c", false}, {1000, "p/a,p/b,p/c", false}} {
+		keys, more, err := c.ListPrefixMax(context.Background(), "bkt", "p/", tc.limit)
+		if err != nil || strings.Join(keys, ",") != tc.keys || more != tc.more {
+			t.Errorf("limit %d: %v %v %v, want %s %v", tc.limit, keys, more, err, tc.keys, tc.more)
 		}
 	}
-	if strings.Join(f.maxKeys, ",") != "3,4,6" {
+	// limit+1 per page, never above S3's 1000
+	if strings.Join(f.maxKeys, ",") != "3,4,6,1000" {
 		t.Errorf("max-keys asked %v, want max+1 each", f.maxKeys)
 	}
 	f.listFails = true

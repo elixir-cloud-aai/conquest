@@ -86,16 +86,21 @@ func (c *S3Client) ListPrefix(ctx context.Context, bucket, prefix string) ([]str
 	return keys, nil
 }
 
+// maxPageKeys is the largest page S3 lists (max-keys).
+const maxPageKeys = 1000
+
 // ListPrefixMax returns at most limit keys matching a prefix, in key order
 // (as S3 lists them), and stops listing there; more reports whether keys
 // were left out.
 func (c *S3Client) ListPrefixMax(ctx context.Context, bucket, prefix string, limit int) (keys []string, more bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// pages of limit+1 keys, but never above S3's maximum page size
+	pageSize := min(limit+1, maxPageKeys)
 	for obj := range c.mc.ListObjects(ctx, bucket, minio.ListObjectsOptions{
 		Prefix:    prefix,
 		Recursive: true,
-		MaxKeys:   limit + 1,
+		MaxKeys:   pageSize,
 	}) {
 		if obj.Err != nil {
 			return nil, false, obj.Err
