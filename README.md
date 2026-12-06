@@ -1033,7 +1033,8 @@ endpoint, where only Conquest owns the task, nor here.
 
 - **No record, no harm:** an endpoint without provenance (`404`, `405`,
   `501`, e.g. TESK or Funnel), a refusal (other `4xx`), a body that isn't
-  JSON or a store that fails leaves the run as it is; the task log says
+  JSON, a record of 4 MiB or more, or a store that fails leaves the run as
+  it is; the task log says
   `provenance not attached: <reason>` (a reason only; the cause, e.g. a
   network error, goes to the server log). A missing answer, `429` or
   another `5xx` is retried once; the fetch and the store take at most

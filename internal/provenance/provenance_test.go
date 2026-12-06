@@ -46,11 +46,15 @@ func (e *endpoint) TaskURL(id string) string {
 type runs struct {
 	err     error
 	deleted bool
+	missing bool
 }
 
 func (r runs) Run(_ context.Context, id string) (*domain.Run, error) {
 	if r.err != nil {
 		return nil, r.err
+	}
+	if r.missing {
+		return nil, nil
 	}
 	run := &domain.Run{RunID: id}
 	if r.deleted {
@@ -157,22 +161,25 @@ func TestAttachRecordsWhyNothingWasAttached(t *testing.T) {
 		answers []answer
 		putErr  error
 		runErr  error
+		missing bool
 		want    string
 		asked   int
 	}{
 		"no provenance":      {answers: []answer{{status: http.StatusNotFound}}, want: "endpoint has no provenance for the task (HTTP 404)", asked: 1},
 		"not implemented":    {answers: []answer{{status: http.StatusNotImplemented}}, want: "endpoint has no provenance for the task (HTTP 501)", asked: 1},
 		"forbidden":          {answers: []answer{{status: http.StatusForbidden, body: "no"}}, want: "endpoint refused the provenance request (HTTP 403)", asked: 1},
+		"too large":          {answers: []answer{{status: http.StatusOK, body: "[" + strings.Repeat(" ", MaxRecord) + "]"}}, want: "endpoint's provenance is too large", asked: 1},
 		"not JSON":           {answers: []answer{{status: http.StatusOK, body: "<html>"}}, want: "endpoint's provenance is not JSON", asked: 1},
 		"server error twice": {answers: []answer{{status: http.StatusBadGateway}}, want: "endpoint failed to give the provenance (HTTP 502)", asked: 2},
 		"unreachable twice":  {answers: []answer{{err: errors.New("dial tcp: refused")}}, want: "endpoint unreachable", asked: 2},
 		"storage fails":      {answers: []answer{{status: http.StatusOK, body: record}}, putErr: errors.New("S3 down"), want: "run storage unavailable", asked: 1},
-		"run unreadable":     {answers: []answer{{status: http.StatusOK, body: record}}, runErr: errors.New("db down"), want: "run storage unavailable", asked: 1},
+		"run unreadable":     {answers: []answer{{status: http.StatusOK, body: record}}, runErr: errors.New("db down"), want: "run storage unavailable", asked: 0},
+		"run not found":      {answers: []answer{{status: http.StatusOK, body: record}}, missing: true, want: "run not found", asked: 0},
 	} {
 		ep := &endpoint{answers: tc.answers}
 		a, objs := setup(t, ep)
 		objs.putErr = tc.putErr
-		a.runs = runs{err: tc.runErr}
+		a.runs = runs{err: tc.runErr, missing: tc.missing}
 		st := ended(t, a, remoteTask())
 		if st.Details[DetailError] != tc.want || st.Details[DetailKey] != nil {
 			t.Errorf("%s: details %v, want error %q", name, st.Details, tc.want)
@@ -189,8 +196,8 @@ func TestAttachSkipsDeletedRunData(t *testing.T) {
 	a, objs := setup(t, ep)
 	a.runs = runs{deleted: true}
 	st := ended(t, a, remoteTask())
-	if len(objs.put) != 0 || st.Details[DetailError] != "run data deleted" {
-		t.Errorf("stored %v, details %v", objs.put, st.Details)
+	if len(objs.put) != 0 || len(ep.asked) != 0 || st.Details[DetailError] != "run data deleted" {
+		t.Errorf("stored %v, asked %v, details %v", objs.put, ep.asked, st.Details)
 	}
 }
 
@@ -285,10 +292,10 @@ func TestDescribeTask(t *testing.T) {
 
 	failed := remoteTask()
 	failed.State = domain.StateSystemError
-	failed.BackendState = state(t, map[string]any{DetailError: "endpoint unreachable: x"})
+	failed.BackendState = state(t, map[string]any{DetailError: "endpoint unreachable"})
 	uri, logs, key = a.DescribeTask(failed)
 	if uri == "" || key != "" ||
-		strings.Join(logs, "|") != "state: SYSTEM_ERROR|endpoint: protes|remote task: JT1|provenance not attached: endpoint unreachable: x" {
+		strings.Join(logs, "|") != "state: SYSTEM_ERROR|endpoint: protes|remote task: JT1|provenance not attached: endpoint unreachable" {
 		t.Errorf("failed: %q %q %q", uri, logs, key)
 	}
 

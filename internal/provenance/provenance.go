@@ -44,6 +44,10 @@ const (
 // outputs, which the run-files route serves.
 const prefix = "outputs/provenance/"
 
+// MaxRecord is the size from which a record counts as too large: the
+// remote backend reads no more of a response (4 MiB).
+const MaxRecord = 4 << 20
+
 // DefaultTimeout bounds the fetch and the store of one record. The
 // reconciler waits for it, as it waits for each task's status lookup.
 const DefaultTimeout = 10 * time.Second
@@ -179,10 +183,8 @@ func (a *Attacher) attach(ctx context.Context, task *domain.Task) (string, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.cfg.Timeout)
 	defer cancel()
-	body, err := a.fetch(ctx, ep, task.BackendRef)
-	if err != nil {
-		return "", err
-	}
+	// the run first: no request to the endpoint for a record with nowhere
+	// to go
 	run, err := a.runs.Run(ctx, task.RunID)
 	if err != nil {
 		return "", &failure{reason: "run storage unavailable", cause: err}
@@ -193,6 +195,10 @@ func (a *Attacher) attach(ctx context.Context, task *domain.Task) (string, error
 	if run.DataDeletedAt != nil {
 		// never recreate objects of a run whose data retention deleted
 		return "", &failure{reason: "run data deleted"}
+	}
+	body, err := a.fetch(ctx, ep, task.BackendRef)
+	if err != nil {
+		return "", err
 	}
 	bucket, client, err := a.objects.Client(ctx, run.RunID)
 	if err != nil {
@@ -240,6 +246,10 @@ func outcome(body []byte, status int, err error) ([]byte, bool, error) {
 	case err != nil:
 		return nil, true, &failure{reason: "endpoint unreachable", cause: err}
 	case status == http.StatusOK:
+		if len(body) >= MaxRecord {
+			// the remote backend reads at most this much: likely cut off
+			return nil, false, &failure{reason: "endpoint's provenance is too large"}
+		}
 		if !json.Valid(body) {
 			return nil, false, &failure{reason: "endpoint's provenance is not JSON"}
 		}
