@@ -6,9 +6,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -81,6 +83,7 @@ func TestContentDisposition(t *testing.T) {
 		{"del\x7f.txt", `attachment; filename="del_.txt"; filename*=UTF-8''del%7F.txt`},
 		{"..", `attachment; filename=".."`},
 		{strings.Repeat("a", 300) + ".html", `attachment; filename="` + strings.Repeat("a", 195) + `.html"`},
+		{strings.Repeat("a", 300) + "." + strings.Repeat("x", 20), `attachment; filename="` + strings.Repeat("a", 200) + `"`},
 		{strings.Repeat("é", 300), `attachment; filename="` + strings.Repeat("_", 200) + `"; filename*=UTF-8''` + strings.Repeat("%C3%A9", 200)},
 	} {
 		if got := contentDisposition(c.name); got != c.want {
@@ -89,8 +92,13 @@ func TestContentDisposition(t *testing.T) {
 	}
 }
 
-// plainPresigner can only presign without response overrides.
+// plainPresigner can only presign without response overrides. Its plain
+// Presign succeeds, so a handler falling back to it would hand out a URL.
 type plainPresigner struct{ runbucket.Client }
+
+func (plainPresigner) Presign(_ context.Context, _, bucket, key string, _ time.Duration) (*url.URL, error) {
+	return presigned(bucket + "/" + key), nil
+}
 
 type plainAccess struct{ objects *bucketObjects }
 
@@ -121,6 +129,9 @@ func TestPresignerWithoutOverridesIs502(t *testing.T) {
 		r.ServeHTTP(rec, req.WithContext(ownership.NewContext(req.Context(), ownership.Owner{ID: "alice"})))
 		if rec.Code != http.StatusBadGateway || rec.Header().Get("Location") != "" {
 			t.Errorf("Accept %q: %d, Location %q; want 502 without a URL", accept, rec.Code, rec.Header().Get("Location"))
+		}
+		if body := rec.Body.String(); strings.Contains(body, "://") || strings.Contains(body, "logs/run.log") {
+			t.Errorf("Accept %q: body %q names a URL or the object", accept, body)
 		}
 	}
 }

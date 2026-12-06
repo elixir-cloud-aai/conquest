@@ -176,11 +176,27 @@ func TestPresignGet_SignsResponseOverrides(t *testing.T) {
 		u.Path != "/bkt/runs/r/outputs/report.html" {
 		t.Errorf("URL %s: want a signed GET of the object for 300 s", u)
 	}
-	plain, err := c.PresignGet(context.Background(), "bkt", "runs/r/outputs/report.html", 5*time.Minute, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plain.Query().Get("X-Amz-Signature") == q.Get("X-Amz-Signature") {
-		t.Error("the overrides don't change the signature: they aren't signed")
+	// Sign both URLs within the same X-Amz-Date second, so only the
+	// overrides can make the signatures differ.
+	for try := 0; ; try++ {
+		with, err := c.PresignGet(context.Background(), "bkt", "runs/r/outputs/report.html", 5*time.Minute, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain, err := c.PresignGet(context.Background(), "bkt", "runs/r/outputs/report.html", 5*time.Minute, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wq, pq := with.Query(), plain.Query()
+		if wq.Get("X-Amz-Date") != pq.Get("X-Amz-Date") {
+			if try < 5 {
+				continue
+			}
+			t.Fatal("could not sign twice within one second")
+		}
+		if pq.Get("X-Amz-Signature") == wq.Get("X-Amz-Signature") {
+			t.Error("the overrides don't change the signature: they aren't signed")
+		}
+		break
 	}
 }

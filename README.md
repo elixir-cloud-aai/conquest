@@ -852,7 +852,8 @@ needed.
   name follows RFC 6266: a quoted string of printable ASCII (`"` and `\`
   escaped, other characters `_`), plus `filename*` (RFC 8187) with the
   real UTF-8 name whenever a character was replaced. Names longer than 200
-  characters are shortened (the extension is kept), invalid UTF-8 becomes
+  characters are shortened (an extension of up to 16 characters is
+  kept, a longer one is cut with the rest), invalid UTF-8 becomes
   `_`, and an empty name becomes `download`. A script that reads the URL
   with `fetch()` gets the content as before. The S3 endpoint must honour
   the `response-content-disposition` and `response-content-type`
