@@ -448,7 +448,7 @@ without a run root, such as the stub runs of standalone TES tasks, are in
 credentials (the provisioner's, kept in memory and never logged; for runs
 in `CONQUEST_S3_BUCKET`, the server's own):
 
-- WES: the outputs of WDL runs are read from the run's bucket, and the log
+- WES: the outputs of WDL runs are read, and those of finished Nextflow and Snakemake runs listed, from the run's bucket, and the log
   URIs (`run_log.stdout`, task logs) name it (`CONQUEST_S3_BUCKET` if the
   run root can't be read); with run files on, responses carry their files
   URLs instead (see [Run files](#run-files)), which serve the objects from
@@ -840,17 +840,19 @@ needed.
   (S3 CORS); downloads by link or by a client outside the browser need
   nothing more.
 
-**Run outputs** (`outputs` of `GET /runs/{run_id}`):
+**Run outputs** (`outputs` of `GET /runs/{run_id}`; its shape depends on
+the engine, and only string values that name run objects become URLs):
 
-- WDL runs: the workflow's outputs document, as miniwdl writes it.
+- WDL runs: the workflow's outputs document, as miniwdl writes it
+  (workflow-qualified names; values may be nested or not strings).
 - Nextflow and Snakemake runs, once finished: the objects their workflows
   wrote below the run's outputs prefix (`<run root>outputs/`; the
   Snakemake runner gets it as `CONQUEST_OUTPUT_DIR_URI`), as an object
   of path relative to that prefix -> URL, e.g.
   `{"hello/world.txt": "https://.../files/outputs/hello/world.txt"}`.
   - The list is read from the bucket at each request, and the listing
-    stops after the first 1000 objects below the prefix in path order,
-    before the exclusions below (the response gives no sign of more; the
+    stops after the first 1000 objects below the prefix in path order
+    (with the S3 store: before the exclusions below) (the response gives no sign of more; the
     server log does). It takes at most 10 s.
   - Left out: directory markers, remote tasks' provenance records under
     `provenance/`, and, with run files, keys the route can't serve (e.g.

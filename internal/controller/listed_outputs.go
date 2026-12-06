@@ -24,11 +24,11 @@ const listOutputsTimeout = 10 * time.Second
 // logs name.
 var skippedOutputPrefixes = []string{"provenance/"}
 
-// maxLister lists at most max keys below a prefix, in key order, and says
+// maxLister lists at most limit keys below a prefix, in key order, and says
 // whether there were more (objstore.S3Client); stores without it are
 // listed in full.
 type maxLister interface {
-	ListPrefixMax(ctx context.Context, bucket, prefix string, max int) ([]string, bool, error)
+	ListPrefixMax(ctx context.Context, bucket, prefix string, limit int) ([]string, bool, error)
 }
 
 // SetServableOutputs makes listed outputs only the keys (relative to the

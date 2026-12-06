@@ -86,21 +86,21 @@ func (c *S3Client) ListPrefix(ctx context.Context, bucket, prefix string) ([]str
 	return keys, nil
 }
 
-// ListPrefixMax returns at most max keys matching a prefix, in key order
+// ListPrefixMax returns at most limit keys matching a prefix, in key order
 // (as S3 lists them), and stops listing there; more reports whether keys
 // were left out.
-func (c *S3Client) ListPrefixMax(ctx context.Context, bucket, prefix string, max int) (keys []string, more bool, err error) {
+func (c *S3Client) ListPrefixMax(ctx context.Context, bucket, prefix string, limit int) (keys []string, more bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	for obj := range c.mc.ListObjects(ctx, bucket, minio.ListObjectsOptions{
 		Prefix:    prefix,
 		Recursive: true,
-		MaxKeys:   max + 1,
+		MaxKeys:   limit + 1,
 	}) {
 		if obj.Err != nil {
 			return nil, false, obj.Err
 		}
-		if len(keys) == max {
+		if len(keys) == limit {
 			return keys, true, nil
 		}
 		keys = append(keys, obj.Key)
