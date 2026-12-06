@@ -20,6 +20,7 @@ type fakeS3 struct {
 	listFails bool
 	failKey   string // DeleteObjects reports an error for this key
 	deleted   []string
+	maxKeys   []string // max-keys of each list request
 }
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +36,7 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, `<Error><Code>AccessDenied</Code><Message>no</Message></Error>`)
 			return
 		}
+		f.maxKeys = append(f.maxKeys, q.Get("max-keys"))
 		prefix := q.Get("prefix")
 		var b strings.Builder
 		b.WriteString(`<ListBucketResult><Name>b</Name><IsTruncated>false</IsTruncated>`)
@@ -137,6 +139,9 @@ func TestListPrefixMax_StopsAtMax(t *testing.T) {
 		if err != nil || strings.Join(keys, ",") != want.keys || more != want.more {
 			t.Errorf("max %d: %v %v %v, want %s %v", max, keys, more, err, want.keys, want.more)
 		}
+	}
+	if strings.Join(f.maxKeys, ",") != "3,4,6" {
+		t.Errorf("max-keys asked %v, want max+1 each", f.maxKeys)
 	}
 	f.listFails = true
 	if _, _, err := c.ListPrefixMax(context.Background(), "bkt", "p/", 2); err == nil {

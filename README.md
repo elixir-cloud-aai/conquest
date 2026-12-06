@@ -849,8 +849,9 @@ needed.
   of path relative to that prefix -> URL, e.g.
   `{"hello/world.txt": "https://.../files/outputs/hello/world.txt"}`.
   - The list is read from the bucket at each request, and the listing
-    stops after the first 1000 entries in path order (the response gives
-    no sign of more; the server log does). It takes at most 10 s.
+    stops after the first 1000 objects below the prefix in path order,
+    before the exclusions below (the response gives no sign of more; the
+    server log does). It takes at most 10 s.
   - Left out: directory markers, remote tasks' provenance records under
     `provenance/`, and, with run files, keys the route can't serve (e.g.
     empty or `..` segments).
