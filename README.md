@@ -555,7 +555,7 @@ Conquest implements both GA4GH v1.1 specifications.
 | `/ga4gh/wes/v1/runs/{id}/cancel`       | POST   | Cancel a run               |
 | `/ga4gh/wes/v1/runs/{id}/tasks`        | GET    | List tasks for a run       |
 | `/ga4gh/wes/v1/runs/{id}/tasks/{tid}`  | GET    | Get task details           |
-| `/ga4gh/wes/v1/runs/{id}/files/{key}`  | GET    | Redirect to a log or output, or its URL as JSON (see Run files) |
+| `/ga4gh/wes/v1/runs/{id}/files/{key}`  | GET    | A log or output: redirect or URL as JSON |
 
 **TES** is used internally by the workflow runners, but also exposed publicly:
 
@@ -835,26 +835,29 @@ needed.
   `runFiles.publicURL`; default `CONQUEST_STORAGE_GATEWAY_URL`, the same
   server), or are paths on this server without one.
 - **Where:** the presigned URLs name `CONQUEST_S3_PUBLIC_ENDPOINT` if set,
-  else `CONQUEST_S3_ENDPOINT`, so callers must reach that endpoint (see JSON mode for pages). Browsers
-  follow the redirect without the token; to read a file from a page's
-  script (not only download it), the bucket must allow the page's origin
-  (S3 CORS); downloads by link or by a client outside the browser need
-  nothing more.
+  else `CONQUEST_S3_ENDPOINT`, so callers must reach that endpoint.
+  Browsers follow the redirect without the token; to read a file from a
+  page's script (not only download it), the bucket must allow the page's
+  origin (S3 CORS), or the page uses the JSON mode below; downloads by
+  link or by a client outside the browser need nothing more.
 - **JSON mode, for browser clients:** a page can't send its token with a
   link, and its `fetch()` can't follow the redirect to S3 without CORS at
-  the bucket. With `Accept: application/json` (a `q` above `0`), the route
-  makes the same checks and answers `200` instead of `302`, with
+  the bucket. With `application/json` in `Accept` (with a `q` above `0`,
+  whatever else it lists and ranks), the route makes the same checks and answers `200` instead of `302`, with
   `Cache-Control: no-store` and
   `{"url": "<presigned URL>", "expires_at": "<RFC 3339, UTC>"}`; the page
   then navigates to `url`, which needs no CORS. Errors stay the same
   (`401`, `404`, `502` with a WES error body). Without `application/json`
   in `Accept` (also `*/*` alone) the route redirects, as before; both
-  answers carry `Vary: Accept`.
+  answers carry `Vary: Accept`. A page on another origin reaches the route
+  only if its origin is allowed (`CONQUEST_CORS_ALLOWED_ORIGINS`, see
+  CORS), as for any WES call with a token.
 
 The route answers `GET` only (`HEAD`: `405`), as the presigned URLs are
 signed for `GET`. When the object store fails (checking the object or
-presigning its URL) or doesn't answer within 30 s, it answers `502`, as the storage gateway does: the
-fault is upstream of Conquest, and no redirect is sent.
+presigning its URL) or doesn't answer within 30 s, it answers `502`, as
+the storage gateway does: the fault is upstream of Conquest, and no
+redirect is sent.
 
 `CONQUEST_RUN_FILES=false` turns the route off, and responses name logs
 and outputs by `s3://` URIs as before.
