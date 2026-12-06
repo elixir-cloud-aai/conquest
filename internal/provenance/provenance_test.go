@@ -43,13 +43,21 @@ func (e *endpoint) TaskURL(id string) string {
 	return "https://gw.example.org/ga4gh/tes/v1/tasks/" + id
 }
 
-type runs struct{ err error }
+type runs struct {
+	err     error
+	deleted bool
+}
 
 func (r runs) Run(_ context.Context, id string) (*domain.Run, error) {
 	if r.err != nil {
 		return nil, r.err
 	}
-	return &domain.Run{RunID: id}, nil
+	run := &domain.Run{RunID: id}
+	if r.deleted {
+		now := time.Now()
+		run.DataDeletedAt = &now
+	}
+	return run, nil
 }
 
 func (runs) LayoutOf(*domain.Run) storage.Layout {
@@ -157,9 +165,9 @@ func TestAttachRecordsWhyNothingWasAttached(t *testing.T) {
 		"forbidden":          {answers: []answer{{status: http.StatusForbidden, body: "no"}}, want: "endpoint refused the provenance request (HTTP 403)", asked: 1},
 		"not JSON":           {answers: []answer{{status: http.StatusOK, body: "<html>"}}, want: "endpoint's provenance is not JSON", asked: 1},
 		"server error twice": {answers: []answer{{status: http.StatusBadGateway}}, want: "endpoint failed to give the provenance (HTTP 502)", asked: 2},
-		"unreachable twice":  {answers: []answer{{err: errors.New("dial tcp: refused")}}, want: "endpoint unreachable: dial tcp: refused", asked: 2},
-		"storage fails":      {answers: []answer{{status: http.StatusOK, body: record}}, putErr: errors.New("S3 down"), want: "run storage: S3 down", asked: 1},
-		"run unreadable":     {answers: []answer{{status: http.StatusOK, body: record}}, runErr: errors.New("db down"), want: "run storage: db down", asked: 1},
+		"unreachable twice":  {answers: []answer{{err: errors.New("dial tcp: refused")}}, want: "endpoint unreachable", asked: 2},
+		"storage fails":      {answers: []answer{{status: http.StatusOK, body: record}}, putErr: errors.New("S3 down"), want: "run storage unavailable", asked: 1},
+		"run unreadable":     {answers: []answer{{status: http.StatusOK, body: record}}, runErr: errors.New("db down"), want: "run storage unavailable", asked: 1},
 	} {
 		ep := &endpoint{answers: tc.answers}
 		a, objs := setup(t, ep)
@@ -172,6 +180,30 @@ func TestAttachRecordsWhyNothingWasAttached(t *testing.T) {
 		if len(ep.asked) != tc.asked {
 			t.Errorf("%s: asked %d times, want %d", name, len(ep.asked), tc.asked)
 		}
+	}
+}
+
+// A run whose data retention deleted gets nothing written back.
+func TestAttachSkipsDeletedRunData(t *testing.T) {
+	ep := &endpoint{answers: []answer{{status: http.StatusOK, body: record}}}
+	a, objs := setup(t, ep)
+	a.runs = runs{deleted: true}
+	st := ended(t, a, remoteTask())
+	if len(objs.put) != 0 || st.Details[DetailError] != "run data deleted" {
+		t.Errorf("stored %v, details %v", objs.put, st.Details)
+	}
+}
+
+// Owners read reasons, never causes (addresses, auth errors).
+func TestReasonsHideCauses(t *testing.T) {
+	if got := reason(&failure{reason: "endpoint unreachable", cause: errors.New("dial tcp 10.0.0.1:443")}); got != "endpoint unreachable" {
+		t.Errorf("reason %q", got)
+	}
+	if got := reason(errors.New("dial tcp 10.0.0.1:443")); got != "internal error" {
+		t.Errorf("reason of a bare error %q", got)
+	}
+	if got := (&failure{reason: "r", cause: errors.New("c")}).Error(); got != "r: c" {
+		t.Errorf("Error %q", got)
 	}
 }
 

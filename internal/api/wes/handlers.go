@@ -344,7 +344,9 @@ func (h *Handler) taskLog(t *domain.Task, run *domain.Run, layout storage.Layout
 			l.TesURI = uri
 		}
 		l.SystemLogs = logs
-		if key != "" && run != nil && !deleted {
+		// the provenance record only through run files, which check the
+		// run's owner
+		if key != "" && run != nil && !deleted && h.files != nil {
 			l.SystemLogs = append(l.SystemLogs, "provenance: "+h.fileURL(run, layout, layout.RunRootURI(t.RunID)+key))
 		}
 	}

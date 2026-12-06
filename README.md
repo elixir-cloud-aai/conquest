@@ -1012,8 +1012,9 @@ field for a task's state or endpoint, so they go into `system_logs`:
 
 - `tes_uri`: for a task sent to a remote endpoint, the remote task's URL,
   `<endpoint url>/tasks/<remote task ID>` (the configured `url`, without
-  query or fragment; credentials are never in it). Local tasks keep
-  Conquest's own TES path.
+  query or fragment; credentials are never in it). It says where the task
+  ran; the run's owner can't read it there, as Conquest owns the task at
+  the endpoint. Local tasks keep Conquest's own TES path.
 - `system_logs`: `state: <TES state>`, `endpoint: <name>` (`local` for the
   local backend), `remote task: <ID>`, and the provenance line below.
 
@@ -1033,8 +1034,19 @@ endpoint, where only Conquest owns the task, nor here.
 - **No record, no harm:** an endpoint without provenance (`404`, `405`,
   `501`, e.g. TESK or Funnel), a refusal (other `4xx`), a body that isn't
   JSON or a store that fails leaves the run as it is; the task log says
-  `provenance not attached: <reason>`. A missing answer, `429` or another
-  `5xx` is retried once; the fetch and the store take at most 30 s.
+  `provenance not attached: <reason>` (a reason only; the cause, e.g. a
+  network error, goes to the server log). A missing answer, `429` or
+  another `5xx` is retried once; the fetch and the store take at most
+  10 s, which the reconciler waits for, as it waits for each status
+  lookup.
+- **When:** the record is fetched when the reconciler sees the task end,
+  right after it stores the final state, so a run can show its final state
+  a few seconds before its tasks' records and log lines are there. Tasks
+  that end otherwise, e.g. cancelled with their run, get no record and no
+  note. If storing the task's details fails (database error), the record
+  is stored but not named in the task log; the server logs it.
+- The `provenance:` line needs run files (see Run files), the only route
+  that checks the run's owner; without it, no line.
 - **Lifetime:** the copy is the record at the time the task ended, and it
   is deleted with the run's data (see Run retention).
 - **Off:** `CONQUEST_TASK_PROVENANCE=false` stops fetching records; task

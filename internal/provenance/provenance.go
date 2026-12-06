@@ -44,8 +44,9 @@ const (
 // outputs, which the run-files route serves.
 const prefix = "outputs/provenance/"
 
-// DefaultTimeout bounds the fetch and the store of one record.
-const DefaultTimeout = 30 * time.Second
+// DefaultTimeout bounds the fetch and the store of one record. The
+// reconciler waits for it, as it waits for each task's status lookup.
+const DefaultTimeout = 10 * time.Second
 
 // Endpoint is a remote TES endpoint; remote.Backend satisfies it.
 type Endpoint interface {
@@ -136,19 +137,45 @@ func (a *Attacher) TaskEnded(ctx context.Context, task *domain.Task, status *bac
 	}
 	key, err := a.attach(ctx, task)
 	if err != nil {
-		status.Details[DetailError] = err.Error()
+		// owners see the reason only; the cause (addresses, auth errors)
+		// goes to the server log
+		status.Details[DetailError] = reason(err)
 		a.log.Warn("task provenance not attached", "task_id", task.TaskID, "run_id", task.RunID,
-			"endpoint", task.BackendName, "reason", err)
+			"endpoint", task.BackendName, "err", err)
 		return
 	}
 	status.Details[DetailKey] = key
 	a.log.Info("task provenance attached", "task_id", task.TaskID, "run_id", task.RunID, "key", key)
 }
 
+// failure is an error with a reason fit for the run's owner.
+type failure struct {
+	reason string
+	cause  error
+}
+
+func (f *failure) Error() string {
+	if f.cause == nil {
+		return f.reason
+	}
+	return f.reason + ": " + f.cause.Error()
+}
+
+func (f *failure) Unwrap() error { return f.cause }
+
+// reason returns what an owner may read about err.
+func reason(err error) string {
+	var f *failure
+	if errors.As(err, &f) {
+		return f.reason
+	}
+	return "internal error"
+}
+
 func (a *Attacher) attach(ctx context.Context, task *domain.Task) (string, error) {
 	ep, ok := a.endpoints(task.BackendName)
 	if !ok {
-		return "", fmt.Errorf("endpoint %s is not configured", task.BackendName)
+		return "", &failure{reason: fmt.Sprintf("endpoint %s is not configured", task.BackendName)}
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.cfg.Timeout)
 	defer cancel()
@@ -158,19 +185,23 @@ func (a *Attacher) attach(ctx context.Context, task *domain.Task) (string, error
 	}
 	run, err := a.runs.Run(ctx, task.RunID)
 	if err != nil {
-		return "", fmt.Errorf("run storage: %w", err)
+		return "", &failure{reason: "run storage unavailable", cause: err}
 	}
 	if run == nil {
-		return "", errors.New("run storage: run not found")
+		return "", &failure{reason: "run not found"}
+	}
+	if run.DataDeletedAt != nil {
+		// never recreate objects of a run whose data retention deleted
+		return "", &failure{reason: "run data deleted"}
 	}
 	bucket, client, err := a.objects.Client(ctx, run.RunID)
 	if err != nil {
-		return "", fmt.Errorf("run storage: %w", err)
+		return "", &failure{reason: "run storage unavailable", cause: err}
 	}
 	key := Key(task)
 	full := a.runs.LayoutOf(run).RunRoot(run.RunID) + key
 	if err := client.Put(ctx, bucket, full, bytes.NewReader(body), int64(len(body))); err != nil {
-		return "", fmt.Errorf("run storage: %w", err)
+		return "", &failure{reason: "run storage unavailable", cause: err}
 	}
 	return key, nil
 }
@@ -207,19 +238,19 @@ func (a *Attacher) fetch(ctx context.Context, ep Endpoint, id string) ([]byte, e
 func outcome(body []byte, status int, err error) ([]byte, bool, error) {
 	switch {
 	case err != nil:
-		return nil, true, fmt.Errorf("endpoint unreachable: %w", err)
+		return nil, true, &failure{reason: "endpoint unreachable", cause: err}
 	case status == http.StatusOK:
 		if !json.Valid(body) {
-			return nil, false, errors.New("endpoint's provenance is not JSON")
+			return nil, false, &failure{reason: "endpoint's provenance is not JSON"}
 		}
 		return body, false, nil
 	case status == http.StatusNotFound || status == http.StatusNotImplemented ||
 		status == http.StatusMethodNotAllowed:
-		return nil, false, fmt.Errorf("endpoint has no provenance for the task (HTTP %d)", status)
+		return nil, false, &failure{reason: fmt.Sprintf("endpoint has no provenance for the task (HTTP %d)", status)}
 	case status == http.StatusTooManyRequests || status >= 500:
-		return nil, true, fmt.Errorf("endpoint failed to give the provenance (HTTP %d)", status)
+		return nil, true, &failure{reason: fmt.Sprintf("endpoint failed to give the provenance (HTTP %d)", status)}
 	default:
-		return nil, false, fmt.Errorf("endpoint refused the provenance request (HTTP %d)", status)
+		return nil, false, &failure{reason: fmt.Sprintf("endpoint refused the provenance request (HTTP %d)", status)}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/anuragxxd/conquest/internal/backend/routing"
 	"github.com/anuragxxd/conquest/internal/config"
+	"github.com/anuragxxd/conquest/internal/provenance"
 )
 
 func TestNewTaskProvenance(t *testing.T) {
@@ -20,17 +21,14 @@ func TestNewTaskProvenance(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		cfg     config.Config
-		objects bool
+		objects provenance.Objects
 		wantOff bool
 	}{
-		"on":         {cfg: config.Config{TaskProvenance: true}, objects: true},
-		"off":        {cfg: config.Config{TaskProvenance: false}, objects: true, wantOff: true},
+		"on":         {cfg: config.Config{TaskProvenance: true}, objects: stubObjects{}},
+		"off":        {cfg: config.Config{TaskProvenance: false}, objects: stubObjects{}, wantOff: true},
 		"no storage": {cfg: config.Config{TaskProvenance: true}, wantOff: true},
 	} {
-		var a = newTaskProvenance(&tc.cfg, routed, stubRuns{}, nil, log)
-		if tc.objects {
-			a = newTaskProvenance(&tc.cfg, routed, stubRuns{}, stubObjects{}, log)
-		}
+		a := newTaskProvenance(&tc.cfg, routed, stubRuns{}, tc.objects, log)
 		if a == nil || a.Off() != tc.wantOff {
 			t.Errorf("%s: %v, want off %v", name, a, tc.wantOff)
 		}
