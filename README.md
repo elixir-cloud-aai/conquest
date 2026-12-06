@@ -821,7 +821,9 @@ needed.
 - **Who:** the route sits with the WES API: the same authentication (no or
   an invalid token: `401`), ownership (another caller's run: `404`, see Run
   owners) and CORS as the run.
-- **What:** only objects below `logs/` (run log, task logs) and `outputs/`.
+- **What:** only objects below `logs/` (run log, task logs) and `outputs/`
+  (with federation also remote tasks' provenance records, see Remote tasks
+  in WES task logs and their provenance).
   Other keys (the run's request, its work tree), keys with empty, `.` or
   `..` segments, encoded slashes or backslashes, control characters
   (Unicode's included) or invalid UTF-8, prefixes (`.../`), objects that
@@ -1207,7 +1209,7 @@ No config files.
 | `CONQUEST_RUN_FILES`                | `true`               | Serve run logs and outputs (see Run files) |
 | `CONQUEST_PUBLIC_URL`               | storage gateway URL  | Base URL of run file URLs (see Run files) |
 | `CONQUEST_RUN_FILES_URL_EXPIRY`     | `5m`                 | Validity of presigned run file URLs, at most `1h` (see Run files) |
-| `CONQUEST_TASK_PROVENANCE`          | `true`               | Store remote tasks' provenance under their runs' outputs (see Remote tasks in WES task logs) |
+| `CONQUEST_TASK_PROVENANCE`          | `true`               | Store remote tasks' provenance under their runs' outputs (see Remote tasks in WES task logs and their provenance) |
 | `CONQUEST_SERVICE_INFO_*`           | —                    | GA4GH service-info base fields (see Service info) |
 | `CONQUEST_RECONCILER_INTERVAL`      | `5s`                 | How often reconcilers poll K8s    |
 | `CONQUEST_ASYNC_DISPATCH`           | `true`               | Submit TES tasks in the background |
@@ -1301,8 +1303,9 @@ authenticated.
   `runFiles.urlExpiry` shortens or lengthens the presigned URLs (default
   `5m`, at most `1h`).
 - **Task provenance** (with federation; see Remote tasks in WES task
-  logs): on by default (`taskProvenance.enabled`); remote tasks'
-  provenance records go to their run owners through run files only.
+  logs and their provenance): on by default (`taskProvenance.enabled`);
+  remote tasks' provenance records go to their run owners through run
+  files only.
 - **Routes**: the chart creates no Ingress or HTTPRoute. Route publicly
   only what callers outside the cluster need: `/ga4gh/wes/v1/` for
   workflow submitters and, with remote TES endpoints
@@ -1384,9 +1387,11 @@ The route needs no database migration and no route of its own: it lies
 below `/ga4gh/wes/v1/`.
 With federation, task logs then name remote tasks by their URL at the
 endpoint (`tes_uri`) and carry their state, endpoint and provenance in
-`system_logs`, and runs get `outputs/provenance/` for their remote tasks
-(see Remote tasks in WES task logs; `taskProvenance.enabled: false` turns
-the records off). No database migration either.
+`system_logs`; local tasks' `system_logs` gain `state:` and
+`endpoint: local` lines too (without federation, task logs stay as they
+were). Runs get `outputs/provenance/` for their remote tasks (see Remote
+tasks in WES task logs and their provenance; `taskProvenance.enabled:
+false` turns the records off). No database migration either.
 
 CI publishes the images of every push to `master`: to Docker Hub
 (`docker.io/anurag1201/*`, `.github/workflows/images.yaml`, this repository
