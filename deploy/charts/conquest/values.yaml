@@ -295,7 +295,8 @@ runner:
 
 # Run files (README: Run files): each run's logs and outputs are served to
 # the run's callers at /ga4gh/wes/v1/runs/{run_id}/files/{key}, as a
-# short-lived redirect to a presigned S3 URL, and WES responses name them by
+# short-lived redirect to a presigned S3 URL (or that URL as JSON, for
+# browser clients sending Accept: application/json), and WES responses name them by
 # these URLs instead of s3:// URIs. Needs CONQUEST_S3_ENDPOINT. The
 # presigned URLs name CONQUEST_S3_PUBLIC_ENDPOINT (storageGateway.
 # s3PublicEndpoint, rendered with storageGateway or storageIsolation

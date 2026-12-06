@@ -20,8 +20,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -94,6 +96,7 @@ type Server struct {
 	runs    Runs
 	objects Objects
 	log     *slog.Logger
+	now     func() time.Time
 }
 
 // New returns a Server.
@@ -121,7 +124,7 @@ func New(cfg Config, runs Runs, objects Objects, log *slog.Logger) (*Server, err
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{cfg: cfg, runs: runs, objects: objects, log: log}, nil
+	return &Server{cfg: cfg, runs: runs, objects: objects, log: log, now: time.Now}, nil
 }
 
 // Expiry is how long the presigned URLs the Server redirects to are valid.
@@ -134,6 +137,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		notFound(w)
 		return
 	}
+	// the answer depends on Accept (redirect or JSON)
+	w.Header().Add("Vary", "Accept")
 	ctx := r.Context()
 	// Fail closed: only callers scoped to an owner (authentication on) are
 	// served; an unscoped context would see every run.
@@ -181,16 +186,49 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "run storage unavailable")
 		return
 	}
+	// expires_at from before signing: the URL lives at least that long
+	expiresAt := s.now().Add(s.cfg.Expiry).UTC()
 	target, err := presigner.Presign(ctx, http.MethodGet, bucket, key, s.cfg.Expiry)
 	if err != nil {
 		s.log.Error("run files: presign", "run_id", runID, "key", key, "err", err)
 		writeError(w, http.StatusBadGateway, "presign failed")
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	if wantsJSON(r) {
+		s.log.Info("run files: presigned URL", "run_id", runID, "key", rel)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(struct {
+			URL       string `json:"url"`
+			ExpiresAt string `json:"expires_at"`
+		}{target.String(), expiresAt.Format(time.RFC3339)})
+		return
+	}
 	s.log.Info("run files: redirect", "run_id", runID, "key", rel)
 	w.Header().Set("Location", target.String())
-	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusFound)
+}
+
+// wantsJSON reports whether the request accepts application/json (with a
+// q above 0): browser clients that can't follow the redirect with their
+// token (no CORS at S3) get the URL as JSON and navigate to it.
+func wantsJSON(r *http.Request) bool {
+	for _, header := range r.Header.Values("Accept") {
+		for _, part := range strings.Split(header, ",") {
+			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(part))
+			if err != nil || mediaType != "application/json" {
+				continue
+			}
+			if q, ok := params["q"]; ok {
+				if v, err := strconv.ParseFloat(q, 64); err != nil || v <= 0 {
+					continue
+				}
+			}
+			return true
+		}
+	}
+	return false
 }
 
 // URL returns the files URL of uri, an s3:// URI of an object below the
