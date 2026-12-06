@@ -242,16 +242,19 @@ func downloadParams(name string) url.Values {
 
 // contentDisposition returns an attachment disposition for a file name
 // (RFC 6266): filename as a quoted string of printable ASCII, with '"' and
-// '\' escaped and other characters replaced by '_'; if that changed more
-// than escapes and the name is valid UTF-8, also filename* with the name
-// itself (RFC 8187). An empty name is "download".
+// '\' escaped and other characters replaced by '_'; if a character had to
+// be replaced and the name is valid UTF-8, also filename* with the name
+// itself (RFC 8187). An empty name (or ".") is "download"; invalid UTF-8
+// becomes '_'; names longer than maxNameRunes are shortened, keeping their
+// extension, so the URL that carries them stays short.
 func contentDisposition(name string) string {
-	if name == "" || name == "." || name == "/" {
+	if name == "" || name == "." {
 		name = "download"
 	}
+	name = shorten(strings.ToValidUTF8(name, "_"), maxNameRunes)
 	var fallback strings.Builder
 	replaced := false
-	for _, r := range name { // invalid UTF-8 gives utf8.RuneError per byte
+	for _, r := range name {
 		switch {
 		case r == '"' || r == '\\':
 			fallback.WriteByte('\\')
@@ -264,10 +267,28 @@ func contentDisposition(name string) string {
 		}
 	}
 	d := `attachment; filename="` + fallback.String() + `"`
-	if replaced && utf8.ValidString(name) {
+	if replaced {
 		d += "; filename*=UTF-8''" + extValue(name)
 	}
 	return d
+}
+
+// maxNameRunes bounds the file name in a Content-Disposition: it appears
+// twice there, percent-encoded in the presigned URL.
+const maxNameRunes = 200
+
+// shorten cuts a valid UTF-8 name to at most max runes, keeping an
+// extension of up to 16 runes.
+func shorten(name string, max int) string {
+	runes := []rune(name)
+	if len(runes) <= max {
+		return name
+	}
+	ext := []rune(path.Ext(name))
+	if len(ext) > 16 {
+		ext = nil
+	}
+	return string(runes[:max-len(ext)]) + string(ext)
 }
 
 // extValue percent-encodes s as the value-chars of RFC 8187: attr-chars

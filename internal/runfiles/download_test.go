@@ -6,13 +6,20 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/anuragxxd/conquest/internal/objstore"
 	"github.com/anuragxxd/conquest/internal/ownership"
 	"github.com/anuragxxd/conquest/internal/runbucket"
 )
+
+// The production client presigns downloads; without it every run file
+// would answer 502.
+var _ downloadPresigner = (*objstore.S3Client)(nil)
 
 // Both modes sign the URL so that the object store sends the file as a
 // download: never rendered on the store's origin (generic-issues#202).
@@ -22,6 +29,13 @@ func TestPresignedURLsDownloadInBothModes(t *testing.T) {
 		rec := f.getAccept(files+"outputs/files/out%20dir/result%20%231.txt", "alice", accept)
 		if rec.Code != http.StatusFound && rec.Code != http.StatusOK {
 			t.Fatalf("Accept %q: %d %s", accept, rec.Code, rec.Body)
+		}
+		want := presigned("conquest/v1/workflow-runs/" + runID + "/outputs/files/out dir/result #1.txt").String()
+		if got := rec.Header().Get("Location"); accept == "" && got != want {
+			t.Errorf("redirect to %q, want the URL PresignGet gave, %q", got, want)
+		}
+		if accept != "" && !strings.Contains(rec.Body.String(), strconv.Quote(want)[1:len(strconv.Quote(want))-1]) {
+			t.Errorf("JSON %s, want the URL PresignGet gave, %q", rec.Body, want)
 		}
 		if len(f.objects.params) != 1 {
 			t.Fatalf("Accept %q: %d presigned URLs, want 1", accept, len(f.objects.params))
@@ -63,6 +77,11 @@ func TestContentDisposition(t *testing.T) {
 		{"a;b=c%d'e.txt", `attachment; filename="a;b=c%d'e.txt"`},
 		{"", `attachment; filename="download"`},
 		{"\xff.bin", `attachment; filename="_.bin"`},
+		{"a\r\nSet-Cookie: x=1", `attachment; filename="a__Set-Cookie: x=1"; filename*=UTF-8''a%0D%0ASet-Cookie%3A%20x%3D1`},
+		{"del\x7f.txt", `attachment; filename="del_.txt"; filename*=UTF-8''del%7F.txt`},
+		{"..", `attachment; filename=".."`},
+		{strings.Repeat("a", 300) + ".html", `attachment; filename="` + strings.Repeat("a", 195) + `.html"`},
+		{strings.Repeat("é", 300), `attachment; filename="` + strings.Repeat("_", 200) + `"; filename*=UTF-8''` + strings.Repeat("%C3%A9", 200)},
 	} {
 		if got := contentDisposition(c.name); got != c.want {
 			t.Errorf("contentDisposition(%q) = %q, want %q", c.name, got, c.want)
