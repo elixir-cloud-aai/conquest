@@ -38,6 +38,7 @@ import (
 	"github.com/anuragxxd/conquest/internal/reconciler"
 	"github.com/anuragxxd/conquest/internal/repository/pg"
 	"github.com/anuragxxd/conquest/internal/runbucket"
+	"github.com/anuragxxd/conquest/internal/runfiles"
 	"github.com/anuragxxd/conquest/internal/runnerauth"
 	"github.com/anuragxxd/conquest/internal/storage"
 	"github.com/anuragxxd/conquest/internal/storagegw"
@@ -385,6 +386,18 @@ func run(log *slog.Logger) error {
 		Environment:      cfg.ServiceInfo.Environment,
 		Version:          cfg.ServiceInfo.Version,
 	})
+	// Run files: each run's logs and outputs, served to its callers.
+	var fileObjects runfiles.Objects
+	if runAccess != nil {
+		fileObjects = runAccess
+	}
+	files, err := newRunFiles(cfg, runCtrl, fileObjects, log)
+	if err != nil {
+		return err
+	}
+	if files != nil {
+		wesHandler.SetFiles(files)
+	}
 	tesHandler := tes.NewHandler(runStore, taskStore, eventStore, tasks)
 	if runnerTokens != nil {
 		tesHandler.SetRunnerAuth(runnerTokens.Middleware(tes.RunLookup(runStore)))

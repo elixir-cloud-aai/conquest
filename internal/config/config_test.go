@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoad_ParsesRunnerImageMapAndPullSecrets(t *testing.T) {
@@ -380,4 +381,55 @@ func TestLoad_CORSAndServiceInfo(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+func TestLoad_RunFiles(t *testing.T) {
+	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+	for _, k := range []string{"CONQUEST_RUN_FILES", "CONQUEST_PUBLIC_URL", "CONQUEST_STORAGE_GATEWAY_URL"} {
+		t.Setenv(k, "")
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.RunFiles || cfg.PublicURL != "" {
+		t.Fatalf("run files %v, public URL %q; want on, none", cfg.RunFiles, cfg.PublicURL)
+	}
+
+	// the storage gateway's public URL is this server's
+	t.Setenv("CONQUEST_STORAGE_GATEWAY_URL", "https://conquest.example.org")
+	if cfg, err = Load(); err != nil || cfg.PublicURL != "https://conquest.example.org" {
+		t.Fatalf("public URL %q, err %v; want the gateway URL", cfg.PublicURL, err)
+	}
+	t.Setenv("CONQUEST_PUBLIC_URL", " https://wes.example.org/conquest ")
+	t.Setenv("CONQUEST_RUN_FILES", "false")
+	if cfg, err = Load(); err != nil || cfg.PublicURL != "https://wes.example.org/conquest" || cfg.RunFiles {
+		t.Fatalf("public URL %q, run files %v, err %v", cfg.PublicURL, cfg.RunFiles, err)
+	}
+	t.Setenv("CONQUEST_RUN_FILES", "nope")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_RUN_FILES") {
+		t.Fatalf("err %v, want one naming CONQUEST_RUN_FILES", err)
+	}
+}
+
+func TestLoad_RunFilesExpiry(t *testing.T) {
+	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+	t.Setenv("CONQUEST_RUN_FILES_URL_EXPIRY", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RunFilesURLExpiry != 0 {
+		t.Fatalf("default expiry %v, want 0 (the package default)", cfg.RunFilesURLExpiry)
+	}
+	t.Setenv("CONQUEST_RUN_FILES_URL_EXPIRY", "90s")
+	if cfg, err = Load(); err != nil || cfg.RunFilesURLExpiry != 90*time.Second {
+		t.Fatalf("expiry %v, err %v; want 90s", cfg.RunFilesURLExpiry, err)
+	}
+	for _, bad := range []string{"soon", "0", "-1m", "2h"} {
+		t.Setenv("CONQUEST_RUN_FILES_URL_EXPIRY", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_RUN_FILES_URL_EXPIRY") {
+			t.Errorf("%q: err %v, want one naming CONQUEST_RUN_FILES_URL_EXPIRY", bad, err)
+		}
+	}
 }

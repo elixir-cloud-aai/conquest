@@ -14,6 +14,11 @@ import (
 	"github.com/anuragxxd/conquest/internal/storage"
 )
 
+// MaxRunFilesURLExpiry caps CONQUEST_RUN_FILES_URL_EXPIRY: a presigned
+// URL can't be revoked, so it must stop working soon. It equals
+// runfiles.MaxExpiry (tested in cmd/conquest).
+const MaxRunFilesURLExpiry = time.Hour
+
 type Config struct {
 	HTTPAddr                      string
 	PostgresDSN                   string
@@ -108,6 +113,19 @@ type Config struct {
 	// StorageGatewayURL is the storage gateway's public base URL, as remote
 	// TES endpoints reach this server. Empty: the gateway is off.
 	StorageGatewayURL string
+	// RunFiles serves each run's logs and outputs to its callers
+	// (CONQUEST_RUN_FILES, default true; see internal/runfiles) and names
+	// them by those URLs in WES responses instead of s3:// URIs. Needs
+	// S3Endpoint.
+	RunFiles bool
+	// PublicURL is this server's base URL as WES callers reach it
+	// (CONQUEST_PUBLIC_URL), the prefix of run file URLs. Default:
+	// StorageGatewayURL; empty: those URLs are paths on this server.
+	PublicURL string
+	// RunFilesURLExpiry bounds each presigned run file URL
+	// (CONQUEST_RUN_FILES_URL_EXPIRY, at most MaxRunFilesURLExpiry); zero:
+	// the run files default (5m).
+	RunFilesURLExpiry time.Duration
 	// StorageGatewaySecret signs gateway URLs (at least 32 bytes).
 	StorageGatewaySecret string
 	// S3PublicEndpoint is the S3 endpoint as remote endpoints reach it, used
@@ -182,6 +200,11 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	// strict too: turning it off may be meant to stop serving files
+	runFiles, err := envBoolStrict("CONQUEST_RUN_FILES", true)
+	if err != nil {
+		return nil, err
+	}
 
 	nextflowRunnerImages := map[string]string{}
 	if raw := strings.TrimSpace(os.Getenv("CONQUEST_NEXTFLOW_RUNNER_IMAGES")); raw != "" {
@@ -221,6 +244,8 @@ func Load() (*Config, error) {
 		AuthServiceInfoPublic:         authServiceInfoPublic,
 		AuthConfigFile:                envOr("CONQUEST_AUTH_CONFIG", "/etc/conquest/auth/config.yaml"),
 		StorageGatewayURL:             strings.TrimSpace(os.Getenv("CONQUEST_STORAGE_GATEWAY_URL")),
+		RunFiles:                      runFiles,
+		PublicURL:                     strings.TrimSpace(os.Getenv("CONQUEST_PUBLIC_URL")),
 		StorageGatewaySecret:          os.Getenv("CONQUEST_STORAGE_GATEWAY_SECRET"),
 		RunnerSecret:                  os.Getenv("CONQUEST_RUNNER_SECRET"),
 		S3PublicEndpoint:              strings.TrimSpace(os.Getenv("CONQUEST_S3_PUBLIC_ENDPOINT")),
@@ -349,6 +374,14 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("CONQUEST_RUN_RETENTION needs CONQUEST_S3_ENDPOINT to delete runs' objects")
 	}
 
+	if v := strings.TrimSpace(os.Getenv("CONQUEST_RUN_FILES_URL_EXPIRY")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 || d > MaxRunFilesURLExpiry {
+			return nil, fmt.Errorf("CONQUEST_RUN_FILES_URL_EXPIRY must be a duration above 0 and at most %s, such as 5m, got %q", MaxRunFilesURLExpiry, v)
+		}
+		c.RunFilesURLExpiry = d
+	}
+
 	if c.RunnerSecret != "" && len(c.RunnerSecret) < runnerauth.MinSecretBytes {
 		return nil, fmt.Errorf("CONQUEST_RUNNER_SECRET must be at least %d bytes", runnerauth.MinSecretBytes)
 	}
@@ -372,6 +405,9 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("CONQUEST_CORS_ALLOWED_ORIGINS: %w", err)
 	}
 	c.CORSAllowedOrigins = origins
+	if c.PublicURL == "" {
+		c.PublicURL = c.StorageGatewayURL
+	}
 
 	if si := c.ServiceInfo; !si.IsZero() {
 		// GA4GH service-info requires these (the chart's deployment.yaml
