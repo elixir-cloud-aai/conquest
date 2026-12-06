@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeS3 serves ListObjectsV2 and DeleteObjects for one bucket.
@@ -148,5 +150,37 @@ func TestListPrefixMax_StopsAtMax(t *testing.T) {
 	f.listFails = true
 	if _, _, err := c.ListPrefixMax(context.Background(), "bkt", "p/", 2); err == nil {
 		t.Error("list fails: no error")
+	}
+}
+
+// PresignGet signs the response overrides into the URL: the store answers
+// with them, and nobody can change them without breaking the signature.
+func TestPresignGet_SignsResponseOverrides(t *testing.T) {
+	c, err := NewS3Client(S3Config{Endpoint: "s3.example.org", AccessKey: "k", SecretKey: "s", Region: "us-east-1", UseSSL: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := url.Values{}
+	params.Set("response-content-disposition", `attachment; filename="report.html"`)
+	params.Set("response-content-type", "application/octet-stream")
+	u, err := c.PresignGet(context.Background(), "bkt", "runs/r/outputs/report.html", 5*time.Minute, params)
+	if err != nil {
+		t.Fatalf("PresignGet: %v", err)
+	}
+	q := u.Query()
+	if q.Get("response-content-disposition") != `attachment; filename="report.html"` ||
+		q.Get("response-content-type") != "application/octet-stream" {
+		t.Errorf("query %v: want both overrides", q)
+	}
+	if q.Get("X-Amz-Signature") == "" || q.Get("X-Amz-Expires") != "300" || u.Host != "s3.example.org" ||
+		u.Path != "/bkt/runs/r/outputs/report.html" {
+		t.Errorf("URL %s: want a signed GET of the object for 300 s", u)
+	}
+	plain, err := c.PresignGet(context.Background(), "bkt", "runs/r/outputs/report.html", 5*time.Minute, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Query().Get("X-Amz-Signature") == q.Get("X-Amz-Signature") {
+		t.Error("the overrides don't change the signature: they aren't signed")
 	}
 }

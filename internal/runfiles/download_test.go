@@ -1,0 +1,107 @@
+package runfiles
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/anuragxxd/conquest/internal/ownership"
+	"github.com/anuragxxd/conquest/internal/runbucket"
+)
+
+// Both modes sign the URL so that the object store sends the file as a
+// download: never rendered on the store's origin (generic-issues#202).
+func TestPresignedURLsDownloadInBothModes(t *testing.T) {
+	for _, accept := range []string{"", "application/json"} {
+		f := newFixture(t, "conquest")
+		rec := f.getAccept(files+"outputs/files/out%20dir/result%20%231.txt", "alice", accept)
+		if rec.Code != http.StatusFound && rec.Code != http.StatusOK {
+			t.Fatalf("Accept %q: %d %s", accept, rec.Code, rec.Body)
+		}
+		if len(f.objects.params) != 1 {
+			t.Fatalf("Accept %q: %d presigned URLs, want 1", accept, len(f.objects.params))
+		}
+		p := f.objects.params[0]
+		if got, want := p.Get("response-content-disposition"), `attachment; filename="result #1.txt"`; got != want {
+			t.Errorf("Accept %q: content disposition %q, want %q", accept, got, want)
+		}
+		if got := p.Get("response-content-type"); got != "application/octet-stream" {
+			t.Errorf("Accept %q: content type %q, want application/octet-stream", accept, got)
+		}
+		if len(p) != 2 {
+			t.Errorf("Accept %q: overrides %v, want exactly disposition and type", accept, p)
+		}
+	}
+}
+
+// An HTML output is a download too, whatever its stored type.
+func TestHTMLOutputIsADownload(t *testing.T) {
+	f := newFixture(t, "conquest")
+	f.objects.keys["v1/workflow-runs/"+runID+"/outputs/report.html"] = true
+	if rec := f.get(files+"outputs/report.html", "alice"); rec.Code != http.StatusFound {
+		t.Fatalf("GET report.html: %d", rec.Code)
+	}
+	p := f.objects.params[0]
+	if p.Get("response-content-disposition") != `attachment; filename="report.html"` ||
+		p.Get("response-content-type") != "application/octet-stream" {
+		t.Errorf("overrides %v, want an octet-stream attachment", p)
+	}
+}
+
+func TestContentDisposition(t *testing.T) {
+	for _, c := range []struct{ name, want string }{
+		{"result.txt", `attachment; filename="result.txt"`},
+		{"result #1.txt", `attachment; filename="result #1.txt"`},
+		{`a"b\c.txt`, `attachment; filename="a\"b\\c.txt"`},
+		{"résumé.html", `attachment; filename="r_sum_.html"; filename*=UTF-8''r%C3%A9sum%C3%A9.html`},
+		{"tab\there.txt", `attachment; filename="tab_here.txt"; filename*=UTF-8''tab%09here.txt`},
+		{"a;b=c%d'e.txt", `attachment; filename="a;b=c%d'e.txt"`},
+		{"", `attachment; filename="download"`},
+		{"\xff.bin", `attachment; filename="_.bin"`},
+	} {
+		if got := contentDisposition(c.name); got != c.want {
+			t.Errorf("contentDisposition(%q) = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// plainPresigner can only presign without response overrides.
+type plainPresigner struct{ runbucket.Client }
+
+type plainAccess struct{ objects *bucketObjects }
+
+func (a plainAccess) Client(context.Context, string) (string, runbucket.Client, error) {
+	return a.objects.bucket, a.objects, nil
+}
+
+func (a plainAccess) PresignClient(context.Context, string) (string, runbucket.Client, error) {
+	return a.objects.bucket, plainPresigner{a.objects}, nil
+}
+
+// A store client that can't sign the overrides fails closed: no URL that a
+// browser would render.
+func TestPresignerWithoutOverridesIs502(t *testing.T) {
+	f := newFixture(t, "conquest")
+	s, err := New(Config{}, f.runs, plainAccess{f.objects}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Get(RoutePattern, s.ServeHTTP)
+	for _, accept := range []string{"", "application/json"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, files+"logs/run.log", nil)
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		r.ServeHTTP(rec, req.WithContext(ownership.NewContext(req.Context(), ownership.Owner{ID: "alice"})))
+		if rec.Code != http.StatusBadGateway || rec.Header().Get("Location") != "" {
+			t.Errorf("Accept %q: %d, Location %q; want 502 without a URL", accept, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+}

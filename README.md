@@ -842,6 +842,19 @@ needed.
   page's script (not only download it), the bucket must allow the page's
   origin (S3 CORS), or the page uses the JSON mode below; downloads by
   link or by a client outside the browser need nothing more.
+- **Downloads, never rendered:** every presigned URL, from the redirect
+  and from the JSON mode, carries signed response overrides, so the object
+  store answers with `Content-Disposition: attachment; filename="<base name
+  of the key>"` and `Content-Type: application/octet-stream`, whatever type
+  the object was stored with. A browser that opens the URL saves the file
+  instead of rendering it, so an HTML or SVG output that a workflow wrote
+  can't run script on the store's origin (generic-issues#202). The file
+  name follows RFC 6266: a quoted string of printable ASCII (`"` and `\`
+  escaped, other characters `_`), plus `filename*` (RFC 8187) with the
+  UTF-8 name where that differs. A script that reads the URL with `fetch()`
+  gets the content as before. The S3 endpoint must honour the
+  `response-content-disposition` and `response-content-type` parameters
+  of presigned GETs (AWS S3, Ceph RGW and MinIO do).
 - **JSON mode, for browser clients:** a page can't send its token with a
   link, and its `fetch()` can't follow the redirect to S3 without CORS at
   the bucket. With `application/json` in `Accept` (with a `q` above `0`,
