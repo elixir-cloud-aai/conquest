@@ -198,16 +198,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if wantsJSON(r) {
 		s.log.Info("run files: presigned URL", "run_id", runID, "key", rel)
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(struct {
-			URL       string `json:"url"`
-			ExpiresAt string `json:"expires_at"`
-		}{target.String(), expiresAt.Format(time.RFC3339)})
+		_ = json.NewEncoder(w).Encode(fileLink{target.String(), expiresAt.Format(time.RFC3339)})
 		return
 	}
 	s.log.Info("run files: redirect", "run_id", runID, "key", rel)
 	w.Header().Set("Location", target.String())
 	w.WriteHeader(http.StatusFound)
+}
+
+// fileLink is the JSON answer: the presigned URL and when it expires
+// (RFC 3339, UTC).
+type fileLink struct {
+	URL       string `json:"url"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 // wantsJSON reports whether the request accepts application/json (with a
@@ -221,7 +226,8 @@ func wantsJSON(r *http.Request) bool {
 				continue
 			}
 			if q, ok := params["q"]; ok {
-				if v, err := strconv.ParseFloat(q, 64); err != nil || v <= 0 {
+				// RFC 9110: q is 0 to 1; NaN, Inf and others don't count
+				if v, err := strconv.ParseFloat(q, 64); err != nil || !(v > 0 && v <= 1) {
 					continue
 				}
 			}

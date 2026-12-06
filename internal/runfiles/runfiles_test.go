@@ -125,13 +125,7 @@ func newFixture(t *testing.T, bucket string) *fixture {
 
 // get requests path (escaped as given) as owner; "" is an unscoped caller.
 func (f *fixture) get(path, owner string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, path, nil)
-	if owner != "" {
-		req = req.WithContext(ownership.NewContext(req.Context(), ownership.Owner{ID: owner}))
-	}
-	rec := httptest.NewRecorder()
-	f.router.ServeHTTP(rec, req)
-	return rec
+	return f.getAccept(path, owner)
 }
 
 const files = "/ga4gh/wes/v1/runs/" + runID + "/files/"

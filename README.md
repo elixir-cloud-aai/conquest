@@ -810,7 +810,8 @@ request that reaches it without an authenticated caller).
 A run's logs and outputs live in its private bucket, so `s3://` URIs are of
 no use to its callers. Instead, `GET
 /ga4gh/wes/v1/runs/{run_id}/files/{key}` answers `302` with a redirect to
-a URL presigned for exactly that object, valid for 5 minutes by default
+a URL presigned for exactly that object (or `200` with that URL as JSON,
+see JSON mode below), valid for 5 minutes by default
 (`CONQUEST_RUN_FILES_URL_EXPIRY`, chart `runFiles.urlExpiry`, at most `1h`;
 a presigned URL can't be revoked) and in the
 run's own bucket (shared or per-run, see Run buckets), with
@@ -834,7 +835,7 @@ needed.
   `runFiles.publicURL`; default `CONQUEST_STORAGE_GATEWAY_URL`, the same
   server), or are paths on this server without one.
 - **Where:** the presigned URLs name `CONQUEST_S3_PUBLIC_ENDPOINT` if set,
-  else `CONQUEST_S3_ENDPOINT`, so callers must reach that endpoint. Browsers
+  else `CONQUEST_S3_ENDPOINT`, so callers must reach that endpoint (see JSON mode for pages). Browsers
   follow the redirect without the token; to read a file from a page's
   script (not only download it), the bucket must allow the page's origin
   (S3 CORS); downloads by link or by a client outside the browser need

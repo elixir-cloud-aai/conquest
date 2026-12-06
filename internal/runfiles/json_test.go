@@ -15,11 +15,14 @@ import (
 	"github.com/anuragxxd/conquest/internal/ownership"
 )
 
-// getAccept requests path as owner ("": unscoped) with an Accept header.
-func (f *fixture) getAccept(path, owner, accept string) *httptest.ResponseRecorder {
+// getAccept requests path as owner ("": unscoped) with one Accept header
+// line per accept value.
+func (f *fixture) getAccept(path, owner string, accept ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
-	if accept != "" {
-		req.Header.Set("Accept", accept)
+	for _, a := range accept {
+		if a != "" {
+			req.Header.Add("Accept", a)
+		}
 	}
 	if owner != "" {
 		req = req.WithContext(ownership.NewContext(req.Context(), ownership.Owner{ID: owner}))
@@ -50,10 +53,7 @@ func TestJSONModeGivesThePresignedURL(t *testing.T) {
 			rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Header().Get("Vary"), "Accept") {
 			t.Errorf("Accept %q: headers %v", accept, rec.Header())
 		}
-		var body struct {
-			URL       string `json:"url"`
-			ExpiresAt string `json:"expires_at"`
-		}
+		var body fileLink
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatalf("Accept %q: body %s: %v", accept, rec.Body, err)
 		}
@@ -70,7 +70,7 @@ func TestJSONModeGivesThePresignedURL(t *testing.T) {
 // varies by Accept.
 func TestRedirectStaysTheDefault(t *testing.T) {
 	f := newFixture(t, "conquest")
-	for _, accept := range []string{"", "*/*", "text/html", "application/json;q=0", "application/jsonx"} {
+	for _, accept := range []string{"", "*/*", "text/html", "application/json;q=0", "application/json;q=0.0", "application/json;q=abc", ";;;", "application/json;q=NaN", "application/json;q=2", "application/jsonx"} {
 		rec := f.getAccept(files+"logs/run.log", "alice", accept)
 		if rec.Code != http.StatusFound || rec.Header().Get("Location") == "" || !strings.Contains(rec.Header().Get("Vary"), "Accept") {
 			t.Errorf("Accept %q: %d, headers %v; want 302 with Location", accept, rec.Code, rec.Header())
@@ -128,5 +128,16 @@ func TestJSONModeExpiryFollowsTheConfig(t *testing.T) {
 	rec := f.getAccept(files+"logs/run.log", "alice", "application/json")
 	if !strings.Contains(rec.Body.String(), `"expires_at":"2026-12-06T17:02:00Z"`) {
 		t.Errorf("body %s, want expires_at now + 2m", rec.Body)
+	}
+}
+
+// Accept may come as several header lines; any one with JSON counts.
+func TestJSONModeAcrossAcceptLines(t *testing.T) {
+	f := newFixture(t, "conquest")
+	if rec := f.getAccept(files+"logs/run.log", "alice", "text/html", "application/json"); rec.Code != http.StatusOK {
+		t.Errorf("two Accept lines: %d, want 200", rec.Code)
+	}
+	if rec := f.getAccept(files+"logs/run.log", "alice", "text/html", "*/*"); rec.Code != http.StatusFound {
+		t.Errorf("two Accept lines without JSON: %d, want 302", rec.Code)
 	}
 }
