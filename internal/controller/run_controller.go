@@ -412,6 +412,13 @@ func (c *RunController) GetRun(ctx context.Context, runID string) (*RunLog, erro
 			c.log.Warn("failed to load workflow outputs artifact", "run_id", run.RunID, "err", err)
 		}
 	}
+	// Nextflow and Snakemake: the objects below the outputs prefix
+	if (c.artifacts != nil || c.runObjects != nil) && listsOutputs(run) {
+		outputs, err = c.listOutputs(ctx, run)
+		if err != nil {
+			c.log.Warn("failed to list run outputs", "run_id", run.RunID, "err", err)
+		}
+	}
 
 	return &RunLog{
 		Run:         run,

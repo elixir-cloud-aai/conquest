@@ -829,8 +829,8 @@ needed.
   `404`.
 - **Responses:** WES responses name these objects by their files URL
   instead of `s3://`: `run_log.stdout`, each task log's `stdout` and the
-  files in WDL `outputs`. Directory outputs (`.../`) keep their `s3://`
-  URI. The URLs start with `CONQUEST_PUBLIC_URL` (chart
+  files in `outputs` (see Run outputs below). Directory outputs (`.../`)
+  keep their `s3://` URI. The URLs start with `CONQUEST_PUBLIC_URL` (chart
   `runFiles.publicURL`; default `CONQUEST_STORAGE_GATEWAY_URL`, the same
   server), or are paths on this server without one.
 - **Where:** the presigned URLs name `CONQUEST_S3_PUBLIC_ENDPOINT` if set,
@@ -839,6 +839,19 @@ needed.
   script (not only download it), the bucket must allow the page's origin
   (S3 CORS); downloads by link or by a client outside the browser need
   nothing more.
+
+**Run outputs** (`outputs` of `GET /runs/{run_id}`):
+
+- WDL runs: the workflow's outputs document, as miniwdl writes it.
+- Nextflow and Snakemake runs, once finished: the objects their workflows
+  wrote below the run's outputs prefix (`<run root>outputs/`; the
+  Snakemake runner gets it as `CONQUEST_OUTPUT_DIR_URI`), as an object
+  of path relative to that prefix -> URL, e.g.
+  `{"hello/world.txt": "https://.../files/outputs/hello/world.txt"}`. The
+  list is read from the bucket each time (at most 1000 entries in path
+  order; directory markers and remote tasks' provenance records under
+  `provenance/` left out). Without them, or while the run is running,
+  `outputs` stays empty; a failed listing is logged and leaves it empty.
 
 The route answers `GET` only (`HEAD`: `405`), as the presigned URLs are
 signed for `GET`. When the object store fails (checking the object or
@@ -1324,6 +1337,8 @@ S3 access) must follow the URLs instead, or set `runFiles.enabled: false`.
 During a rolling update (the chart's default strategy), a files URL from a
 new pod can briefly reach an old pod without the route and get `404`;
 `conquest.strategy: {type: Recreate}` avoids that window.
+Finished Nextflow and Snakemake runs then list their outputs in
+`outputs` (see Run outputs), where they had none; no migration.
 The route needs no database migration and no route of its own: it lies
 below `/ga4gh/wes/v1/`.
 
