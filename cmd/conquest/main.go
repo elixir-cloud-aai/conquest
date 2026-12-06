@@ -35,6 +35,7 @@ import (
 	"github.com/anuragxxd/conquest/internal/filer"
 	"github.com/anuragxxd/conquest/internal/isolation"
 	"github.com/anuragxxd/conquest/internal/objstore"
+	"github.com/anuragxxd/conquest/internal/provenance"
 	"github.com/anuragxxd/conquest/internal/reconciler"
 	"github.com/anuragxxd/conquest/internal/repository/pg"
 	"github.com/anuragxxd/conquest/internal/runbucket"
@@ -324,6 +325,7 @@ func run(log *slog.Logger) error {
 	// Task backend: the local Kubernetes backend, wrapped in the routing
 	// backend when remote TES endpoints are configured.
 	var tasks backend.TaskBackend
+	var routed *routing.Backend // tasks when they are routed to remote endpoints
 	gatewayID := ""
 	if taskBackend != nil {
 		tasks = taskBackend
@@ -345,10 +347,11 @@ func run(log *slog.Logger) error {
 			if cfg.StorageGatewayURL == "" {
 				fedStorage = nil // isolation only: no URLs remote endpoints can reach
 			}
-			tasks, err = routing.New(fedCfg, taskBackend, runStore, cfg.S3Bucket, fedStorage, log)
+			routed, err = routing.New(fedCfg, taskBackend, runStore, cfg.S3Bucket, fedStorage, log)
 			if err != nil {
 				return err
 			}
+			tasks = routed
 			gatewayID = fedCfg.GatewayID
 			names := make([]string, len(fedCfg.Endpoints))
 			for i, ep := range fedCfg.Endpoints {
@@ -397,6 +400,15 @@ func run(log *slog.Logger) error {
 	}
 	if files != nil {
 		wesHandler.SetFiles(files)
+	}
+	// Task provenance: remote tasks' records attached to their runs.
+	var provObjects provenance.Objects
+	if runAccess != nil {
+		provObjects = runAccess
+	}
+	taskProvenance := newTaskProvenance(cfg, routed, runCtrl, provObjects, log)
+	if taskProvenance != nil {
+		wesHandler.SetTaskInfo(taskProvenance)
 	}
 	tesHandler := tes.NewHandler(runStore, taskStore, eventStore, tasks)
 	if runnerTokens != nil {
@@ -448,6 +460,9 @@ func run(log *slog.Logger) error {
 
 	if tasks != nil {
 		rec := reconciler.New(taskStore, eventStore, tasks, recCfg, log)
+		if taskProvenance != nil {
+			rec.SetTaskObserver(taskProvenance)
+		}
 		go rec.Run(appCtx)
 
 		if cfg.AsyncDispatch {

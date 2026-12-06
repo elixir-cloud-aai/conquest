@@ -34,6 +34,8 @@ type Handler struct {
 	// files serves runs' logs and outputs and names them by URL; nil: none,
 	// and responses carry s3:// URIs.
 	files Files
+	// taskInfo describes tasks in task logs; nil: Conquest's own records only.
+	taskInfo TaskInfo
 }
 
 // Files serves runs' logs and outputs (GET FilesRoute) and names them by
@@ -43,6 +45,20 @@ type Files interface {
 	// URL returns the URL that serves uri, an object URI of run in layout,
 	// or uri itself if it serves none.
 	URL(run *domain.Run, layout storage.Layout, uri string) string
+}
+
+// TaskInfo describes tasks beyond Conquest's own records, e.g. where a
+// remote endpoint runs them; provenance.Attacher satisfies it.
+type TaskInfo interface {
+	// DescribeTask returns the task's tes_uri ("": Conquest's own), its
+	// system log lines and the key of its provenance record relative to
+	// the run's root ("": none).
+	DescribeTask(t *domain.Task) (tesURI string, systemLogs []string, provenanceKey string)
+}
+
+// SetTaskInfo makes task logs describe tasks with ti.
+func (h *Handler) SetTaskInfo(ti TaskInfo) {
+	h.taskInfo = ti
 }
 
 // FilesRoute is the route of Files; it must equal runfiles.RoutePattern
@@ -321,9 +337,20 @@ func (h *Handler) taskLog(t *domain.Task, run *domain.Run, layout storage.Layout
 		Stdout:    h.fileURL(run, layout, layout.TaskLogURI(t.RunID, t.TaskID, int(t.Attempt), 0)),
 		TesURI:    fmt.Sprintf("/ga4gh/tes/v1/tasks/%s", t.TESTaskID),
 	}
-	if run != nil && run.DataDeletedAt != nil {
+	deleted := run != nil && run.DataDeletedAt != nil
+	if h.taskInfo != nil {
+		uri, logs, key := h.taskInfo.DescribeTask(t)
+		if uri != "" {
+			l.TesURI = uri
+		}
+		l.SystemLogs = logs
+		if key != "" && run != nil && !deleted {
+			l.SystemLogs = append(l.SystemLogs, "provenance: "+h.fileURL(run, layout, layout.RunRootURI(t.RunID)+key))
+		}
+	}
+	if deleted {
 		l.Stdout = ""
-		l.SystemLogs = dataDeletedLogs(*run.DataDeletedAt)
+		l.SystemLogs = append(l.SystemLogs, dataDeletedLogs(*run.DataDeletedAt)...)
 	}
 	return l
 }

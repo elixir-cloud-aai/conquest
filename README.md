@@ -1004,6 +1004,45 @@ outputs (most nf-core processes), and Nextflow tasks with optional or `env`
 outputs fail there, so route only simple Nextflow processes and Snakemake
 jobs to TES 1.0 endpoints.
 
+### Remote tasks in WES task logs and their provenance
+
+With federation, the WES task logs (`GET /ga4gh/wes/v1/runs/{run_id}/tasks`,
+`/tasks/{task_id}`) say where each task runs. WES 1.1 task logs have no
+field for a task's state or endpoint, so they go into `system_logs`:
+
+- `tes_uri`: for a task sent to a remote endpoint, the remote task's URL,
+  `<endpoint url>/tasks/<remote task ID>` (the configured `url`, without
+  query or fragment; credentials are never in it). Local tasks keep
+  Conquest's own TES path.
+- `system_logs`: `state: <TES state>`, `endpoint: <name>` (`local` for the
+  local backend), `remote task: <ID>`, and the provenance line below.
+
+**Provenance** (on by default, `CONQUEST_TASK_PROVENANCE`, chart
+`taskProvenance.enabled`; package `internal/provenance`): Conquest sends
+remote tasks with its own credentials, so it owns them at the endpoint,
+not the run's owner. A gateway such as proTES shows a task's provenance
+(its routing and backend attempts) to the task's owner only. So when a
+remote task ends, Conquest reads the endpoint's record
+(`GET <endpoint url>/tasks/<remote task ID>/provenance`, with the
+credentials it sent the task with) and stores it as JSON under the run's
+outputs, at `outputs/provenance/<task ID>/attempt-<NNN>.json`. The run's
+owner then reads it through run files (see Run files), and the task log
+says `provenance: <files URL>`. Nobody else gets it: neither at the
+endpoint, where only Conquest owns the task, nor here.
+
+- **No record, no harm:** an endpoint without provenance (`404`, `405`,
+  `501`, e.g. TESK or Funnel), a refusal (other `4xx`), a body that isn't
+  JSON or a store that fails leaves the run as it is; the task log says
+  `provenance not attached: <reason>`. A missing answer, `429` or another
+  `5xx` is retried once; the fetch and the store take at most 30 s.
+- **Lifetime:** the copy is the record at the time the task ended, and it
+  is deleted with the run's data (see Run retention).
+- **Off:** `CONQUEST_TASK_PROVENANCE=false` stops fetching records; task
+  logs still name the remote task. Without `CONQUEST_S3_ENDPOINT` there is
+  no run storage to write to, so it is off.
+- Tasks that ended before the upgrade to a version with provenance have no
+  record and no note.
+
 ## Adapter Architecture
 
 Engine support is pluggable. Each engine implements a `RunAdapter` interface
@@ -1155,6 +1194,7 @@ No config files.
 | `CONQUEST_RUN_FILES`                | `true`               | Serve run logs and outputs (see Run files) |
 | `CONQUEST_PUBLIC_URL`               | storage gateway URL  | Base URL of run file URLs (see Run files) |
 | `CONQUEST_RUN_FILES_URL_EXPIRY`     | `5m`                 | Validity of presigned run file URLs, at most `1h` (see Run files) |
+| `CONQUEST_TASK_PROVENANCE`          | `true`               | Store remote tasks' provenance under their runs' outputs (see Remote tasks in WES task logs) |
 | `CONQUEST_SERVICE_INFO_*`           | —                    | GA4GH service-info base fields (see Service info) |
 | `CONQUEST_RECONCILER_INTERVAL`      | `5s`                 | How often reconcilers poll K8s    |
 | `CONQUEST_ASYNC_DISPATCH`           | `true`               | Submit TES tasks in the background |
@@ -1247,6 +1287,9 @@ authenticated.
   `storageGateway.s3PublicEndpoint` to an S3 address they reach;
   `runFiles.urlExpiry` shortens or lengthens the presigned URLs (default
   `5m`, at most `1h`).
+- **Task provenance** (with federation; see Remote tasks in WES task
+  logs): on by default (`taskProvenance.enabled`); remote tasks'
+  provenance records go to their run owners through run files only.
 - **Routes**: the chart creates no Ingress or HTTPRoute. Route publicly
   only what callers outside the cluster need: `/ga4gh/wes/v1/` for
   workflow submitters and, with remote TES endpoints
@@ -1326,6 +1369,11 @@ new pod can briefly reach an old pod without the route and get `404`;
 `conquest.strategy: {type: Recreate}` avoids that window.
 The route needs no database migration and no route of its own: it lies
 below `/ga4gh/wes/v1/`.
+With federation, task logs then name remote tasks by their URL at the
+endpoint (`tes_uri`) and carry their state, endpoint and provenance in
+`system_logs`, and runs get `outputs/provenance/` for their remote tasks
+(see Remote tasks in WES task logs; `taskProvenance.enabled: false` turns
+the records off). No database migration either.
 
 CI publishes the images of every push to `master`: to Docker Hub
 (`docker.io/anurag1201/*`, `.github/workflows/images.yaml`, this repository

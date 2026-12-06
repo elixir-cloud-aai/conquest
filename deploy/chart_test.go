@@ -403,3 +403,16 @@ func TestChart_SnakemakeTasksUseTheTaskImage(t *testing.T) {
 		}
 	}
 }
+
+// taskProvenance.enabled sets CONQUEST_TASK_PROVENANCE; on by default, off
+// also when given as the string "false".
+func TestChart_TaskProvenance(t *testing.T) {
+	if v, ok := serverEnv(t, mustRender(t))["CONQUEST_TASK_PROVENANCE"]; ok && v != "true" {
+		t.Errorf("default CONQUEST_TASK_PROVENANCE = %q, want unset or true", v)
+	}
+	for _, set := range []string{"taskProvenance.enabled=false", "string:taskProvenance.enabled=false"} {
+		if v := serverEnv(t, mustRender(t, set))["CONQUEST_TASK_PROVENANCE"]; v != "false" {
+			t.Errorf("%s: CONQUEST_TASK_PROVENANCE = %q, want false", set, v)
+		}
+	}
+}

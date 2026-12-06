@@ -65,6 +65,11 @@ func (outputsInRunBucket) Client(context.Context, string) (string, runbucket.Cli
 
 func newFilesRouter(t *testing.T, files Files) chi.Router {
 	t.Helper()
+	return newFilesRouterWith(t, files, nil)
+}
+
+func newFilesRouterWith(t *testing.T, files Files, info TaskInfo) chi.Router {
+	t.Helper()
 	ctrl := controller.NewRunController(&wdlRunInOwnBucket{}, &tasksOfRun{}, &wesEventStoreStub{},
 		storage.Layout{Bucket: "conquest", Version: "v1"}, adapter.NewRegistry(),
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -72,6 +77,9 @@ func newFilesRouter(t *testing.T, files Files) chi.Router {
 	h := NewHandler(ctrl)
 	if files != nil {
 		h.SetFiles(files)
+	}
+	if info != nil {
+		h.SetTaskInfo(info)
 	}
 	r := chi.NewRouter()
 	h.Routes(r)
