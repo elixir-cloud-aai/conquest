@@ -1054,7 +1054,8 @@ endpoint, where only Conquest owns the task, nor here.
   is deleted with the run's data (see Run retention).
 - **Off:** `CONQUEST_TASK_PROVENANCE=false` stops fetching records; task
   logs still name the remote task. Without `CONQUEST_S3_ENDPOINT` there is
-  no run storage to write to, so it is off.
+  no run storage to write to, and without run files (off, or no
+  authentication) owners couldn't read the records, so it is off too.
 - Tasks that ended before the upgrade to a version with provenance have no
   record and no note.
 

@@ -203,6 +203,22 @@ func (r *Reconciler) reconcileTask(ctx context.Context, task *domain.Task) {
 		}
 	}
 
+	// Append event.
+	payload, _ := json.Marshal(domain.StateChangePayload{
+		FromState: task.State,
+		ToState:   status.Phase,
+		Reason:    status.Reason,
+	})
+	event := domain.NewEvent(task.RunID, task.TaskID, domain.EventTaskStateChanged, payload)
+	if err := r.events.Append(ctx, event); err != nil {
+		r.log.Error("failed to append state change event",
+			"task_id", task.TESTaskID,
+			"err", err,
+		)
+	}
+
+	// after the event: a slow observer mustn't let the run's end be
+	// recorded before its tasks' ends
 	if r.observer != nil && status.Phase.IsTerminal() {
 		r.observer.TaskEnded(ctx, task, status)
 	}
@@ -225,17 +241,4 @@ func (r *Reconciler) reconcileTask(ctx context.Context, task *domain.Task) {
 		}
 	}
 
-	// Append event.
-	payload, _ := json.Marshal(domain.StateChangePayload{
-		FromState: task.State,
-		ToState:   status.Phase,
-		Reason:    status.Reason,
-	})
-	event := domain.NewEvent(task.RunID, task.TaskID, domain.EventTaskStateChanged, payload)
-	if err := r.events.Append(ctx, event); err != nil {
-		r.log.Error("failed to append state change event",
-			"task_id", task.TESTaskID,
-			"err", err,
-		)
-	}
 }

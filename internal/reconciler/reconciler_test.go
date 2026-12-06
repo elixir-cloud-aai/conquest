@@ -167,10 +167,17 @@ func TestReconcileTask_MovesSubmittedQueuedTaskOn(t *testing.T) {
 }
 
 // observer records the tasks it was told about and adds a detail.
-type observer struct{ ended []string }
+type observer struct {
+	ended  []string
+	events *stubEventStore // events appended before the observer ran
+	seen   int
+}
 
 func (o *observer) TaskEnded(_ context.Context, task *domain.Task, status *backend.BackendStatus) {
 	o.ended = append(o.ended, task.TaskID+" "+string(status.Phase))
+	if o.events != nil {
+		o.seen = len(o.events.events)
+	}
 	if status.Details == nil {
 		status.Details = map[string]any{}
 	}
@@ -188,9 +195,10 @@ func TestReconcileTask_TellsTheObserverOfTerminalStates(t *testing.T) {
 		domain.StateRunning:       false,
 	} {
 		store := &stubTaskStore{}
-		obs := &observer{}
+		events := &stubEventStore{}
+		obs := &observer{events: events}
 		be := &stubBackend{status: &backend.BackendStatus{Phase: phase, Reason: "r"}}
-		r := New(store, &stubEventStore{}, be, DefaultConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		r := New(store, events, be, DefaultConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 		r.SetTaskObserver(obs)
 		task := domain.NewTask("run-1")
 		task.TESTaskID = task.TaskID
@@ -207,6 +215,9 @@ func TestReconcileTask_TellsTheObserverOfTerminalStates(t *testing.T) {
 		}
 		if !wantEnded {
 			continue
+		}
+		if obs.seen != 1 {
+			t.Errorf("%s: %d events before the observer, want the state change", phase, obs.seen)
 		}
 		if !slices.Contains(store.calls, "UpdateState") {
 			t.Errorf("%s: calls %v, want UpdateState", phase, store.calls)

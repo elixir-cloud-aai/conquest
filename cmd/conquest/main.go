@@ -406,7 +406,7 @@ func run(log *slog.Logger) error {
 	if runAccess != nil {
 		provObjects = runAccess
 	}
-	taskProvenance := newTaskProvenance(cfg, routed, runCtrl, provObjects, log)
+	taskProvenance := newTaskProvenance(cfg, routed, runCtrl, provObjects, files != nil, log)
 	if taskProvenance != nil {
 		wesHandler.SetTaskInfo(taskProvenance)
 	}
