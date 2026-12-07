@@ -882,8 +882,9 @@ needed.
   can't read the presigned URLs where the object store sends no CORS
   headers (generic-issues#206). With the query parameter `inline=1` (or
   `inline=true`; `0` and `false` mean the modes above, any other value or
-  a repeated parameter is `400`, checked before the token's owner and the
-  run), e.g.
+  a repeated parameter is `400`, as is a query key, or an `inline` value,
+  that isn't valid percent-encoding; checked before the token's owner and
+  the run), e.g.
   `GET .../files/logs/run.log?inline=1` with the owner's token, the route
   makes the same checks (`401`, `404` as above) and the server reads the
   object itself, with the run's credentials, and answers with its bytes;
@@ -891,8 +892,9 @@ needed.
   - `200` with the whole object, or `206` with one byte range when the
     request has `Range: bytes=<first>-<last>`, `bytes=<first>-` or
     `bytes=-<n>` (the last `n` bytes, e.g. a log's tail), with
-    `Content-Range: bytes <first>-<last>/<size>`. Several ranges, other
-    units, malformed ranges or an `If-Range` header get the whole object
+    `Content-Range: bytes <first>-<last>/<size>`. Several ranges (also in
+    several `Range` fields), other units, malformed ranges or an `If-Range`
+    header get the whole object
     (`200`), as RFC 9110 allows, except an `If-Range` with the object's
     current `ETag` (sent with every answer with bytes), which keeps the
     range; a range past the end of the object is `416` with
@@ -914,9 +916,10 @@ needed.
     the version it checked (the object's ETag): a store error, a timeout
     (20 s) or an object that changed meanwhile is `502`, with no bytes of
     the object. All inline answers in flight together hold at most 64 MiB,
-    those of one owner at most 16 MiB; a request that doesn't fit gets
-    `503` with `Retry-After: 1` (size the server's memory limit for that
-    budget on top of its usual use).
+    those of one owner at most 16 MiB, and at most 64 inline requests run
+    at once, whatever their size (checked before any store call); a
+    request that doesn't fit gets `503` with `Retry-After: 1` (size the
+    server's memory limit for that budget on top of its usual use).
     `413`, `416`, `502` and `503` carry a WES error body.
   - A page on another origin may send `Range` and `If-Range` and read
     `Content-Range`, `Content-Disposition` and `ETag` (see CORS).

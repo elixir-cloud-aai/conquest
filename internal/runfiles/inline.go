@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -38,6 +39,30 @@ const InlineBudgetBytes int64 = 64 << 20
 // flight hold (a quarter of InlineBudgetBytes, at least
 // MaxInlineMaxBytes), so one caller can't take the whole budget.
 const InlineOwnerShareBytes = InlineBudgetBytes / 4
+
+// InlineMaxRequests bounds the inline requests in flight, whatever their
+// size: each makes object store calls, so tiny ranges can't flood the
+// store (503 above it).
+const InlineMaxRequests = 64
+
+// enter counts an inline request in; false if InlineMaxRequests are in
+// flight.
+func (s *Server) enter() bool {
+	s.inlineMu.Lock()
+	defer s.inlineMu.Unlock()
+	if s.inlineRequests >= s.inlineMaxRequests {
+		return false
+	}
+	s.inlineRequests++
+	return true
+}
+
+// leave counts an inline request out.
+func (s *Server) leave() {
+	s.inlineMu.Lock()
+	s.inlineRequests--
+	s.inlineMu.Unlock()
+}
 
 // inlineRetryAfter is the Retry-After (seconds) of a 503 for a full budget.
 const inlineRetryAfter = "1"
@@ -78,10 +103,29 @@ type ObjectReader interface {
 
 // inlineMode reports whether the request selects the inline mode: one
 // inline parameter, "1" or "true" (inline), "0" or "false" (not); bad is
-// true for any other value or several parameters.
+// true for any other value, several parameters, or a query pair whose key
+// or (for inline) value isn't valid percent-encoding, as it might be one.
 func inlineMode(r *http.Request) (inline, bad bool) {
-	values, ok := r.URL.Query()[InlineParam]
-	if !ok {
+	var values []string
+	for _, pair := range strings.Split(r.URL.RawQuery, "&") {
+		if pair == "" {
+			continue
+		}
+		rawKey, rawValue, _ := strings.Cut(pair, "=")
+		key, err := url.QueryUnescape(rawKey)
+		if err != nil {
+			return false, true
+		}
+		if key != InlineParam {
+			continue
+		}
+		value, err := url.QueryUnescape(rawValue)
+		if err != nil {
+			return false, true
+		}
+		values = append(values, value)
+	}
+	if len(values) == 0 {
 		return false, false
 	}
 	if len(values) != 1 {
@@ -102,6 +146,13 @@ func inlineMode(r *http.Request) (inline, bad bool) {
 // without sending any of the object.
 func (s *Server) serveInline(ctx context.Context, w http.ResponseWriter, r *http.Request, client runbucket.Client, bucket, key, runID, rel string) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !s.enter() {
+		s.log.Warn("run files: too many inline requests at once", "run_id", runID)
+		w.Header().Set("Retry-After", inlineRetryAfter)
+		writeError(w, http.StatusServiceUnavailable, "too many inline reads at once: retry")
+		return
+	}
+	defer s.leave()
 	reader, ok := client.(ObjectReader)
 	if !ok {
 		s.log.Error("run files: the object store client can't read objects inline", "run_id", runID)
@@ -122,7 +173,10 @@ func (s *Server) serveInline(ctx context.Context, w http.ResponseWriter, r *http
 	start, length, status := int64(0), size, http.StatusOK
 	// If-Range: the range only for the same version (strong ETag
 	// comparison), else the whole object (RFC 9110, 13.1.5)
-	if h := r.Header.Get("Range"); h != "" && ifRangeMatches(r.Header.Get("If-Range"), info.ETag) {
+	// one Range field and at most one If-Range field, else the whole object
+	ranges, ifRanges := r.Header.Values("Range"), r.Header.Values("If-Range")
+	if len(ranges) == 1 && len(ifRanges) <= 1 && ifRangeMatches(r.Header.Get("If-Range"), info.ETag) {
+		h := ranges[0]
 		first, n, ranged, satisfiable := parseRange(h, size)
 		if ranged && !satisfiable {
 			w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(size, 10))
@@ -216,7 +270,9 @@ func parseRange(header string, size int64) (start, length int64, ranged, satisfi
 	}
 	first, ok := digits(firstStr)
 	if !ok {
-		if allDigits(firstStr) { // beyond int64: past any object's end
+		// beyond int64: past any object's end, if the range is well formed
+		// (a last position beyond int64 too, or none)
+		if allDigits(firstStr) && (lastStr == "" || (allDigits(lastStr) && !fits(lastStr))) {
 			return 0, 0, true, false
 		}
 		return 0, 0, false, false
@@ -248,6 +304,12 @@ func digits(s string) (int64, bool) {
 	}
 	n, err := strconv.ParseInt(s, 10, 64)
 	return n, err == nil
+}
+
+// fits reports whether a string of digits fits an int64.
+func fits(s string) bool {
+	_, ok := digits(s)
+	return ok
 }
 
 // allDigits reports whether s is a non-empty string of ASCII digits.

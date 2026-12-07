@@ -3,6 +3,7 @@ package runfiles
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -146,7 +147,8 @@ func TestInlineParameterValues(t *testing.T) {
 			t.Errorf("inline=%s: %d, want 302", q, rec.Code)
 		}
 	}
-	for _, q := range []string{"inline=yes", "inline=", "inline", "inline=1&inline=1", "inline=TRUE"} {
+	for _, q := range []string{"inline=yes", "inline=", "inline", "inline=1&inline=1", "inline=TRUE",
+		"inline=%zz", "inl%ine=1", "%69nline=1&inline=0"} {
 		rec := f.getInline(files+"logs/run.log?"+q, "alice")
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"status_code":400`) {
 			t.Errorf("%s: %d %s, want 400 with a WES error", q, rec.Code, rec.Body)
@@ -246,6 +248,8 @@ func TestInlineRange(t *testing.T) {
 		{"bytes=+1-2", "", 200, data, ""},
 		{"bytes=0-99999999999999999999", "", 206, data, "bytes 0-9/10"},
 		{"bytes=99999999999999999999-", "", 416, "", "bytes */10"},
+		{"bytes=99999999999999999999-a", "", 200, data, ""},
+		{"bytes=99999999999999999999-5", "", 200, data, ""},
 		{"bytes=2-4", `"` + testETag + `"`, 206, "234", "bytes 2-4/10"},
 		{"bytes=2-4", `W/"` + testETag + `"`, 200, data, ""},
 		{"bytes=2-4", "Mon, 07 Dec 2026 10:00:00 GMT", 200, data, ""},
@@ -351,7 +355,12 @@ func TestInlineStorageFailuresAre502(t *testing.T) {
 		}
 		f.router.Get(RoutePattern, s.ServeHTTP)
 		rec := f.getInline(files+"logs/run.log?inline=1", "alice")
-		if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "01") ||
+		var body struct {
+			Msg        string `json:"msg"`
+			StatusCode int    `json:"status_code"`
+		}
+		err = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusBadGateway || err != nil || body.StatusCode != http.StatusBadGateway || body.Msg == "" ||
 			rec.Header().Get("Content-Type") != "application/json" || rec.Header().Get("Content-Disposition") != "" {
 			t.Errorf("%s: %d %v %s, want 502 with a WES error only", name, rec.Code, rec.Header(), rec.Body)
 		}
@@ -421,6 +430,41 @@ func TestInlineOwnerShare(t *testing.T) {
 	f.server.release("bob", 12)
 	if f.server.inlineHeld != 0 || len(f.server.inlineByOwner) != 0 {
 		t.Fatalf("held %d %v after release", f.server.inlineHeld, f.server.inlineByOwner)
+	}
+}
+
+// Several Range fields, or several If-Range fields, get the whole object.
+func TestInlineSeveralRangeFields(t *testing.T) {
+	f := inlineFixture(t, "0123456789", 0)
+	for _, header := range [][]string{
+		{"Range", "bytes=0-1", "Range", "bytes=4-5"},
+		{"Range", "bytes=0-1", "If-Range", `"` + testETag + `"`, "If-Range", `"other"`},
+	} {
+		rec := f.getInline(files+"logs/run.log?inline=1", "alice", header...)
+		if rec.Code != http.StatusOK || rec.Body.String() != "0123456789" {
+			t.Errorf("%v: %d %q, want 200 with the whole object", header, rec.Code, rec.Body)
+		}
+	}
+}
+
+// Inline requests in flight are bounded whatever their size, before any
+// store call: tiny ranges can't flood the store.
+func TestInlineRequestLimit(t *testing.T) {
+	f := inlineFixture(t, "0123456789", 0)
+	f.server.inlineMaxRequests = 1
+	if !f.server.enter() {
+		t.Fatal("enter 1 of 1")
+	}
+	rec := f.getInline(files+"logs/run.log?inline=1", "alice", "Range", "bytes=0-0")
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" || len(f.objects.reads) != 0 {
+		t.Fatalf("limit reached: %d %v, reads %v; want 503, no read", rec.Code, rec.Header(), f.objects.reads)
+	}
+	f.server.leave()
+	if rec := f.getInline(files+"logs/run.log?inline=1", "alice", "Range", "bytes=0-0"); rec.Code != http.StatusPartialContent {
+		t.Fatalf("after leave: %d, want 206", rec.Code)
+	}
+	if f.server.inlineRequests != 0 {
+		t.Fatalf("%d requests in flight after the answers", f.server.inlineRequests)
 	}
 }
 
@@ -519,6 +563,8 @@ func TestParseRange(t *testing.T) {
 		{"bytes=0x1-2", 5, 0, 0, false, false},
 		{"bytes=99999999999999999999-", 5, 0, 0, true, false},
 		{"bytes=99999999999999999999-99999999999999999999", 5, 0, 0, true, false},
+		{"bytes=99999999999999999999-a", 5, 0, 0, false, false},
+		{"bytes=99999999999999999999-3", 5, 0, 0, false, false},
 		{"bytes=1-99999999999999999999", 5, 1, 4, true, true},
 		{"bytes=-99999999999999999999", 5, 0, 0, false, false},
 	} {

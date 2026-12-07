@@ -120,11 +120,13 @@ type Server struct {
 	log     *slog.Logger
 	now     func() time.Time
 
-	inlineMu      sync.Mutex
-	inlineHeld    int64            // bytes the inline answers in flight hold
-	inlineByOwner map[string]int64 // of those, by owner ID
-	inlineBudget  int64            // InlineBudgetBytes (tests lower it)
-	inlineShare   int64            // InlineOwnerShareBytes (tests lower it)
+	inlineMu          sync.Mutex
+	inlineHeld        int64            // bytes the inline answers in flight hold
+	inlineByOwner     map[string]int64 // of those, by owner ID
+	inlineBudget      int64            // InlineBudgetBytes (tests lower it)
+	inlineShare       int64            // InlineOwnerShareBytes (tests lower it)
+	inlineRequests    int              // inline requests in flight
+	inlineMaxRequests int              // InlineMaxRequests (tests lower it)
 }
 
 // New returns a Server.
@@ -159,7 +161,8 @@ func New(cfg Config, runs Runs, objects Objects, log *slog.Logger) (*Server, err
 		log = slog.Default()
 	}
 	return &Server{cfg: cfg, runs: runs, objects: objects, log: log, now: time.Now,
-		inlineByOwner: map[string]int64{}, inlineBudget: InlineBudgetBytes, inlineShare: InlineOwnerShareBytes}, nil
+		inlineByOwner: map[string]int64{}, inlineBudget: InlineBudgetBytes, inlineShare: InlineOwnerShareBytes,
+		inlineMaxRequests: InlineMaxRequests}, nil
 }
 
 // Expiry is how long the presigned URLs the Server redirects to are valid.
