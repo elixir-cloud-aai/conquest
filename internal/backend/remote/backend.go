@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 
@@ -20,6 +21,9 @@ import (
 
 // maxBody caps how much of a response is read.
 const maxBody = 4 << 20
+
+// errTooLarge: a response was cut off at maxBody.
+var errTooLarge = errors.New("response larger than " + strconv.Itoa(maxBody) + " bytes")
 
 // systemLogTail is how many remote system log lines are kept with the task.
 const systemLogTail = 10
@@ -134,6 +138,13 @@ func (b *Backend) Refresh(ctx context.Context, task *domain.Task) (*backend.Back
 	if err == nil && remote != nil && remote.State.IsTerminal() {
 		// terminal: one more read for exit code and logs
 		remote, status, err = b.getTask(ctx, task.BackendRef, "FULL")
+		if errors.Is(err, errTooLarge) {
+			// executors' output past what is read: exit code and system
+			// logs without it (BASIC leaves stdout and stderr out)
+			b.log.Warn("remote task's FULL view too large to read; its executors' output is not kept",
+				"task_id", task.TaskID, "remote_task_id", task.BackendRef)
+			remote, status, err = b.getTask(ctx, task.BackendRef, "BASIC")
+		}
 	}
 	if err != nil {
 		return b.lookupFailed(task, err)
@@ -312,6 +323,9 @@ func (b *Backend) getTask(ctx context.Context, id, view string) (*remoteTask, in
 	}
 	var t remoteTask
 	if err := json.Unmarshal(resp.body, &t); err != nil {
+		if len(resp.body) >= maxBody {
+			return nil, resp.status, fmt.Errorf("decode task: %w", errTooLarge)
+		}
 		return nil, resp.status, fmt.Errorf("decode task: %w", err)
 	}
 	return &t, resp.status, nil

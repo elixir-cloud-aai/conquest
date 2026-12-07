@@ -32,6 +32,8 @@ type fakeTES struct {
 	// fullLogs, if set, is the FULL view's logs instead of one attempt
 	// with exitCode and sysLogs
 	fullLogs []any
+	// views lists the views asked for
+	views []string
 }
 
 func (f *fakeTES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -59,6 +61,10 @@ func (f *fakeTES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		task := map[string]any{"id": "remote-1", "state": f.state}
+		f.views = append(f.views, r.URL.Query().Get("view"))
+		if r.URL.Query().Get("view") == "BASIC" {
+			task["logs"] = []any{map[string]any{"logs": []any{map[string]any{"exit_code": f.exitCode}}}}
+		}
 		if r.URL.Query().Get("view") == "FULL" && f.fullLogs != nil {
 			task["logs"] = f.fullLogs
 		} else if r.URL.Query().Get("view") == "FULL" {
@@ -302,6 +308,30 @@ func TestRefreshOfEndedTaskGivesExecutorLogs(t *testing.T) {
 	fake.state = "RUNNING"
 	if st, err := b.Refresh(context.Background(), task); err != nil || st.ExecutorLogs != nil {
 		t.Errorf("running task: executor logs = %+v, err = %v; want none", st.ExecutorLogs, err)
+	}
+}
+
+// A FULL view too large to read (e.g. long executor output) doesn't fail
+// the task: state and exit code come from the BASIC view, without output.
+func TestRefreshOfEndedTaskWithOutputTooLargeUsesBasicView(t *testing.T) {
+	huge := strings.Repeat("x", maxBody)
+	fake := &fakeTES{state: "COMPLETE", exitCode: 3, fullLogs: []any{
+		map[string]any{"logs": []any{map[string]any{"exit_code": 3, "stdout": huge}}},
+	}}
+	b, _ := newTestBackend(t, fake, nil)
+	task := newTask()
+	task.State, task.BackendRef = domain.StateRunning, "remote-1"
+
+	st, err := b.Refresh(context.Background(), task)
+
+	if err != nil || st.Phase != domain.StateComplete || st.ExitCode == nil || *st.ExitCode != 3 {
+		t.Fatalf("status = %+v, err = %v", st, err)
+	}
+	if st.ExecutorLogs != nil {
+		t.Errorf("executor logs = %d entries, want none", len(st.ExecutorLogs))
+	}
+	if got := strings.Join(fake.views, ","); got != "MINIMAL,FULL,BASIC" {
+		t.Errorf("views %s, want MINIMAL,FULL,BASIC", got)
 	}
 }
 

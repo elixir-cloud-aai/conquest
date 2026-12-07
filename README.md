@@ -1096,7 +1096,10 @@ serve as well.
   empty. Poiesis reports the last 64 KiB of the container log as
   `stdout`, or of the executor's `stdout` and `stderr` files where the
   task names them. Many implementations keep only a tail; Conquest stores
-  what the endpoint gives, up to the 4 MiB it reads of a response.
+  what the endpoint gives. It reads at most 4 MiB of a response: if the
+  `FULL` view is larger, it takes the task's state and exit code from the
+  `BASIC` view, which leaves the output out, stores none and logs a
+  warning on the server.
 - **No output, no harm:** a stream the endpoint leaves empty is neither
   stored nor named. A store that fails (run storage unavailable, run
   data deleted) leaves the run as it is; the task log says
@@ -1104,6 +1107,10 @@ serve as well.
   the server log) and names what was stored before the failure. Storing
   takes at most 10 s, which the reconciler waits for, before it fetches
   the provenance record (so up to 20 s per ended task together).
+- **Best effort:** the output is stored once, when the reconciler sees
+  the task end. If the server stops in between, or storing the task's
+  details fails (database error), the task log names no output and says
+  nothing; the server log has the cause. Provenance has the same limit.
 - Local tasks (the Kubernetes backend) report no output this way, so
   their task logs have no `stdout` or `stderr`.
 - **Off:** `CONQUEST_TASK_LOGS=false` stores nothing more; stored output
