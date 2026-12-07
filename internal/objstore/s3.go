@@ -61,15 +61,11 @@ func (c *S3Client) Delete(ctx context.Context, bucket, key string) error {
 }
 
 func (c *S3Client) Exists(ctx context.Context, bucket, key string) (bool, error) {
-	_, err := c.mc.StatObject(ctx, bucket, key, minio.StatObjectOptions{})
-	if err != nil {
-		errResp := minio.ToErrorResponse(err)
-		if errResp.Code == "NoSuchKey" {
-			return false, nil
-		}
-		return false, err
+	_, err := c.Stat(ctx, bucket, key)
+	if errors.Is(err, ErrObjectNotFound) {
+		return false, nil
 	}
-	return true, nil
+	return err == nil, err
 }
 
 // ObjectInfo describes a stored object.

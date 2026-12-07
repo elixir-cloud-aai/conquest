@@ -27,6 +27,33 @@ const DefaultInlineMaxBytes int64 = 2 << 20
 // each inline answer in memory before it sends it.
 const MaxInlineMaxBytes int64 = 16 << 20
 
+// InlineBudgetBytes bounds the bytes all inline answers in flight hold
+// together (64 MiB, at least MaxInlineMaxBytes): a request that would
+// exceed it answers 503 with Retry-After, so parallel requests can't
+// exhaust the server's memory.
+const InlineBudgetBytes int64 = 64 << 20
+
+// inlineRetryAfter is the Retry-After (seconds) of a 503 for a full budget.
+const inlineRetryAfter = "1"
+
+// reserve takes n bytes of the inline budget; false if they don't fit.
+func (s *Server) reserve(n int64) bool {
+	s.inlineMu.Lock()
+	defer s.inlineMu.Unlock()
+	if s.inlineHeld+n > s.inlineBudget {
+		return false
+	}
+	s.inlineHeld += n
+	return true
+}
+
+// release gives n bytes back to the inline budget.
+func (s *Server) release(n int64) {
+	s.inlineMu.Lock()
+	s.inlineHeld -= n
+	s.inlineMu.Unlock()
+}
+
 // ObjectReader reads objects for the inline mode; objstore.S3Client
 // satisfies it. A Client without it answers inline requests with 502.
 type ObjectReader interface {
@@ -82,9 +109,9 @@ func (s *Server) serveInline(ctx context.Context, w http.ResponseWriter, r *http
 	}
 	size := info.Size
 	start, length, status := int64(0), size, http.StatusOK
-	// If-Range: the server keeps no validators to compare, so it sends the
-	// whole object (RFC 9110, 13.1.5)
-	if h := r.Header.Get("Range"); h != "" && r.Header.Get("If-Range") == "" {
+	// If-Range: the range only for the same version (strong ETag
+	// comparison), else the whole object (RFC 9110, 13.1.5)
+	if h := r.Header.Get("Range"); h != "" && ifRangeMatches(r.Header.Get("If-Range"), info.ETag) {
 		first, n, ranged, satisfiable := parseRange(h, size)
 		if ranged && !satisfiable {
 			w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(size, 10))
@@ -102,17 +129,30 @@ func (s *Server) serveInline(ctx context.Context, w http.ResponseWriter, r *http
 	}
 	var body []byte
 	if length > 0 {
+		if !s.reserve(length) {
+			s.log.Warn("run files: inline budget used up", "run_id", runID, "length", length)
+			w.Header().Set("Retry-After", inlineRetryAfter)
+			writeError(w, http.StatusServiceUnavailable, "too many inline reads at once: retry")
+			return
+		}
+		defer s.release(length)
 		rc, err := reader.GetRange(ctx, bucket, key, start, length, info.ETag)
 		if err != nil {
 			s.log.Error("run files: read object", "run_id", runID, "key", key, "err", err)
 			writeError(w, http.StatusBadGateway, "run storage unavailable")
 			return
 		}
-		body, err = io.ReadAll(io.LimitReader(rc, length+1))
-		_ = rc.Close()
-		if err == nil && int64(len(body)) != length {
-			err = fmt.Errorf("read %d bytes, want %d (object changed?)", len(body), length)
+		body = make([]byte, length)
+		_, err = io.ReadFull(rc, body)
+		if err == nil {
+			// nothing may follow the bytes asked for
+			if n, _ := rc.Read(make([]byte, 1)); n != 0 {
+				err = fmt.Errorf("more than %d bytes (object changed?)", length)
+			}
+		} else if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			err = fmt.Errorf("fewer than %d bytes (object changed?): %w", length, err)
 		}
+		_ = rc.Close()
 		if err != nil {
 			s.log.Error("run files: read object", "run_id", runID, "key", key, "err", err)
 			writeError(w, http.StatusBadGateway, "run storage unavailable")
@@ -125,6 +165,9 @@ func (s *Server) serveInline(ctx context.Context, w http.ResponseWriter, r *http
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	h.Set("Content-Disposition", contentDisposition(path.Base(rel)))
 	h.Set("Accept-Ranges", "bytes")
+	if info.ETag != "" {
+		h.Set("ETag", `"`+info.ETag+`"`)
+	}
 	h.Set("Content-Length", strconv.FormatInt(length, 10))
 	if status == http.StatusPartialContent {
 		h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, start+length-1, size))
@@ -161,11 +204,20 @@ func parseRange(header string, size int64) (start, length int64, ranged, satisfi
 	}
 	first, ok := digits(firstStr)
 	if !ok {
+		if allDigits(firstStr) { // beyond int64: past any object's end
+			return 0, 0, true, false
+		}
 		return 0, 0, false, false
 	}
 	last := size - 1
 	if lastStr != "" {
 		l, ok := digits(lastStr)
+		if !ok && allDigits(lastStr) { // beyond int64: to the end
+			l, ok = size-1, true
+			if first > l {
+				return 0, 0, true, false
+			}
+		}
 		if !ok || l < first {
 			return 0, 0, false, false
 		}
@@ -179,14 +231,30 @@ func parseRange(header string, size int64) (start, length int64, ranged, satisfi
 
 // digits parses a non-empty string of ASCII digits that fits an int64.
 func digits(s string) (int64, bool) {
-	if s == "" {
+	if !allDigits(s) {
 		return 0, false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return 0, false
-		}
 	}
 	n, err := strconv.ParseInt(s, 10, 64)
 	return n, err == nil
+}
+
+// allDigits reports whether s is a non-empty string of ASCII digits.
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ifRangeMatches reports whether a Range applies under the If-Range
+// header h: without one, or when h is the object's strong ETag (a weak
+// ETag or a date never matches).
+func ifRangeMatches(h, etag string) bool {
+	h = strings.TrimSpace(h)
+	return h == "" || (etag != "" && h == `"`+etag+`"`)
 }

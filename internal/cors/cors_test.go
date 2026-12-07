@@ -56,7 +56,7 @@ func TestPreflightIsAnsweredBeforeAuth(t *testing.T) {
 	if h.Get("Access-Control-Allow-Origin") != "https://portal.example.org" ||
 		h.Get("Access-Control-Allow-Methods") != "GET, POST, OPTIONS" ||
 		h.Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, Range" ||
-		h.Get("Access-Control-Allow-Credentials") != "" {
+		h.Get("Access-Control-Allow-Credentials") != "" || h.Get("Access-Control-Expose-Headers") != "" {
 		t.Fatalf("headers %v", h)
 	}
 }

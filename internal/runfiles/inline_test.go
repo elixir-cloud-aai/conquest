@@ -88,6 +88,7 @@ func checkInlineHeaders(t *testing.T, rec *httptest.ResponseRecorder, name strin
 		"Content-Disposition":     contentDisposition(name),
 		"Cache-Control":           "no-store",
 		"Accept-Ranges":           "bytes",
+		"ETag":                    `"` + testETag + `"`,
 		"Content-Length":          strconv.Itoa(rec.Body.Len()),
 	} {
 		if got := h.Get(k); got != want {
@@ -150,6 +151,10 @@ func TestInlineParameterValues(t *testing.T) {
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"status_code":400`) {
 			t.Errorf("%s: %d %s, want 400 with a WES error", q, rec.Code, rec.Body)
 		}
+	}
+	// checked before the caller and the run (documented)
+	if rec := f.getInline("/ga4gh/wes/v1/runs/other-run/files/logs/run.log?inline=yes", ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad value, unknown run, unscoped: %d, want 400", rec.Code)
 	}
 	if len(f.objects.reads) != 0 {
 		t.Errorf("reads %v, want none", f.objects.reads)
@@ -239,9 +244,13 @@ func TestInlineRange(t *testing.T) {
 		{"bytes=5-2", "", 200, data, ""},
 		{"bytes=a-", "", 200, data, ""},
 		{"bytes=+1-2", "", 200, data, ""},
-		{"bytes=0-99999999999999999999", "", 200, data, ""},
+		{"bytes=0-99999999999999999999", "", 206, data, "bytes 0-9/10"},
+		{"bytes=99999999999999999999-", "", 416, "", "bytes */10"},
+		{"bytes=2-4", `"` + testETag + `"`, 206, "234", "bytes 2-4/10"},
+		{"bytes=2-4", `W/"` + testETag + `"`, 200, data, ""},
+		{"bytes=2-4", "Mon, 07 Dec 2026 10:00:00 GMT", 200, data, ""},
 		{"items=0-1", "", 200, data, ""},
-		{"bytes=2-4", `"etag-1"`, 200, data, ""},
+		{"bytes=2-4", `"other"`, 200, data, ""},
 		{"bytes=10-", "", 416, "", "bytes */10"},
 		{"bytes=-0", "", 416, "", "bytes */10"},
 	} {
@@ -303,6 +312,8 @@ func (f failingReader) GetRange(ctx context.Context, bucket, key string, offset,
 		return io.NopCloser(io.MultiReader(strings.NewReader("01"), errReader{})), nil
 	case "short":
 		return io.NopCloser(strings.NewReader("01")), nil
+	case "long":
+		return io.NopCloser(strings.NewReader("0123456789+")), nil
 	}
 	return f.bucketObjects.GetRange(ctx, bucket, key, offset, length, etag)
 }
@@ -329,7 +340,7 @@ func TestInlineStorageFailuresAre502(t *testing.T) {
 	clients := map[string]func(*bucketObjects) runbucket.Client{
 		"no reader": func(b *bucketObjects) runbucket.Client { return plainPresigner{b} },
 	}
-	for _, at := range []string{"stat", "get", "read", "short"} {
+	for _, at := range []string{"stat", "get", "read", "short", "long"} {
 		clients[at] = func(b *bucketObjects) runbucket.Client { return failingReader{b, at} }
 	}
 	for name, client := range clients {
@@ -344,6 +355,47 @@ func TestInlineStorageFailuresAre502(t *testing.T) {
 			rec.Header().Get("Content-Type") != "application/json" || rec.Header().Get("Content-Disposition") != "" {
 			t.Errorf("%s: %d %v %s, want 502 with a WES error only", name, rec.Code, rec.Header(), rec.Body)
 		}
+	}
+}
+
+// Inline answers in flight share a byte budget: a request that doesn't fit
+// gets 503 with Retry-After, without a read; the budget is released after
+// each answer.
+func TestInlineBudget(t *testing.T) {
+	f := inlineFixture(t, "0123456789", 0)
+	f.server.inlineBudget = 15
+	if !f.server.reserve(10) {
+		t.Fatal("reserve 10 of 15")
+	}
+	rec := f.getInline(files+"logs/run.log?inline=1", "alice")
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" ||
+		!strings.Contains(rec.Body.String(), `"status_code":503`) || len(f.objects.reads) != 0 {
+		t.Fatalf("budget used up: %d %v %s, reads %v; want 503 with Retry-After, no read", rec.Code, rec.Header(), rec.Body, f.objects.reads)
+	}
+	// a range that fits is served
+	if rec := f.getInline(files+"logs/run.log?inline=1", "alice", "Range", "bytes=-5"); rec.Code != http.StatusPartialContent {
+		t.Fatalf("range within the budget left: %d, want 206", rec.Code)
+	}
+	f.server.release(10)
+	for i := 0; i < 3; i++ {
+		if rec := f.getInline(files+"logs/run.log?inline=1", "alice"); rec.Code != http.StatusOK {
+			t.Fatalf("request %d after release: %d, want 200", i, rec.Code)
+		}
+	}
+	// failed reads give their bytes back too
+	s, err := New(Config{}, f.runs, readerAccess{failingReader{f.objects, "get"}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.router.Get(RoutePattern, s.ServeHTTP)
+	if rec := f.getInline(files+"logs/run.log?inline=1", "alice"); rec.Code != http.StatusBadGateway {
+		t.Fatalf("failing read: %d", rec.Code)
+	}
+	if f.server.inlineHeld != 0 || s.inlineHeld != 0 {
+		t.Fatalf("held %d and %d bytes after the answers, want 0", f.server.inlineHeld, s.inlineHeld)
+	}
+	if InlineBudgetBytes < MaxInlineMaxBytes {
+		t.Fatalf("budget %d below the largest cap %d", InlineBudgetBytes, MaxInlineMaxBytes)
 	}
 }
 
@@ -440,6 +492,10 @@ func TestParseRange(t *testing.T) {
 		{"bytes 0-1", 5, 0, 0, false, false},
 		{"lines=0-1", 5, 0, 0, false, false},
 		{"bytes=0x1-2", 5, 0, 0, false, false},
+		{"bytes=99999999999999999999-", 5, 0, 0, true, false},
+		{"bytes=99999999999999999999-99999999999999999999", 5, 0, 0, true, false},
+		{"bytes=1-99999999999999999999", 5, 1, 4, true, true},
+		{"bytes=-99999999999999999999", 5, 0, 0, false, false},
 	} {
 		start, length, ranged, satisfiable := parseRange(c.header, c.size)
 		if start != c.start || length != c.length || ranged != c.ranged || satisfiable != c.satisfiable {

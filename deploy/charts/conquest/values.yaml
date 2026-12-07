@@ -315,6 +315,7 @@ runFiles:
   # Largest file, or byte range, the server sends itself in the inline mode
   # (?inline=1; CONQUEST_RUN_FILES_INLINE_MAX_BYTES), in bytes, at most
   # 16777216 (16 MiB); larger answers get 413. Empty: 2097152 (2 MiB).
+  # The server refuses to start with a value outside 1..16777216.
   inlineMaxBytes: ""
 
 # Task provenance (federation only): when a task sent to a remote TES

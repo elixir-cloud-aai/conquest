@@ -782,8 +782,8 @@ get `204` with methods `GET, POST, OPTIONS` and headers
 browsers send them without the token. Other responses to those origins
 expose `Content-Disposition` and `Content-Range` to scripts
 (`Access-Control-Expose-Headers`; `Content-Length` and `Content-Type` are
-readable anyway), for the inline mode of Run files. A wildcard (`*`) is refused at
-startup, credentials (cookies) are never allowed, and the runner callback
+readable anyway), for the inline mode of Run files. A wildcard (`*`) is
+refused at startup, credentials (cookies) are never allowed, and the runner callback
 API and the storage gateway get no CORS headers. CORS only tells browsers
 which pages may read the answers; it grants no access. With authentication
 on, every request still needs its token, except `service-info` while it is
@@ -814,7 +814,8 @@ A run's logs and outputs live in its private bucket, so `s3://` URIs are of
 no use to its callers. Instead, `GET
 /ga4gh/wes/v1/runs/{run_id}/files/{key}` answers `302` with a redirect to
 a URL presigned for exactly that object (or `200` with that URL as JSON,
-see JSON mode below), valid for 5 minutes by default
+see JSON mode below; or, with `?inline=1`, the object's bytes themselves,
+see Inline mode below), valid for 5 minutes by default
 (`CONQUEST_RUN_FILES_URL_EXPIRY`, chart `runFiles.urlExpiry`, at most `1h`;
 a presigned URL can't be revoked) and in the
 run's own bucket (shared or per-run, see Run buckets), with
@@ -880,7 +881,8 @@ needed.
   can't read the presigned URLs where the object store sends no CORS
   headers (generic-issues#206). With the query parameter `inline=1` (or
   `inline=true`; `0` and `false` mean the modes above, any other value or
-  a repeated parameter is `400`), e.g.
+  a repeated parameter is `400`, checked before the token's owner and the
+  run), e.g.
   `GET .../files/logs/run.log?inline=1` with the owner's token, the route
   makes the same checks (`401`, `404` as above) and the server reads the
   object itself, with the run's credentials, and answers with its bytes;
@@ -890,8 +892,10 @@ needed.
     `bytes=-<n>` (the last `n` bytes, e.g. a log's tail), with
     `Content-Range: bytes <first>-<last>/<size>`. Several ranges, other
     units, malformed ranges or an `If-Range` header get the whole object
-    (`200`), as RFC 9110 allows; a range past the end of the object is
-    `416` with `Content-Range: bytes */<size>`.
+    (`200`), as RFC 9110 allows, except an `If-Range` with the object's
+    current `ETag` (sent with every answer with bytes), which keeps the
+    range; a range past the end of the object is `416` with
+    `Content-Range: bytes */<size>`.
   - `413` when the answer would hold more than
     `CONQUEST_RUN_FILES_INLINE_MAX_BYTES` bytes (chart
     `runFiles.inlineMaxBytes`; default `2097152`, 2 MiB; at most
@@ -901,14 +905,17 @@ needed.
     `X-Content-Type-Options: nosniff`,
     `Content-Security-Policy: sandbox; default-src 'none'`,
     `Content-Disposition` as for the presigned downloads above,
-    `Cache-Control: no-store`, `Accept-Ranges: bytes` and
+    `Cache-Control: no-store`, `Accept-Ranges: bytes`, `ETag` and
     `Content-Length`. So a browser never renders the bytes as a page on
     Conquest's origin; a script that wants to show HTML or SVG output must
     sandbox it itself (e.g. an `iframe` with `sandbox` and `srcdoc`).
   - The server reads the bytes in full before it answers, and reads only
     the version it checked (the object's ETag): a store error, a timeout
-    (30 s) or an object that changed meanwhile is `502`, with no bytes of
-    the object. `413`, `416` and `502` carry a WES error body.
+    (20 s) or an object that changed meanwhile is `502`, with no bytes of
+    the object. All inline answers in flight together hold at most 64 MiB;
+    a request that doesn't fit gets `503` with `Retry-After: 1` (size the
+    server's memory limit for that budget on top of its usual use).
+    `413`, `416`, `502` and `503` carry a WES error body.
   - A page on another origin may send `Range` and read `Content-Range` and
     `Content-Disposition` (see CORS).
 
@@ -935,7 +942,7 @@ the engine, and only string values that name run objects become URLs):
 
 The route answers `GET` only (`HEAD`: `405`), as the presigned URLs are
 signed for `GET`. When the object store fails (checking or reading the
-object, or presigning its URL) or doesn't answer within 30 s, it answers
+object, or presigning its URL) or doesn't answer within 20 s, it answers
 `502`, as the storage gateway does: the fault is upstream of Conquest, and
 no redirect (or object bytes) is sent.
 
@@ -1395,7 +1402,8 @@ authenticated.
   `storageGateway.publicURL` with the gateway), and
   `storageGateway.s3PublicEndpoint` to an S3 address they reach;
   `runFiles.urlExpiry` shortens or lengthens the presigned URLs (default
-  `5m`, at most `1h`).
+  `5m`, at most `1h`); `runFiles.inlineMaxBytes` caps the inline answers
+  (default 2 MiB, at most 16 MiB).
 - **Task provenance** (with federation; see Remote tasks in WES task
   logs and their provenance): on by default (`taskProvenance.enabled`);
   remote tasks' provenance records go to their run owners through run
