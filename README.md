@@ -826,13 +826,16 @@ needed.
   interval upload still in flight may finish first, for up to 10 s, then
   it is cancelled). Before the first upload, the route answers `404`.
   The interval is `CONQUEST_RUN_LOG_INTERVAL` (chart
-  `runLog.uploadInterval`, a Go duration of at least `1s` such as `10s`;
+  `runLog.interval`, a Go duration of at least `1s` such as `10s`;
   `0`: only at the end): each upload sends the whole log so far. The
   server refuses other values at startup and passes the setting to runner
   Jobs; a runner given an invalid value uses `30s`, and runner images
-  from before this setting ignore it and upload at the end only. A failed
-  interval upload is logged by the runner and tried again at the next
-  interval.
+  from before this setting ignore it and upload at the end only, and
+  runner images with it upload every `30s` unless the server passes
+  another value. The uploads don't depend on run files: without them,
+  `run_log.stdout` is the log's `s3://` URI, which grows the same way. A
+  failed interval upload is logged by the runner and tried again at the
+  next interval.
 - **Who:** the route sits with the WES API: the same authentication (no or
   an invalid token: `401`), ownership (another caller's run: `404`, see Run
   owners) and CORS as the run.

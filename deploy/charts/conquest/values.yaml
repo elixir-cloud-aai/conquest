@@ -329,7 +329,7 @@ taskProvenance:
 # and once more at the end (CONQUEST_RUN_LOG_INTERVAL), a Go duration of at
 # least 1s; 0: only at the end. Empty: 30s.
 runLog:
-  uploadInterval: ""
+  interval: ""
 
 # CORS: exact origins of browser front ends (e.g. a portal) that may call
 # the public WES and TES APIs with a bearer token; preflight requests are
