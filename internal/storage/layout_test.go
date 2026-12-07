@@ -166,6 +166,14 @@ func TestTaskLogKeyIsRelativeToTheRunRoot(t *testing.T) {
 	}
 }
 
+// A stream from unchecked input stays in its task's log directory.
+func TestTaskLogKeyKeepsStreamsInTheTaskLogs(t *testing.T) {
+	got := TaskLogKey(testTaskID, 0, 0, Stream("../../outputs/x"))
+	if strings.Contains(got, "..") || strings.Count(got, "/") != 4 {
+		t.Errorf("TaskLogKey = %q, want a key in the task's attempt directory", got)
+	}
+}
+
 func TestTaskLogURI(t *testing.T) {
 	l := testLayout()
 	got := l.TaskLogURI(testRunID, testTaskID, 0, 0, StreamStdout)

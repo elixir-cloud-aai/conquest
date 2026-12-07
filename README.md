@@ -1110,6 +1110,9 @@ serve as well.
   the server log) and names what was stored before the failure. Storing
   takes at most 10 s, which the reconciler waits for, before it fetches
   the provenance record (so up to 20 s per ended task together).
+- **When:** the output is stored right after the reconciler stores the
+  task's final state, so a task can show its final state up to about
+  10 s before its `stdout` and `stderr` are named (as with provenance).
 - **Best effort:** the output is stored once, when the reconciler sees
   the task end. If the server stops in between, or storing the task's
   details fails (database error), the task log names no output and says
