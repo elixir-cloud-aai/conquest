@@ -43,6 +43,7 @@ import (
 	"github.com/anuragxxd/conquest/internal/runnerauth"
 	"github.com/anuragxxd/conquest/internal/storage"
 	"github.com/anuragxxd/conquest/internal/storagegw"
+	"github.com/anuragxxd/conquest/internal/tasklogs"
 	"github.com/anuragxxd/conquest/internal/taskpolicy"
 )
 
@@ -411,6 +412,13 @@ func run(log *slog.Logger) error {
 	if taskProvenance != nil {
 		wesHandler.SetTaskInfo(taskProvenance)
 	}
+	// Task logs: executors' stdout and stderr stored with their runs.
+	var logObjects tasklogs.Objects
+	if runAccess != nil {
+		logObjects = runAccess
+	}
+	taskLogs := newTaskLogs(cfg, runCtrl, logObjects, files != nil, log)
+	wesHandler.SetExecutorLogs(taskLogs)
 	tesHandler := tes.NewHandler(runStore, taskStore, eventStore, tasks)
 	if runnerTokens != nil {
 		tesHandler.SetRunnerAuth(runnerTokens.Middleware(tes.RunLookup(runStore)))
@@ -461,9 +469,13 @@ func run(log *slog.Logger) error {
 
 	if tasks != nil {
 		rec := reconciler.New(taskStore, eventStore, tasks, recCfg, log)
+		// task logs first: both are independent, and the output is what
+		// owners look at first
+		observers := reconciler.TaskObservers{taskLogs}
 		if taskProvenance != nil {
-			rec.SetTaskObserver(taskProvenance)
+			observers = append(observers, taskProvenance)
 		}
+		rec.SetTaskObserver(observers)
 		go rec.Run(appCtx)
 
 		if cfg.AsyncDispatch {

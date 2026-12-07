@@ -148,19 +148,19 @@ func TestRunLogURI(t *testing.T) {
 
 func TestTaskLog(t *testing.T) {
 	l := testLayout()
-	got := l.TaskLog(testRunID, testTaskID, 0, 0)
-	assertContains(t, got, "logs/tasks/"+testTaskID+"/attempt-000/executor-0.log")
+	got := l.TaskLog(testRunID, testTaskID, 0, 0, StreamStdout)
+	assertContains(t, got, "logs/tasks/"+testTaskID+"/attempt-000/executor-0.stdout.log")
 }
 
 func TestTaskLog_HigherAttempt(t *testing.T) {
 	l := testLayout()
-	got := l.TaskLog(testRunID, testTaskID, 2, 1)
-	assertContains(t, got, "attempt-002/executor-1.log")
+	got := l.TaskLog(testRunID, testTaskID, 2, 1, StreamStderr)
+	assertContains(t, got, "attempt-002/executor-1.stderr.log")
 }
 
 func TestTaskLogURI(t *testing.T) {
 	l := testLayout()
-	got := l.TaskLogURI(testRunID, testTaskID, 0, 0)
+	got := l.TaskLogURI(testRunID, testTaskID, 0, 0, StreamStdout)
 	if !strings.HasPrefix(got, "s3://") {
 		t.Errorf("expected s3:// URI, got %q", got)
 	}
@@ -233,7 +233,7 @@ func TestNoDoubleSlashes(t *testing.T) {
 		l.NextflowWorkDir(testRunID),
 		l.SnakemakeWorkDir(testRunID),
 		l.RunLog(testRunID),
-		l.TaskLog(testRunID, testTaskID, 0, 0),
+		l.TaskLog(testRunID, testTaskID, 0, 0, StreamStdout),
 		l.TaskLogDir(testRunID, testTaskID),
 		l.OutputsDir(testRunID),
 		l.RunMetadata(testRunID),
@@ -250,7 +250,7 @@ func TestNoDoubleSlashes(t *testing.T) {
 		l.NextflowWorkDirURI(testRunID),
 		l.SnakemakeWorkDirURI(testRunID),
 		l.RunLogURI(testRunID),
-		l.TaskLogURI(testRunID, testTaskID, 0, 0),
+		l.TaskLogURI(testRunID, testTaskID, 0, 0, StreamStdout),
 		l.OutputsDirURI(testRunID),
 	}
 	for _, u := range uris {

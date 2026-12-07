@@ -158,21 +158,28 @@ func (l Layout) RunLogURI(runID string) string {
 	return l.uri(l.RunLog(runID))
 }
 
-// TaskLog returns the key for a specific task's log, scoped by attempt
-// and executor index. This supports the TES convention where the logs
-// array grows on retry, and each task may have multiple executors.
+// Streams of an executor's output, as named in task log keys.
+const (
+	StreamStdout = "stdout"
+	StreamStderr = "stderr"
+)
+
+// TaskLog returns the key of one output stream (StreamStdout or
+// StreamStderr) of one executor of a task, scoped by attempt and executor
+// index. This supports the TES convention where the logs array grows on
+// retry, and each task may have multiple executors.
 //
-//	logs/tasks/<taskID>/attempt-<NNN>/executor-<N>.log
-func (l Layout) TaskLog(runID, taskID string, attempt int, executor int) string {
+//	logs/tasks/<taskID>/attempt-<NNN>/executor-<N>.<stream>.log
+func (l Layout) TaskLog(runID, taskID string, attempt, executor int, stream string) string {
 	return l.runPath(runID, fmt.Sprintf(
-		"logs/tasks/%s/attempt-%03d/executor-%d.log",
-		sanitize(taskID), attempt, executor,
+		"logs/tasks/%s/attempt-%03d/executor-%d.%s.log",
+		sanitize(taskID), attempt, executor, sanitize(stream),
 	))
 }
 
 // TaskLogURI returns the full S3 URI for a task log.
-func (l Layout) TaskLogURI(runID, taskID string, attempt int, executor int) string {
-	return l.uri(l.TaskLog(runID, taskID, attempt, executor))
+func (l Layout) TaskLogURI(runID, taskID string, attempt, executor int, stream string) string {
+	return l.uri(l.TaskLog(runID, taskID, attempt, executor, stream))
 }
 
 // TaskLogDir returns the key prefix for all logs of a given task.
