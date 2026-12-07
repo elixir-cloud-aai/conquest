@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/anuragxxd/conquest/internal/objstore"
+	"github.com/anuragxxd/conquest/internal/ownership"
 	"github.com/anuragxxd/conquest/internal/runbucket"
 )
 
@@ -33,25 +34,35 @@ const MaxInlineMaxBytes int64 = 16 << 20
 // exhaust the server's memory.
 const InlineBudgetBytes int64 = 64 << 20
 
+// InlineOwnerShareBytes bounds the bytes one owner's inline answers in
+// flight hold (a quarter of InlineBudgetBytes, at least
+// MaxInlineMaxBytes), so one caller can't take the whole budget.
+const InlineOwnerShareBytes = InlineBudgetBytes / 4
+
 // inlineRetryAfter is the Retry-After (seconds) of a 503 for a full budget.
 const inlineRetryAfter = "1"
 
-// reserve takes n bytes of the inline budget; false if they don't fit.
-func (s *Server) reserve(n int64) bool {
+// reserve takes n bytes of the inline budget for owner; false if they
+// don't fit the budget or the owner's share.
+func (s *Server) reserve(owner string, n int64) bool {
 	s.inlineMu.Lock()
 	defer s.inlineMu.Unlock()
-	if s.inlineHeld+n > s.inlineBudget {
+	if s.inlineHeld+n > s.inlineBudget || s.inlineByOwner[owner]+n > s.inlineShare {
 		return false
 	}
 	s.inlineHeld += n
+	s.inlineByOwner[owner] += n
 	return true
 }
 
-// release gives n bytes back to the inline budget.
-func (s *Server) release(n int64) {
+// release gives owner's n bytes back to the inline budget.
+func (s *Server) release(owner string, n int64) {
 	s.inlineMu.Lock()
+	defer s.inlineMu.Unlock()
 	s.inlineHeld -= n
-	s.inlineMu.Unlock()
+	if s.inlineByOwner[owner] -= n; s.inlineByOwner[owner] <= 0 {
+		delete(s.inlineByOwner, owner)
+	}
 }
 
 // ObjectReader reads objects for the inline mode; objstore.S3Client
@@ -129,13 +140,14 @@ func (s *Server) serveInline(ctx context.Context, w http.ResponseWriter, r *http
 	}
 	var body []byte
 	if length > 0 {
-		if !s.reserve(length) {
+		who, _ := ownership.FromContext(ctx)
+		if !s.reserve(who.ID, length) {
 			s.log.Warn("run files: inline budget used up", "run_id", runID, "length", length)
 			w.Header().Set("Retry-After", inlineRetryAfter)
 			writeError(w, http.StatusServiceUnavailable, "too many inline reads at once: retry")
 			return
 		}
-		defer s.release(length)
+		defer s.release(who.ID, length)
 		rc, err := reader.GetRange(ctx, bucket, key, start, length, info.ETag)
 		if err != nil {
 			s.log.Error("run files: read object", "run_id", runID, "key", key, "err", err)

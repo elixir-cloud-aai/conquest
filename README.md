@@ -778,12 +778,13 @@ web portals whose pages call the public WES and TES APIs directly (package
 `Access-Control-Allow-Origin` (the caller's origin, with `Vary: Origin`),
 and preflight requests (`OPTIONS` with `Access-Control-Request-Method`)
 get `204` with methods `GET, POST, OPTIONS` and headers
-`Authorization, Content-Type, Range`, answered before authentication, since
-browsers send them without the token. Other responses to those origins
-expose `Content-Disposition` and `Content-Range` to scripts
-(`Access-Control-Expose-Headers`; `Content-Length` and `Content-Type` are
-readable anyway), for the inline mode of Run files. A wildcard (`*`) is
-refused at startup, credentials (cookies) are never allowed, and the runner callback
+`Authorization, Content-Type, Range, If-Range`, answered before
+authentication, since browsers send them without the token. Other
+responses to those origins expose `Content-Disposition`, `Content-Range`
+and `ETag` to scripts (`Access-Control-Expose-Headers`; `Content-Length`
+and `Content-Type` are readable anyway), for the inline mode of Run
+files. A wildcard (`*`) is refused at startup, credentials (cookies) are
+never allowed, and the runner callback
 API and the storage gateway get no CORS headers. CORS only tells browsers
 which pages may read the answers; it grants no access. With authentication
 on, every request still needs its token, except `service-info` while it is
@@ -814,10 +815,10 @@ A run's logs and outputs live in its private bucket, so `s3://` URIs are of
 no use to its callers. Instead, `GET
 /ga4gh/wes/v1/runs/{run_id}/files/{key}` answers `302` with a redirect to
 a URL presigned for exactly that object (or `200` with that URL as JSON,
-see JSON mode below; or, with `?inline=1`, the object's bytes themselves,
-see Inline mode below), valid for 5 minutes by default
+see JSON mode below), valid for 5 minutes by default
 (`CONQUEST_RUN_FILES_URL_EXPIRY`, chart `runFiles.urlExpiry`, at most `1h`;
-a presigned URL can't be revoked) and in the
+a presigned URL can't be revoked; with `?inline=1`, the server sends the
+object's bytes itself instead, see Inline mode below) and in the
 run's own bucket (shared or per-run, see Run buckets), with
 `Cache-Control: no-store`. `key` is relative to the run's root and must lie
 below its `logs/` or `outputs/` prefix, each segment percent-encoded as
@@ -912,12 +913,13 @@ needed.
   - The server reads the bytes in full before it answers, and reads only
     the version it checked (the object's ETag): a store error, a timeout
     (20 s) or an object that changed meanwhile is `502`, with no bytes of
-    the object. All inline answers in flight together hold at most 64 MiB;
-    a request that doesn't fit gets `503` with `Retry-After: 1` (size the
-    server's memory limit for that budget on top of its usual use).
+    the object. All inline answers in flight together hold at most 64 MiB,
+    those of one owner at most 16 MiB; a request that doesn't fit gets
+    `503` with `Retry-After: 1` (size the server's memory limit for that
+    budget on top of its usual use).
     `413`, `416`, `502` and `503` carry a WES error body.
-  - A page on another origin may send `Range` and read `Content-Range` and
-    `Content-Disposition` (see CORS).
+  - A page on another origin may send `Range` and `If-Range` and read
+    `Content-Range`, `Content-Disposition` and `ETag` (see CORS).
 
 **Run outputs** (`outputs` of `GET /runs/{run_id}`; its shape depends on
 the engine, and only string values that name run objects become URLs):

@@ -17,12 +17,12 @@ import (
 
 // Methods and headers a front end may use, and the response headers
 // beyond the CORS-safelisted ones its scripts may read (those of the run
-// files' inline answers: Range in, Content-Range and Content-Disposition
-// out).
+// files' inline answers: Range and If-Range in, Content-Range,
+// Content-Disposition and ETag out).
 const (
 	allowMethods  = "GET, POST, OPTIONS"
-	allowHeaders  = "Authorization, Content-Type, Range"
-	exposeHeaders = "Content-Disposition, Content-Range"
+	allowHeaders  = "Authorization, Content-Type, Range, If-Range"
+	exposeHeaders = "Content-Disposition, Content-Range, ETag"
 	maxAge        = "600"
 )
 

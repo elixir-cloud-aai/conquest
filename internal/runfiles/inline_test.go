@@ -364,7 +364,7 @@ func TestInlineStorageFailuresAre502(t *testing.T) {
 func TestInlineBudget(t *testing.T) {
 	f := inlineFixture(t, "0123456789", 0)
 	f.server.inlineBudget = 15
-	if !f.server.reserve(10) {
+	if !f.server.reserve("bob", 10) {
 		t.Fatal("reserve 10 of 15")
 	}
 	rec := f.getInline(files+"logs/run.log?inline=1", "alice")
@@ -376,7 +376,7 @@ func TestInlineBudget(t *testing.T) {
 	if rec := f.getInline(files+"logs/run.log?inline=1", "alice", "Range", "bytes=-5"); rec.Code != http.StatusPartialContent {
 		t.Fatalf("range within the budget left: %d, want 206", rec.Code)
 	}
-	f.server.release(10)
+	f.server.release("bob", 10)
 	for i := 0; i < 3; i++ {
 		if rec := f.getInline(files+"logs/run.log?inline=1", "alice"); rec.Code != http.StatusOK {
 			t.Fatalf("request %d after release: %d, want 200", i, rec.Code)
@@ -391,11 +391,36 @@ func TestInlineBudget(t *testing.T) {
 	if rec := f.getInline(files+"logs/run.log?inline=1", "alice"); rec.Code != http.StatusBadGateway {
 		t.Fatalf("failing read: %d", rec.Code)
 	}
-	if f.server.inlineHeld != 0 || s.inlineHeld != 0 {
+	if f.server.inlineHeld != 0 || s.inlineHeld != 0 || len(f.server.inlineByOwner) != 0 || len(s.inlineByOwner) != 0 {
 		t.Fatalf("held %d and %d bytes after the answers, want 0", f.server.inlineHeld, s.inlineHeld)
 	}
-	if InlineBudgetBytes < MaxInlineMaxBytes {
-		t.Fatalf("budget %d below the largest cap %d", InlineBudgetBytes, MaxInlineMaxBytes)
+	if InlineOwnerShareBytes < MaxInlineMaxBytes || InlineBudgetBytes < InlineOwnerShareBytes {
+		t.Fatalf("budget %d, owner share %d, largest cap %d: want budget >= share >= cap",
+			InlineBudgetBytes, InlineOwnerShareBytes, MaxInlineMaxBytes)
+	}
+}
+
+// One owner holds at most its share of the budget: others are still
+// served.
+func TestInlineOwnerShare(t *testing.T) {
+	f := inlineFixture(t, "0123456789", 0)
+	f.server.inlineShare = 12
+	if !f.server.reserve("alice", 5) {
+		t.Fatal("reserve 5 of alice's 12")
+	}
+	if rec := f.getInline(files+"logs/run.log?inline=1", "alice"); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("alice above her share: %d, want 503", rec.Code)
+	}
+	if rec := f.getInline(files+"logs/run.log?inline=1", "alice", "Range", "bytes=-7"); rec.Code != http.StatusPartialContent {
+		t.Fatalf("alice within her share: %d, want 206", rec.Code)
+	}
+	if !f.server.reserve("bob", 12) {
+		t.Fatal("bob's share is his own")
+	}
+	f.server.release("alice", 5)
+	f.server.release("bob", 12)
+	if f.server.inlineHeld != 0 || len(f.server.inlineByOwner) != 0 {
+		t.Fatalf("held %d %v after release", f.server.inlineHeld, f.server.inlineByOwner)
 	}
 }
 
@@ -456,7 +481,7 @@ func TestInlineThroughTheRouterWithCORS(t *testing.T) {
 			t.Errorf("owner: %q %v", rec.Body, rec.Header())
 		}
 		expose := rec.Header().Get("Access-Control-Expose-Headers")
-		for _, name := range []string{"Content-Range", "Content-Disposition"} {
+		for _, name := range []string{"Content-Range", "Content-Disposition", "ETag"} {
 			if !strings.Contains(expose, name) {
 				t.Errorf("Access-Control-Expose-Headers %q lacks %s", expose, name)
 			}

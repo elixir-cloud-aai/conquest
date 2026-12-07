@@ -55,7 +55,7 @@ func TestPreflightIsAnsweredBeforeAuth(t *testing.T) {
 	h := w.Header()
 	if h.Get("Access-Control-Allow-Origin") != "https://portal.example.org" ||
 		h.Get("Access-Control-Allow-Methods") != "GET, POST, OPTIONS" ||
-		h.Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, Range" ||
+		h.Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, Range, If-Range" ||
 		h.Get("Access-Control-Allow-Credentials") != "" || h.Get("Access-Control-Expose-Headers") != "" {
 		t.Fatalf("headers %v", h)
 	}
@@ -80,7 +80,7 @@ func TestActualRequestGetsAllowOrigin(t *testing.T) {
 	}
 	// scripts may read the run files' inline headers (Content-Length is
 	// safelisted)
-	if got := w.Header().Get("Access-Control-Expose-Headers"); got != "Content-Disposition, Content-Range" {
+	if got := w.Header().Get("Access-Control-Expose-Headers"); got != "Content-Disposition, Content-Range, ETag" {
 		t.Fatalf("Access-Control-Expose-Headers %q", got)
 	}
 }
