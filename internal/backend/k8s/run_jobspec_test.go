@@ -216,3 +216,29 @@ func TestBuildRunnerJobSpec_RunnerToken(t *testing.T) {
 		t.Fatalf("token env %v (asked for %q), want the run's token once", got, askedFor)
 	}
 }
+
+// RunLogInterval reaches the runner as CONQUEST_RUN_LOG_INTERVAL; unset,
+// the runner keeps its default.
+func TestBuildRunnerJobSpec_RunLogInterval(t *testing.T) {
+	run := domain.NewRun("NFL", "DSL2", "nextflow", "24.10.4", nil, "", "v1", "")
+	spec := &backend.RunnerSpec{Image: "runner:1", Command: []string{"/usr/local/bin/conquest"}}
+	intervalEnv := func(cfg RunConfig) []string {
+		job, err := buildRunnerJobSpec(run, cfg, spec, emptyDirWS(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var values []string
+		for _, env := range job.Spec.Template.Spec.Containers[0].Env {
+			if env.Name == "CONQUEST_RUN_LOG_INTERVAL" {
+				values = append(values, env.Value)
+			}
+		}
+		return values
+	}
+	if got := intervalEnv(RunConfig{}); len(got) != 0 {
+		t.Errorf("without RunLogInterval: %v", got)
+	}
+	if got := intervalEnv(RunConfig{RunLogInterval: "10s"}); len(got) != 1 || got[0] != "10s" {
+		t.Errorf("with RunLogInterval 10s: %v", got)
+	}
+}

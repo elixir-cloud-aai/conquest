@@ -312,6 +312,7 @@ func run(log *slog.Logger) error {
 			EphemeralStorageLimit:   cfg.RunnerEphemeralStorageLimit,
 			Workspace:               wsCfg,
 			PodSecurity:             podSecurity,
+			RunLogInterval:          cfg.RunLogInterval.String(),
 		}
 		if runnerTokens != nil {
 			runBackendCfg.RunnerToken = runnerTokens.Token

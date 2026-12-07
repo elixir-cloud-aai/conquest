@@ -10,6 +10,7 @@ import (
 
 	"github.com/anuragxxd/conquest/internal/cors"
 	"github.com/anuragxxd/conquest/internal/runbucket"
+	"github.com/anuragxxd/conquest/internal/runlog"
 	"github.com/anuragxxd/conquest/internal/runnerauth"
 	"github.com/anuragxxd/conquest/internal/storage"
 )
@@ -140,6 +141,10 @@ type Config struct {
 	// (CONQUEST_RUN_FILES_URL_EXPIRY, at most MaxRunFilesURLExpiry); zero:
 	// the run files default (5m).
 	RunFilesURLExpiry time.Duration
+	// RunLogInterval is how often runners upload the run log while the
+	// workflow engine runs (CONQUEST_RUN_LOG_INTERVAL, default 30s; 0: only
+	// once at the end), passed on to runner Jobs.
+	RunLogInterval time.Duration
 	// RunFilesInlineMaxBytes caps the run files' inline answers
 	// (CONQUEST_RUN_FILES_INLINE_MAX_BYTES, at most
 	// MaxRunFilesInlineMaxBytes; 413 above it); zero: the run files default
@@ -416,6 +421,10 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("CONQUEST_RUN_FILES_INLINE_MAX_BYTES must be a number of bytes above 0 and at most %d, such as 2097152, got %q", MaxRunFilesInlineMaxBytes, v)
 		}
 		c.RunFilesInlineMaxBytes = n
+	}
+
+	if c.RunLogInterval, err = runlog.ParseInterval(os.Getenv(runlog.EnvInterval)); err != nil {
+		return nil, err
 	}
 
 	if c.RunnerSecret != "" && len(c.RunnerSecret) < runnerauth.MinSecretBytes {

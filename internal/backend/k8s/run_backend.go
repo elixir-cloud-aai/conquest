@@ -36,6 +36,10 @@ type RunConfig struct {
 	// RunnerToken, if set, gives each runner its run's runner token (env
 	// runnerauth.EnvToken) for the runner callback API.
 	RunnerToken func(runID string) string
+	// RunLogInterval, if set, is passed to runners as
+	// CONQUEST_RUN_LOG_INTERVAL: how often they upload the run log while
+	// the engine runs; unset, runners keep their default.
+	RunLogInterval string
 }
 
 var _ backend.RunBackend = (*RunBackend)(nil)

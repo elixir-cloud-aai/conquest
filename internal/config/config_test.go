@@ -475,6 +475,27 @@ func TestLoad_TaskProvenance(t *testing.T) {
 	}
 }
 
+func TestLoad_RunLogInterval(t *testing.T) {
+	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+	t.Setenv("CONQUEST_RUN_LOG_INTERVAL", "")
+	cfg, err := Load()
+	if err != nil || cfg.RunLogInterval != 30*time.Second {
+		t.Fatalf("run log interval %v, err %v; want 30s by default", cfg, err)
+	}
+	for v, want := range map[string]time.Duration{"0": 0, "10s": 10 * time.Second, " 2m ": 2 * time.Minute} {
+		t.Setenv("CONQUEST_RUN_LOG_INTERVAL", v)
+		if cfg, err = Load(); err != nil || cfg.RunLogInterval != want {
+			t.Errorf("%q: run log interval %v, err %v; want %s", v, cfg, err, want)
+		}
+	}
+	for _, bad := range []string{"nope", "-1s", "10", "100ms"} {
+		t.Setenv("CONQUEST_RUN_LOG_INTERVAL", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_RUN_LOG_INTERVAL") {
+			t.Errorf("%q: err %v, want one naming CONQUEST_RUN_LOG_INTERVAL", bad, err)
+		}
+	}
+}
+
 func TestLoad_TaskLogs(t *testing.T) {
 	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
 	t.Setenv("CONQUEST_TASK_LOGS", "")

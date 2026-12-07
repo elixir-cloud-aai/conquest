@@ -10,6 +10,7 @@ import (
 
 	"github.com/anuragxxd/conquest/internal/backend"
 	"github.com/anuragxxd/conquest/internal/domain"
+	"github.com/anuragxxd/conquest/internal/runlog"
 	"github.com/anuragxxd/conquest/internal/runnerauth"
 )
 
@@ -59,6 +60,10 @@ func buildRunnerJobSpec(
 	envVars = append(envVars, awsSecretEnvVars(storageSecret)...)
 	if cfg.RunnerToken != nil {
 		envVars = append(envVars, corev1.EnvVar{Name: runnerauth.EnvToken, Value: cfg.RunnerToken(run.RunID)})
+	}
+
+	if cfg.RunLogInterval != "" {
+		envVars = append(envVars, corev1.EnvVar{Name: runlog.EnvInterval, Value: cfg.RunLogInterval})
 	}
 
 	// Inject workspace capability flag for PVC modes (Phase 1b).

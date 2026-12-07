@@ -141,13 +141,10 @@ func RunWDL(ctx context.Context, cfg WDLConfig, log *slog.Logger) error {
 	}
 
 	log.Info("executing miniwdl", "cmd", "miniwdl "+strings.Join(cmdArgs, " "))
-	runErr := cmd.Run()
-
-	// Always attempt to upload the run log, even on failure.
-	uploadErr := uploadRunLog(ctx, cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region, cfg.RunID, cfg.RunLogKey, logFilePath, log)
-	if uploadErr != nil {
-		log.Error("failed to upload run log", "err", uploadErr)
-	}
+	runErr := runWithRunLogUploads(ctx, runLogTarget{
+		Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
+		RunID: cfg.RunID, Key: cfg.RunLogKey, Path: logFilePath,
+	}, log, cmd.Run)
 
 	// Locate the miniwdl output directory (latest run under runDir).
 	miniwdlOutDir, metaErr := findMiniwdlOutputDir(runDir)

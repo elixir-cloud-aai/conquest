@@ -824,6 +824,28 @@ run's own bucket (shared or per-run, see Run buckets), with
 below its `logs/` or `outputs/` prefix, each segment percent-encoded as
 needed.
 
+- **Run log while running:** runners upload the run log (`logs/run.log`,
+  the engine's stdout and stderr) every 30 s while the engine runs, so
+  `run_log.stdout` serves the log so far, about one interval behind while
+  the uploads succeed, and once more when the engine exits, also when the
+  runner is stopped; that last upload is authoritative (an interval upload
+  still in flight may finish first, for up to 5 s, then it is cancelled;
+  the last upload itself gives up after 15 s). Before the first upload, the route answers `404`.
+  The interval is `CONQUEST_RUN_LOG_INTERVAL` (chart
+  `runLog.interval`, a Go duration of at least `1s` such as `10s`;
+  `0`: only at the end): each upload sends the whole log so far. The
+  server refuses other values at startup and passes the setting to runner
+  Jobs; a runner given an invalid value uses `30s`, and runner images
+  from before this setting ignore it and upload at the end only, and
+  runner images with it upload every `30s` unless the server passes
+  another value. The uploads don't depend on run files: without them,
+  `run_log.stdout` is the log's `s3://` URI, which grows the same way. A
+  failed interval upload is logged by the runner and tried again at the
+  next interval; one that takes longer than twice the interval (at least
+  a minute) is cancelled, and until a later one succeeds the log served
+  stays older. In a bucket with versioning, each upload leaves a version
+  of the whole log behind: expire noncurrent versions with a lifecycle
+  rule.
 - **Who:** the route sits with the WES API: the same authentication (no or
   an invalid token: `401`), ownership (another caller's run: `404`, see Run
   owners) and CORS as the run.
@@ -1363,6 +1385,7 @@ No config files.
 | `CONQUEST_RUN_FILES`                | `true`               | Serve run logs and outputs (see Run files) |
 | `CONQUEST_PUBLIC_URL`               | storage gateway URL  | Base URL of run file URLs (see Run files) |
 | `CONQUEST_RUN_FILES_URL_EXPIRY`     | `5m`                 | Validity of presigned run file URLs, at most `1h` (see Run files) |
+| `CONQUEST_RUN_LOG_INTERVAL`         | `30s`                | How often runners upload the run log while the engine runs, at least `1s`; `0`: only at the end (see Run files) |
 | `CONQUEST_RUN_FILES_INLINE_MAX_BYTES` | `2097152` (2 MiB)  | Largest run file or byte range served inline, at most `16777216` (see Run files) |
 | `CONQUEST_TASK_PROVENANCE`          | `true`               | Store remote tasks' provenance under their runs' outputs (see Remote tasks in WES task logs and their provenance) |
 | `CONQUEST_TASK_LOGS`                | `true`               | Store tasks' executor stdout and stderr under their runs' logs (see Remote tasks in WES task logs and their provenance) |
