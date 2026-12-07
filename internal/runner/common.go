@@ -31,18 +31,6 @@ func newS3Client(endpoint, region string) (objstore.Client, error) {
 	})
 }
 
-func uploadRunLog(ctx context.Context, endpoint, bucket, region, runID, key, logPath string, log *slog.Logger) error {
-	client, err := newS3Client(endpoint, region)
-	if err != nil {
-		return fmt.Errorf("create S3 client: %w", err)
-	}
-	if err := putRunLog(ctx, client, bucket, key, logPath); err != nil {
-		return err
-	}
-	log.Info("uploaded run log", "run_id", runID, "key", key)
-	return nil
-}
-
 // putter is the part of objstore.Client that putRunLog needs.
 type putter interface {
 	Put(ctx context.Context, bucket, key string, r io.Reader, size int64) error
@@ -51,22 +39,29 @@ type putter interface {
 // putRunLog uploads the log as it is when the upload starts: the engine
 // may still be writing to it, so it sends no more than the size it
 // announces, as a section the S3 client can seek in to retry.
-func putRunLog(ctx context.Context, client putter, bucket, key, logPath string) error {
+// It returns the size it uploaded.
+func putRunLog(ctx context.Context, client putter, bucket, key, logPath string) (int64, error) {
 	f, err := os.Open(logPath)
 	if err != nil {
-		return fmt.Errorf("open log file: %w", err)
+		return 0, fmt.Errorf("open log file: %w", err)
 	}
 	defer f.Close()
 
 	fi, err := f.Stat()
 	if err != nil {
-		return fmt.Errorf("stat log file: %w", err)
+		return 0, fmt.Errorf("stat log file: %w", err)
 	}
 
 	if err := client.Put(ctx, bucket, key, io.NewSectionReader(f, 0, fi.Size()), fi.Size()); err != nil {
-		return fmt.Errorf("upload run log: %w", err)
+		return 0, fmt.Errorf("upload run log: %w", err)
 	}
-	return nil
+	return fi.Size(), nil
+}
+
+// newRunLogClient returns the client runners upload the run log with;
+// tests replace it.
+var newRunLogClient = func(endpoint, region string) (putter, error) {
+	return newS3Client(endpoint, region)
 }
 
 // runLogTarget is where a runner uploads its run log.
@@ -80,22 +75,22 @@ type runLogTarget struct {
 // once more after the engine exits: that last upload is authoritative.
 // It returns run's error; upload failures are logged.
 func runWithRunLogUploads(ctx context.Context, t runLogTarget, log *slog.Logger, run func() error) error {
-	interval := runLogInterval(log)
-	stop := func() {}
-	if interval > 0 {
-		if client, err := newS3Client(t.Endpoint, t.Region); err != nil {
-			log.Warn("no run log uploads while the engine runs", "err", err)
-		} else {
-			stop = startRunLogUploads(ctx, interval, func(ctx context.Context) error {
-				return putRunLog(ctx, client, t.Bucket, t.Key, t.Path)
-			}, log)
-		}
+	client, err := newRunLogClient(t.Endpoint, t.Region)
+	if err != nil {
+		log.Error("failed to upload run log", "err", fmt.Errorf("create S3 client: %w", err))
+		return run()
 	}
+	stop := startRunLogUploads(ctx, runLogInterval(log), func(ctx context.Context) error {
+		_, err := putRunLog(ctx, client, t.Bucket, t.Key, t.Path)
+		return err
+	}, log)
 	runErr := run()
 	stop()
 	// Upload the run log regardless of success or failure.
-	if err := uploadRunLog(ctx, t.Endpoint, t.Bucket, t.Region, t.RunID, t.Key, t.Path, log); err != nil {
+	if size, err := putRunLog(ctx, client, t.Bucket, t.Key, t.Path); err != nil {
 		log.Error("failed to upload run log", "err", err)
+	} else {
+		log.Info("uploaded run log", "run_id", t.RunID, "key", t.Key, "size", size)
 	}
 	return runErr
 }
@@ -104,8 +99,7 @@ func runWithRunLogUploads(ctx context.Context, t runLogTarget, log *slog.Logger,
 // if it is invalid (a runner doesn't fail on it; the server rejects such
 // values at startup).
 func runLogInterval(log *slog.Logger) time.Duration {
-	v := os.Getenv(runlog.EnvInterval)
-	d, err := runlog.ParseInterval(v)
+	d, err := runlog.ParseInterval(os.Getenv(runlog.EnvInterval))
 	if err != nil {
 		log.Warn("invalid run log interval, using the default", "err", err, "default", runlog.DefaultInterval)
 		return runlog.DefaultInterval

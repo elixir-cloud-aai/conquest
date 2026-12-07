@@ -46,7 +46,7 @@ func TestRunLogUploadsAtIntervalsUntilStopped(t *testing.T) {
 	if n < 2 {
 		t.Fatalf("%d uploads, want at least 2", n)
 	}
-	time.Sleep(30 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	if calls.Load() != n {
 		t.Errorf("uploads after stop: %d, then %d", n, calls.Load())
 	}
@@ -60,7 +60,7 @@ func TestRunLogUploadsOff(t *testing.T) {
 		calls.Add(1)
 		return nil
 	}, quiet())
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
 	stop()
 	if calls.Load() != 0 {
 		t.Errorf("%d uploads, want none", calls.Load())
@@ -76,9 +76,9 @@ func TestRunLogUploadsStopWithTheContext(t *testing.T) {
 		return nil
 	}, quiet())
 	cancel()
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
 	n := calls.Load()
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	if calls.Load() != n {
 		t.Errorf("uploads after cancel: %d, then %d", n, calls.Load())
 	}
@@ -171,7 +171,7 @@ func TestPutRunLogSendsTheSizeItAnnounces(t *testing.T) {
 		}
 		return r
 	}
-	if err := putRunLog(context.Background(), putterFunc(func(ctx context.Context, bucket, key string, r io.Reader, size int64) error {
+	if _, err := putRunLog(context.Background(), putterFunc(func(ctx context.Context, bucket, key string, r io.Reader, size int64) error {
 		return c.Put(ctx, bucket, key, growing(r), size)
 	}), "b", "v1/run.log", path); err != nil {
 		t.Fatal(err)
@@ -223,10 +223,67 @@ func TestPutRunLogSurvivesATransientS3Error(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := putRunLog(context.Background(), client, "run-bucket", "v1/run.log", path); err != nil {
+	if _, err := putRunLog(context.Background(), client, "run-bucket", "v1/run.log", path); err != nil {
 		t.Fatalf("putRunLog: %v", err)
 	}
 	if puts != 2 || !strings.Contains(got, "\r\nthe run log\n\r\n") { // aws-chunked over http
 		t.Errorf("%d puts, last body %q; want a retry with the whole log", puts, got)
+	}
+}
+
+// recorder is a putter that records the order of events with run.
+type recorder struct {
+	mu     sync.Mutex
+	events []string
+	putErr error
+}
+
+func (r *recorder) add(e string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, e)
+}
+
+func (r *recorder) Put(_ context.Context, _, _ string, rd io.Reader, _ int64) error {
+	data, _ := io.ReadAll(rd)
+	r.add("put " + string(data))
+	return r.putErr
+}
+
+// The helper runs the engine, uploads the log once more after it and
+// returns the engine's error, whatever the uploads do.
+func TestRunWithRunLogUploads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run.log")
+	if err := os.WriteFile(path, []byte("log"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := runLogTarget{Bucket: "run-bucket", Key: "v1/run.log", Path: path}
+	engineErr := errors.New("engine failed")
+	for name, tc := range map[string]struct {
+		clientErr error
+		putErr    error
+		want      string
+	}{
+		"final upload after the engine": {want: "run|put log"},
+		"upload fails":                  {putErr: errors.New("s3 down"), want: "run|put log"},
+		"no client":                     {clientErr: errors.New("bad endpoint"), want: "run"},
+	} {
+		t.Setenv(runlog.EnvInterval, "0")
+		rec := &recorder{putErr: tc.putErr}
+		orig := newRunLogClient
+		newRunLogClient = func(string, string) (putter, error) {
+			if tc.clientErr != nil {
+				return nil, tc.clientErr
+			}
+			return rec, nil
+		}
+		err := runWithRunLogUploads(context.Background(), target, quiet(), func() error {
+			rec.add("run")
+			return engineErr
+		})
+		newRunLogClient = orig
+		if !errors.Is(err, engineErr) || strings.Join(rec.events, "|") != tc.want {
+			t.Errorf("%s: err %v, events %q; want the engine's error and %q", name, err, rec.events, tc.want)
+		}
 	}
 }
