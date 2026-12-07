@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 
@@ -20,6 +21,9 @@ import (
 
 // maxBody caps how much of a response is read.
 const maxBody = 4 << 20
+
+// errTooLarge: a response was cut off at maxBody.
+var errTooLarge = errors.New("response larger than " + strconv.Itoa(maxBody) + " bytes")
 
 // systemLogTail is how many remote system log lines are kept with the task.
 const systemLogTail = 10
@@ -130,10 +134,19 @@ func (b *Backend) Refresh(ctx context.Context, task *domain.Task) (*backend.Back
 	if task.BackendRef == "" {
 		return &backend.BackendStatus{Phase: task.State, Reason: "not submitted yet"}, nil
 	}
+	var outputErr string
 	remote, status, err := b.getTask(ctx, task.BackendRef, "MINIMAL")
 	if err == nil && remote != nil && remote.State.IsTerminal() {
 		// terminal: one more read for exit code and logs
 		remote, status, err = b.getTask(ctx, task.BackendRef, "FULL")
+		if errors.Is(err, errTooLarge) {
+			// executors' output past what is read: state and exit code
+			// without it (BASIC leaves out stdout, stderr and system logs)
+			b.log.Warn("remote task's FULL view too large to read; its executors' output is not kept",
+				"task_id", task.TaskID, "remote_task_id", task.BackendRef)
+			remote, status, err = b.getTask(ctx, task.BackendRef, "BASIC")
+			outputErr = "endpoint's task too large to read"
+		}
 	}
 	if err != nil {
 		return b.lookupFailed(task, err)
@@ -155,6 +168,8 @@ func (b *Backend) Refresh(ctx context.Context, task *domain.Task) (*backend.Back
 	}
 	if phase.IsTerminal() {
 		st.ExitCode = remote.exitCode()
+		st.ExecutorLogs = remote.executorLogs()
+		st.ExecutorLogsError = outputErr
 	}
 	return st, nil
 }
@@ -240,6 +255,8 @@ type remoteTask struct {
 	Logs  []struct {
 		Logs []struct {
 			ExitCode *int32 `json:"exit_code"`
+			Stdout   string `json:"stdout"`
+			Stderr   string `json:"stderr"`
 		} `json:"logs"`
 		SystemLogs []string `json:"system_logs"`
 	} `json:"logs"`
@@ -258,6 +275,24 @@ func (t *remoteTask) exitCode() *int32 {
 		}
 	}
 	return nil
+}
+
+// executorLogs returns the executors' output of the last attempt, in
+// executor order; nil if no executor reported any.
+func (t *remoteTask) executorLogs() []backend.ExecutorLog {
+	if len(t.Logs) == 0 {
+		return nil
+	}
+	var out []backend.ExecutorLog
+	reported := false
+	for _, l := range t.Logs[len(t.Logs)-1].Logs {
+		out = append(out, backend.ExecutorLog{Stdout: l.Stdout, Stderr: l.Stderr})
+		reported = reported || l.Stdout != "" || l.Stderr != ""
+	}
+	if !reported {
+		return nil
+	}
+	return out
 }
 
 func (t *remoteTask) systemLogs() []string {
@@ -291,6 +326,10 @@ func (b *Backend) getTask(ctx context.Context, id, view string) (*remoteTask, in
 	}
 	var t remoteTask
 	if err := json.Unmarshal(resp.body, &t); err != nil {
+		// a body of maxBody bytes or more was cut off by do
+		if len(resp.body) >= maxBody {
+			return nil, resp.status, fmt.Errorf("decode task: %w", errTooLarge)
+		}
 		return nil, resp.status, fmt.Errorf("decode task: %w", err)
 	}
 	return &t, resp.status, nil

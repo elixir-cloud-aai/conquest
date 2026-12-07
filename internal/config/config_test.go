@@ -450,3 +450,20 @@ func TestLoad_TaskProvenance(t *testing.T) {
 		t.Fatalf("err %v, want one naming CONQUEST_TASK_PROVENANCE", err)
 	}
 }
+
+func TestLoad_TaskLogs(t *testing.T) {
+	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+	t.Setenv("CONQUEST_TASK_LOGS", "")
+	cfg, err := Load()
+	if err != nil || !cfg.TaskLogs {
+		t.Fatalf("task logs %v, err %v; want on by default", cfg != nil && cfg.TaskLogs, err)
+	}
+	t.Setenv("CONQUEST_TASK_LOGS", "false")
+	if cfg, err = Load(); err != nil || cfg.TaskLogs {
+		t.Fatalf("task logs %v, err %v; want off", cfg.TaskLogs, err)
+	}
+	t.Setenv("CONQUEST_TASK_LOGS", "nope")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_TASK_LOGS") {
+		t.Fatalf("err %v, want one naming CONQUEST_TASK_LOGS", err)
+	}
+}

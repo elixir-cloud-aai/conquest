@@ -41,6 +41,10 @@ func TestLogURIsAreInTheRunsBucket(t *testing.T) {
 		storage.Layout{Bucket: "conquest", Version: "v1"}, adapter.NewRegistry(),
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	h := NewHandler(ctrl)
+	h.SetExecutorLogs(executorLogs{
+		stdout: "logs/tasks/t1/attempt-001/executor-0.stdout.log",
+		stderr: "logs/tasks/t1/attempt-001/executor-0.stderr.log",
+	})
 	r := chi.NewRouter()
 	r.Get("/runs/{run_id}", h.GetRun)
 	r.Get("/runs/{run_id}/tasks", h.ListRunTasks)
@@ -64,15 +68,16 @@ func TestLogURIsAreInTheRunsBucket(t *testing.T) {
 		t.Errorf("run log = %+v, want %s", run.RunLog, want)
 	}
 	layout := storage.Layout{Bucket: "run-a", Version: "v1"}
-	want := layout.TaskLogURI("a", "t1", 1, 0)
+	want := layout.TaskLogURI("a", "t1", 1, 0, storage.StreamStdout)
+	wantErr := layout.TaskLogURI("a", "t1", 1, 0, storage.StreamStderr)
 	var tasks TaskListResponse
 	get("/runs/a/tasks", &tasks)
-	if len(tasks.TaskLogs) != 1 || tasks.TaskLogs[0].Stdout != want {
-		t.Errorf("task logs = %+v, want %s", tasks.TaskLogs, want)
+	if len(tasks.TaskLogs) != 1 || tasks.TaskLogs[0].Stdout != want || tasks.TaskLogs[0].Stderr != wantErr {
+		t.Errorf("task logs = %+v, want %s and %s", tasks.TaskLogs, want, wantErr)
 	}
 	var task TaskLog
 	get("/runs/a/tasks/t1", &task)
-	if task.Stdout != want {
-		t.Errorf("task log = %s, want %s", task.Stdout, want)
+	if task.Stdout != want || task.Stderr != wantErr {
+		t.Errorf("task log = %+v, want %s and %s", task, want, wantErr)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/anuragxxd/conquest/internal/adapter"
 	"github.com/anuragxxd/conquest/internal/controller"
 	"github.com/anuragxxd/conquest/internal/domain"
+	"github.com/anuragxxd/conquest/internal/repository"
 	"github.com/anuragxxd/conquest/internal/storage"
 )
 
@@ -91,5 +92,68 @@ func TestTaskLogsOfDeletedRunData(t *testing.T) {
 	if !strings.HasPrefix(logs, "state: |endpoint: gw|") || strings.Contains(logs, "provenance:") ||
 		!strings.Contains(logs, "deleted") || task.Stdout != "" {
 		t.Errorf("task log %+v", task)
+	}
+}
+
+// executorLogs names the same stored output of every task.
+type executorLogs struct {
+	stdout, stderr string
+	logs           []string
+}
+
+func (e executorLogs) TaskLogs(*domain.Task) (string, string, []string) {
+	return e.stdout, e.stderr, e.logs
+}
+
+// Task logs name the task's stdout and stderr only where they were stored,
+// by their run-files URLs, and say why they weren't; never after the run's
+// data was deleted.
+func TestTaskLogsNameStoredExecutorLogs(t *testing.T) {
+	newRouter := func(runs repository.RunStore, el ExecutorLogs, info TaskInfo) chi.Router {
+		ctrl := controller.NewRunController(runs, &tasksOfRun{}, &wesEventStoreStub{},
+			storage.Layout{Bucket: "conquest", Version: "v1"}, adapter.NewRegistry(),
+			slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctrl.SetRunObjects(outputsInRunBucket{})
+		h := NewHandler(ctrl)
+		h.SetFiles(&fakeFiles{})
+		if info != nil {
+			h.SetTaskInfo(info)
+		}
+		if el != nil {
+			h.SetExecutorLogs(el)
+		}
+		r := chi.NewRouter()
+		h.Routes(r)
+		return r
+	}
+	stored := executorLogs{
+		stdout: "logs/tasks/t1/attempt-001/executor-0.stdout.log",
+		stderr: "logs/tasks/t1/attempt-001/executor-0.stderr.log",
+	}
+
+	var task TaskLog
+	getJSON(t, newRouter(&wdlRunInOwnBucket{}, stored, taskInfo{}), "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
+	if task.Stdout != "https://files/"+stored.stdout || task.Stderr != "https://files/"+stored.stderr {
+		t.Errorf("stored: task log %+v", task)
+	}
+
+	task = TaskLog{}
+	getJSON(t, newRouter(&wdlRunInOwnBucket{}, executorLogs{stdout: stored.stdout}, nil), "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
+	if task.Stdout != "https://files/"+stored.stdout || task.Stderr != "" {
+		t.Errorf("stdout only: task log %+v", task)
+	}
+
+	task = TaskLog{}
+	failed := executorLogs{logs: []string{"executor logs not stored: run storage unavailable"}}
+	getJSON(t, newRouter(&wdlRunInOwnBucket{}, failed, taskInfo{}), "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
+	if task.Stdout != "" || task.Stderr != "" ||
+		strings.Join(task.SystemLogs, "|") != "state: |endpoint: gw|executor logs not stored: run storage unavailable" {
+		t.Errorf("not stored: task log %+v", task)
+	}
+
+	task = TaskLog{}
+	getJSON(t, newRouter(&deletedRun{}, stored, nil), "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
+	if task.Stdout != "" || task.Stderr != "" || !strings.Contains(strings.Join(task.SystemLogs, "|"), "deleted") {
+		t.Errorf("deleted run data: task log %+v", task)
 	}
 }

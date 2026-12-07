@@ -36,6 +36,8 @@ type Handler struct {
 	files Files
 	// taskInfo describes tasks in task logs; nil: Conquest's own records only.
 	taskInfo TaskInfo
+	// executorLogs names tasks' stored stdout and stderr; nil: none.
+	executorLogs ExecutorLogs
 }
 
 // Files serves runs' logs and outputs (GET FilesRoute) and names them by
@@ -54,6 +56,20 @@ type TaskInfo interface {
 	// system log lines and the key of its provenance record relative to
 	// the run's root ("": none).
 	DescribeTask(t *domain.Task) (tesURI string, systemLogs []string, provenanceKey string)
+}
+
+// ExecutorLogs names the stored output of tasks' executors;
+// tasklogs.Store satisfies it.
+type ExecutorLogs interface {
+	// TaskLogs returns the keys, relative to the run's root, of the
+	// task's stored stdout and stderr ("": none), and system log lines
+	// about them.
+	TaskLogs(t *domain.Task) (stdout, stderr string, systemLogs []string)
+}
+
+// SetExecutorLogs makes task logs name tasks' stored output with el.
+func (h *Handler) SetExecutorLogs(el ExecutorLogs) {
+	h.executorLogs = el
 }
 
 // SetTaskInfo makes task logs describe tasks with ti.
@@ -334,7 +350,6 @@ func (h *Handler) taskLog(t *domain.Task, run *domain.Run, layout storage.Layout
 		StartTime: controller.TimeStr(t.StartedAt),
 		EndTime:   controller.TimeStr(t.FinishedAt),
 		ExitCode:  t.ExitCode,
-		Stdout:    h.fileURL(run, layout, layout.TaskLogURI(t.RunID, t.TaskID, int(t.Attempt), 0)),
 		TesURI:    fmt.Sprintf("/ga4gh/tes/v1/tasks/%s", t.TESTaskID),
 	}
 	deleted := run != nil && run.DataDeletedAt != nil
@@ -350,8 +365,20 @@ func (h *Handler) taskLog(t *domain.Task, run *domain.Run, layout storage.Layout
 			l.SystemLogs = append(l.SystemLogs, "provenance: "+h.fileURL(run, layout, layout.RunRootURI(t.RunID)+key))
 		}
 	}
+	// stdout and stderr only where they were stored: never a URL to a
+	// missing object
+	if h.executorLogs != nil {
+		stdout, stderr, logs := h.executorLogs.TaskLogs(t)
+		if stdout != "" {
+			l.Stdout = h.fileURL(run, layout, layout.RunRootURI(t.RunID)+stdout)
+		}
+		if stderr != "" {
+			l.Stderr = h.fileURL(run, layout, layout.RunRootURI(t.RunID)+stderr)
+		}
+		l.SystemLogs = append(l.SystemLogs, logs...)
+	}
 	if deleted {
-		l.Stdout = ""
+		l.Stdout, l.Stderr = "", ""
 		l.SystemLogs = append(l.SystemLogs, dataDeletedLogs(*run.DataDeletedAt)...)
 	}
 	return l

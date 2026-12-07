@@ -310,6 +310,9 @@ spec:
             {{- $taskProvenance := .Values.taskProvenance | default dict }}
             - name: CONQUEST_TASK_PROVENANCE
               value: {{ ternary "false" "true" (eq (toString $taskProvenance.enabled) "false") | quote }}
+            {{- $taskLogs := .Values.taskLogs | default dict }}
+            - name: CONQUEST_TASK_LOGS
+              value: {{ ternary "false" "true" (eq (toString $taskLogs.enabled) "false") | quote }}
             {{- with .Values.cors.allowedOrigins }}
             - name: CONQUEST_CORS_ALLOWED_ORIGINS
               value: {{ join "," . | quote }}

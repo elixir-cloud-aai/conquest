@@ -126,16 +126,16 @@ func TestRunFilesNameLogsAndOutputsByURL(t *testing.T) {
 		t.Errorf("outputs = %s, want %s", got, exp)
 	}
 
-	wantTask := "https://files/logs/tasks/t1/attempt-001/executor-0.log"
+	// nothing stored the task's output: no URL to a missing object
 	var tasks TaskListResponse
 	getJSON(t, r, "/ga4gh/wes/v1/runs/a/tasks", &tasks)
-	if len(tasks.TaskLogs) != 1 || tasks.TaskLogs[0].Stdout != wantTask {
-		t.Errorf("task logs = %+v, want stdout %s", tasks.TaskLogs, wantTask)
+	if len(tasks.TaskLogs) != 1 || tasks.TaskLogs[0].Stdout != "" || tasks.TaskLogs[0].Stderr != "" {
+		t.Errorf("task logs = %+v, want no stdout or stderr", tasks.TaskLogs)
 	}
 	var task TaskLog
 	getJSON(t, r, "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
-	if task.Stdout != wantTask {
-		t.Errorf("task log stdout = %s, want %s", task.Stdout, wantTask)
+	if task.Stdout != "" || task.Stderr != "" {
+		t.Errorf("task log = %+v, want no stdout or stderr", task)
 	}
 
 	rec := httptest.NewRecorder()
