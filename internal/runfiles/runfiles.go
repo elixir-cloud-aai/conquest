@@ -8,7 +8,10 @@
 // clients. Either URL makes the object store send the object as a download
 // (Content-Disposition: attachment, Content-Type: application/octet-stream),
 // so that no output, e.g. HTML or SVG a workflow wrote, is rendered on the
-// store's origin (generic-issues#202). key is relative to the run's
+// store's origin (generic-issues#202). With ?inline=1 (InlineParam) it
+// answers with the object's bytes itself, or one byte range of them, up to
+// a cap, as such a download too (inline.go), for browser clients that
+// can't read the store (no CORS there). key is relative to the run's
 // root and must lie below its logs/ or outputs/ prefix. The run is read with
 // the request's context, so the repository's ownership scope applies: other
 // callers' runs, runs whose data was deleted, keys outside those prefixes
@@ -31,6 +34,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -61,8 +65,10 @@ const DefaultExpiry = 5 * time.Minute
 const MaxExpiry = time.Hour
 
 // DefaultStorageTimeout bounds the object store calls of one request, so a
-// stalled store answers 502 instead of holding the request.
-const DefaultStorageTimeout = 30 * time.Second
+// stalled store answers 502 instead of holding the request; it stays below
+// the server's write timeout (30s, tested in cmd/conquest), so the 502 is
+// written before the connection is cut.
+const DefaultStorageTimeout = 20 * time.Second
 
 // prefixes are the top-level directories below a run's root that are
 // served.
@@ -101,6 +107,9 @@ type Config struct {
 	// StorageTimeout bounds the object store calls of one request; zero:
 	// DefaultStorageTimeout.
 	StorageTimeout time.Duration
+	// InlineMaxBytes caps the bytes of one inline answer (413 above it);
+	// zero: DefaultInlineMaxBytes, at most MaxInlineMaxBytes.
+	InlineMaxBytes int64
 }
 
 // Server serves runs' files.
@@ -110,6 +119,14 @@ type Server struct {
 	objects Objects
 	log     *slog.Logger
 	now     func() time.Time
+
+	inlineMu          sync.Mutex
+	inlineHeld        int64            // bytes the inline answers in flight hold
+	inlineByOwner     map[string]int64 // of those, by owner ID
+	inlineBudget      int64            // InlineBudgetBytes (tests lower it)
+	inlineShare       int64            // InlineOwnerShareBytes (tests lower it)
+	inlineRequests    int              // inline requests in flight
+	inlineMaxRequests int              // InlineMaxRequests (tests lower it)
 }
 
 // New returns a Server.
@@ -134,20 +151,36 @@ func New(cfg Config, runs Runs, objects Objects, log *slog.Logger) (*Server, err
 	if cfg.StorageTimeout <= 0 {
 		cfg.StorageTimeout = DefaultStorageTimeout
 	}
+	if cfg.InlineMaxBytes < 0 || cfg.InlineMaxBytes > MaxInlineMaxBytes {
+		return nil, fmt.Errorf("run files: inline cap %d not in 0..%d bytes", cfg.InlineMaxBytes, MaxInlineMaxBytes)
+	}
+	if cfg.InlineMaxBytes == 0 {
+		cfg.InlineMaxBytes = DefaultInlineMaxBytes
+	}
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{cfg: cfg, runs: runs, objects: objects, log: log, now: time.Now}, nil
+	return &Server{cfg: cfg, runs: runs, objects: objects, log: log, now: time.Now,
+		inlineByOwner: map[string]int64{}, inlineBudget: InlineBudgetBytes, inlineShare: InlineOwnerShareBytes,
+		inlineMaxRequests: InlineMaxRequests}, nil
 }
 
 // Expiry is how long the presigned URLs the Server redirects to are valid.
 func (s *Server) Expiry() time.Duration { return s.cfg.Expiry }
+
+// InlineMaxBytes is the cap of the inline answers.
+func (s *Server) InlineMaxBytes() int64 { return s.cfg.InlineMaxBytes }
 
 // ServeHTTP answers GET RoutePattern.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	runID, rel, ok := parsePath(r.URL.EscapedPath())
 	if !ok || !served(rel) {
 		notFound(w)
+		return
+	}
+	inline, bad := inlineMode(r)
+	if bad {
+		writeError(w, http.StatusBadRequest, "inline must be 1, true, 0 or false, once")
 		return
 	}
 	// the answer depends on Accept (redirect or JSON)
@@ -181,6 +214,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.log.Error("run files: run storage", "run_id", runID, "err", err)
 		writeError(w, http.StatusBadGateway, "run storage unavailable")
+		return
+	}
+	if inline {
+		s.serveInline(ctx, w, r, client, bucket, key, runID, rel)
 		return
 	}
 	exists, err := client.Exists(ctx, bucket, key)

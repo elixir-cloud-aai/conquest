@@ -307,6 +307,10 @@ spec:
             - name: CONQUEST_RUN_FILES_URL_EXPIRY
               value: {{ . | quote }}
             {{- end }}
+            {{- with $runFiles.inlineMaxBytes }}
+            - name: CONQUEST_RUN_FILES_INLINE_MAX_BYTES
+              value: {{ . | int64 | toString | quote }}
+            {{- end }}
             {{- $taskProvenance := .Values.taskProvenance | default dict }}
             - name: CONQUEST_TASK_PROVENANCE
               value: {{ ternary "false" "true" (eq (toString $taskProvenance.enabled) "false") | quote }}

@@ -50,6 +50,26 @@ func TestNewRunFiles(t *testing.T) {
 	}
 }
 
+// CONQUEST_RUN_FILES_INLINE_MAX_BYTES reaches the server; unset, it caps at
+// the package default.
+func TestRunFilesInlineMaxBytes(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for set, want := range map[int64]int64{0: runfiles.DefaultInlineMaxBytes, 1 << 20: 1 << 20} {
+		f, err := newRunFiles(&config.Config{RunFiles: true, AuthEnabled: true, RunFilesInlineMaxBytes: set}, stubRuns{}, stubObjects{}, log)
+		if err != nil || f.InlineMaxBytes() != want {
+			t.Errorf("%d: %v, %v; want a server capping inline answers at %d", set, f, err, want)
+		}
+	}
+}
+
+// The config cap of CONQUEST_RUN_FILES_INLINE_MAX_BYTES is the run files
+// cap.
+func TestRunFilesInlineCap(t *testing.T) {
+	if config.MaxRunFilesInlineMaxBytes != runfiles.MaxInlineMaxBytes {
+		t.Fatalf("config %d, runfiles %d", config.MaxRunFilesInlineMaxBytes, runfiles.MaxInlineMaxBytes)
+	}
+}
+
 // The config cap of CONQUEST_RUN_FILES_URL_EXPIRY is the run files cap.
 func TestRunFilesExpiryCap(t *testing.T) {
 	if config.MaxRunFilesURLExpiry != runfiles.MaxExpiry {
