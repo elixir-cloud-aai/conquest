@@ -1073,7 +1073,8 @@ field for a task's state or endpoint, so they go into `system_logs`:
   ran; the run's owner can't read it there, as Conquest owns the task at
   the endpoint. Local tasks keep Conquest's own TES path.
 - `system_logs`: `state: <TES state>`, `endpoint: <name>` (`local` for the
-  local backend), `remote task: <ID>`, and the provenance line below.
+  local backend), `remote task: <ID>`, the provenance line below, and
+  `executor logs not stored: <reason>` (see Task output below).
 - `stdout`, `stderr`: the task's output, where it was stored (see Task
   output below); empty otherwise, so they never name a missing object.
 
@@ -1086,7 +1087,7 @@ the run's logs, at
 `logs/tasks/<task ID>/attempt-<NNN>/executor-<n>.stdout.log` and
 `.stderr.log` (`<NNN>` is Conquest's attempt), and the task log's
 `stdout` and `stderr` name the last executor's stored streams by their
-run-files URL (the task's exit code is that executor's too). Other
+run-files URL. Other
 executors' streams are stored under their own keys, which run files
 serve as well.
 
@@ -1095,11 +1096,12 @@ serve as well.
   pod's log, both streams together, as `stdout` and leaves `stderr`
   empty. Poiesis reports the last 64 KiB of the container log as
   `stdout`, or of the executor's `stdout` and `stderr` files where the
-  task names them. Many implementations keep only a tail; Conquest stores
-  what the endpoint gives. It reads at most 4 MiB of a response: if the
+  task names them. TES leaves these fields to the implementation (only
+  a head or tail, or even a URL in place of the content); Conquest stores
+  them as given. It reads at most 4 MiB of a response: if the
   `FULL` view is larger, it takes the task's state and exit code from the
-  `BASIC` view, which leaves the output out, stores none and logs a
-  warning on the server.
+  `BASIC` view, which leaves out the output and the endpoint's system
+  logs, stores no output and logs a warning on the server.
 - **No output, no harm:** a stream the endpoint leaves empty is neither
   stored nor named. A store that fails (run storage unavailable, run
   data deleted) leaves the run as it is; the task log says

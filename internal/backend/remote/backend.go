@@ -139,8 +139,8 @@ func (b *Backend) Refresh(ctx context.Context, task *domain.Task) (*backend.Back
 		// terminal: one more read for exit code and logs
 		remote, status, err = b.getTask(ctx, task.BackendRef, "FULL")
 		if errors.Is(err, errTooLarge) {
-			// executors' output past what is read: exit code and system
-			// logs without it (BASIC leaves stdout and stderr out)
+			// executors' output past what is read: state and exit code
+			// without it (BASIC leaves out stdout, stderr and system logs)
 			b.log.Warn("remote task's FULL view too large to read; its executors' output is not kept",
 				"task_id", task.TaskID, "remote_task_id", task.BackendRef)
 			remote, status, err = b.getTask(ctx, task.BackendRef, "BASIC")
