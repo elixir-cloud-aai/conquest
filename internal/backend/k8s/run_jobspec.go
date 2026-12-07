@@ -10,6 +10,7 @@ import (
 
 	"github.com/anuragxxd/conquest/internal/backend"
 	"github.com/anuragxxd/conquest/internal/domain"
+	"github.com/anuragxxd/conquest/internal/runlog"
 	"github.com/anuragxxd/conquest/internal/runnerauth"
 )
 
@@ -62,7 +63,7 @@ func buildRunnerJobSpec(
 	}
 
 	if cfg.RunLogInterval != "" {
-		envVars = append(envVars, corev1.EnvVar{Name: "CONQUEST_RUN_LOG_INTERVAL", Value: cfg.RunLogInterval})
+		envVars = append(envVars, corev1.EnvVar{Name: runlog.EnvInterval, Value: cfg.RunLogInterval})
 	}
 
 	// Inject workspace capability flag for PVC modes (Phase 1b).

@@ -823,13 +823,16 @@ needed.
   the engine's stdout and stderr) every 30 s while the engine runs, so
   `run_log.stdout` serves the log so far, at most one interval behind, and
   once more when the engine exits; that last upload is authoritative (an
-  interval upload still in flight is waited for first). Before the first
-  upload, the route answers `404`. The interval is
-  `CONQUEST_RUN_LOG_INTERVAL` (chart `runLog.uploadInterval`, a Go
-  duration such as `10s`; `"0"`: only at the end), which the server passes
-  to runner Jobs; runner images from before this setting ignore it and
-  upload at the end only. A failed interval upload is logged by the runner
-  and tried again at the next interval.
+  interval upload still in flight may finish first, for up to 10 s, then
+  it is cancelled). Before the first upload, the route answers `404`.
+  The interval is `CONQUEST_RUN_LOG_INTERVAL` (chart
+  `runLog.uploadInterval`, a Go duration of at least `1s` such as `10s`;
+  `0`: only at the end): each upload sends the whole log so far. The
+  server refuses other values at startup and passes the setting to runner
+  Jobs; a runner given an invalid value uses `30s`, and runner images
+  from before this setting ignore it and upload at the end only. A failed
+  interval upload is logged by the runner and tried again at the next
+  interval.
 - **Who:** the route sits with the WES API: the same authentication (no or
   an invalid token: `401`), ownership (another caller's run: `404`, see Run
   owners) and CORS as the run.
@@ -1275,7 +1278,7 @@ No config files.
 | `CONQUEST_RUN_FILES`                | `true`               | Serve run logs and outputs (see Run files) |
 | `CONQUEST_PUBLIC_URL`               | storage gateway URL  | Base URL of run file URLs (see Run files) |
 | `CONQUEST_RUN_FILES_URL_EXPIRY`     | `5m`                 | Validity of presigned run file URLs, at most `1h` (see Run files) |
-| `CONQUEST_RUN_LOG_INTERVAL`         | `30s`                | How often runners upload the run log while the engine runs; `0`: only at the end (see Run files) |
+| `CONQUEST_RUN_LOG_INTERVAL`         | `30s`                | How often runners upload the run log while the engine runs, at least `1s`; `0`: only at the end (see Run files) |
 | `CONQUEST_TASK_PROVENANCE`          | `true`               | Store remote tasks' provenance under their runs' outputs (see Remote tasks in WES task logs and their provenance) |
 | `CONQUEST_SERVICE_INFO_*`           | —                    | GA4GH service-info base fields (see Service info) |
 | `CONQUEST_RECONCILER_INTERVAL`      | `5s`                 | How often reconcilers poll K8s    |

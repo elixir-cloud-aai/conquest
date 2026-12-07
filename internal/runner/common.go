@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/anuragxxd/conquest/internal/objstore"
+	"github.com/anuragxxd/conquest/internal/runlog"
 )
 
 func newS3Client(endpoint, region string) (objstore.Client, error) {
@@ -42,16 +43,6 @@ func uploadRunLog(ctx context.Context, endpoint, bucket, region, runID, key, log
 	return nil
 }
 
-// uploadRunLogSoFar uploads the run log while the engine still writes it,
-// without logging success (it runs every interval).
-func uploadRunLogSoFar(ctx context.Context, endpoint, bucket, region, key, logPath string) error {
-	client, err := newS3Client(endpoint, region)
-	if err != nil {
-		return fmt.Errorf("create S3 client: %w", err)
-	}
-	return putRunLog(ctx, client, bucket, key, logPath)
-}
-
 // putter is the part of objstore.Client that putRunLog needs.
 type putter interface {
 	Put(ctx context.Context, bucket, key string, r io.Reader, size int64) error
@@ -59,7 +50,7 @@ type putter interface {
 
 // putRunLog uploads the log as it is when the upload starts: the engine
 // may still be writing to it, so it sends no more than the size it
-// announces.
+// announces, as a section the S3 client can seek in to retry.
 func putRunLog(ctx context.Context, client putter, bucket, key, logPath string) error {
 	f, err := os.Open(logPath)
 	if err != nil {
@@ -72,49 +63,75 @@ func putRunLog(ctx context.Context, client putter, bucket, key, logPath string) 
 		return fmt.Errorf("stat log file: %w", err)
 	}
 
-	if err := client.Put(ctx, bucket, key, io.LimitReader(f, fi.Size()), fi.Size()); err != nil {
+	if err := client.Put(ctx, bucket, key, io.NewSectionReader(f, 0, fi.Size()), fi.Size()); err != nil {
 		return fmt.Errorf("upload run log: %w", err)
 	}
 	return nil
 }
 
-// EnvRunLogInterval sets how often runners upload the run log while the
-// engine runs (a Go duration; 0: only once at the end). The server passes
-// CONQUEST_RUN_LOG_INTERVAL on to runner Jobs.
-const EnvRunLogInterval = "CONQUEST_RUN_LOG_INTERVAL"
+// runLogTarget is where a runner uploads its run log.
+type runLogTarget struct {
+	Endpoint, Bucket, Region string
+	RunID, Key, Path         string
+}
 
-// DefaultRunLogInterval is the interval without EnvRunLogInterval.
-const DefaultRunLogInterval = 30 * time.Second
+// runWithRunLogUploads runs the engine (run), uploads the run log every
+// runlog.EnvInterval meanwhile, so that callers see the log so far, and
+// once more after the engine exits: that last upload is authoritative.
+// It returns run's error; upload failures are logged.
+func runWithRunLogUploads(ctx context.Context, t runLogTarget, log *slog.Logger, run func() error) error {
+	interval := runLogInterval(log)
+	stop := func() {}
+	if interval > 0 {
+		if client, err := newS3Client(t.Endpoint, t.Region); err != nil {
+			log.Warn("no run log uploads while the engine runs", "err", err)
+		} else {
+			stop = startRunLogUploads(ctx, interval, func(ctx context.Context) error {
+				return putRunLog(ctx, client, t.Bucket, t.Key, t.Path)
+			}, log)
+		}
+	}
+	runErr := run()
+	stop()
+	// Upload the run log regardless of success or failure.
+	if err := uploadRunLog(ctx, t.Endpoint, t.Bucket, t.Region, t.RunID, t.Key, t.Path, log); err != nil {
+		log.Error("failed to upload run log", "err", err)
+	}
+	return runErr
+}
 
-// runLogInterval returns the interval of EnvRunLogInterval; the default
-// if it is unset or invalid.
+// runLogInterval returns the interval of runlog.EnvInterval; the default
+// if it is invalid (a runner doesn't fail on it; the server rejects such
+// values at startup).
 func runLogInterval(log *slog.Logger) time.Duration {
-	v := strings.TrimSpace(os.Getenv(EnvRunLogInterval))
-	if v == "" {
-		return DefaultRunLogInterval
-	}
-	if v == "0" {
-		return 0
-	}
-	d, err := time.ParseDuration(v)
-	if err != nil || d < 0 {
-		log.Warn("invalid run log interval, using the default", "env", EnvRunLogInterval, "value", v,
-			"default", DefaultRunLogInterval)
-		return DefaultRunLogInterval
+	v := os.Getenv(runlog.EnvInterval)
+	d, err := runlog.ParseInterval(v)
+	if err != nil {
+		log.Warn("invalid run log interval, using the default", "err", err, "default", runlog.DefaultInterval)
+		return runlog.DefaultInterval
 	}
 	return d
 }
 
+// stopGrace is how long stopping waits for an upload in flight before it
+// cancels it, so that a cancelled multipart upload is rarely left behind.
+const stopGrace = 10 * time.Second
+
 // startRunLogUploads calls upload every interval (off if interval <= 0)
-// until ctx ends or stop is called, so that callers see the run log while
-// the engine runs. stop waits for an upload in flight: an upload after it
-// returns, the final one, is the last and authoritative. Failures are
+// until ctx ends or stop is called. stop lets an upload in flight finish
+// (cancelling it after stopGrace) and returns once nothing uploads: an
+// upload after it returns, the final one, is the last. Failures are
 // logged; the next interval tries again.
 func startRunLogUploads(ctx context.Context, interval time.Duration, upload func(context.Context) error, log *slog.Logger) (stop func()) {
+	return startRunLogUploadsGrace(ctx, interval, stopGrace, upload, log)
+}
+
+func startRunLogUploadsGrace(ctx context.Context, interval, grace time.Duration, upload func(context.Context) error, log *slog.Logger) (stop func()) {
 	if interval <= 0 {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
+	stopping := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -123,6 +140,8 @@ func startRunLogUploads(ctx context.Context, interval time.Duration, upload func
 		for {
 			select {
 			case <-ctx.Done():
+				return
+			case <-stopping:
 				return
 			case <-ticker.C:
 				if err := upload(ctx); err != nil && ctx.Err() == nil {
@@ -134,8 +153,14 @@ func startRunLogUploads(ctx context.Context, interval time.Duration, upload func
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			close(stopping)
+			select {
+			case <-done:
+			case <-time.After(grace):
+				cancel()
+				<-done
+			}
 			cancel()
-			<-done
 		})
 	}
 }

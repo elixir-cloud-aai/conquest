@@ -423,7 +423,13 @@ func TestChart_RunLogInterval(t *testing.T) {
 	if v, ok := serverEnv(t, mustRender(t))["CONQUEST_RUN_LOG_INTERVAL"]; ok {
 		t.Errorf("default CONQUEST_RUN_LOG_INTERVAL = %q, want unset", v)
 	}
-	if v := serverEnv(t, mustRender(t, "runLog.uploadInterval=10s"))["CONQUEST_RUN_LOG_INTERVAL"]; v != "10s" {
-		t.Errorf("CONQUEST_RUN_LOG_INTERVAL = %q, want 10s", v)
+	for set, want := range map[string]string{
+		"runLog.uploadInterval=10s":      "10s",
+		"runLog.uploadInterval=0":        "0", // an int: off, not the default
+		"string:runLog.uploadInterval=0": "0",
+	} {
+		if v := serverEnv(t, mustRender(t, set))["CONQUEST_RUN_LOG_INTERVAL"]; v != want {
+			t.Errorf("%s: CONQUEST_RUN_LOG_INTERVAL = %q, want %q", set, v, want)
+		}
 	}
 }

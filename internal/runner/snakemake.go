@@ -120,16 +120,10 @@ func RunSnakemake(ctx context.Context, cfg SnakemakeConfig, log *slog.Logger) er
 
 	log.Info("executing snakemake", "cmd", "snakemake "+strings.Join(args, " "), "directory", cfg.Directory)
 
-	// the log so far, while the engine runs; the upload below is final
-	stopUploads := startRunLogUploads(ctx, runLogInterval(log), func(ctx context.Context) error {
-		return uploadRunLogSoFar(ctx, cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region, cfg.RunLogKey, filepath.Join(workspaceDir, "run.log"))
-	}, log)
-	runErr := cmd.Run()
-	stopUploads()
-	uploadErr := uploadRunLog(ctx, cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region, cfg.RunID, cfg.RunLogKey, filepath.Join(workspaceDir, "run.log"), log)
-	if uploadErr != nil {
-		log.Error("failed to upload run log", "err", uploadErr)
-	}
+	runErr := runWithRunLogUploads(ctx, runLogTarget{
+		Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
+		RunID: cfg.RunID, Key: cfg.RunLogKey, Path: filepath.Join(workspaceDir, "run.log"),
+	}, log, cmd.Run)
 	if runErr != nil {
 		return fmt.Errorf("snakemake execution failed: %w", runErr)
 	}

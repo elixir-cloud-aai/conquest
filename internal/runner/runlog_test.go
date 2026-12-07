@@ -5,12 +5,18 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/anuragxxd/conquest/internal/objstore"
+	"github.com/anuragxxd/conquest/internal/runlog"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -81,18 +87,48 @@ func TestRunLogUploadsStopWithTheContext(t *testing.T) {
 
 func TestRunLogIntervalFromEnv(t *testing.T) {
 	for value, want := range map[string]time.Duration{
-		"":      DefaultRunLogInterval,
+		"":      runlog.DefaultInterval,
 		"10s":   10 * time.Second,
 		"0":     0,
-		"0s":    0,
-		"nope":  DefaultRunLogInterval,
-		"-5s":   DefaultRunLogInterval,
-		" 1m ":  time.Minute,
-		"500ms": 500 * time.Millisecond,
+		"nope":  runlog.DefaultInterval, // a runner doesn't fail on it
+		"500ms": runlog.DefaultInterval,
 	} {
-		t.Setenv(EnvRunLogInterval, value)
+		t.Setenv(runlog.EnvInterval, value)
 		if got := runLogInterval(quiet()); got != want {
 			t.Errorf("%q: %s, want %s", value, got, want)
+		}
+	}
+}
+
+// stop lets an upload in flight finish within the grace period, and
+// cancels it after.
+func TestRunLogUploadsStopLetsAnUploadFinish(t *testing.T) {
+	for name, tc := range map[string]struct {
+		grace, upload time.Duration
+		wantCancelled bool
+	}{
+		"within grace": {grace: time.Second, upload: 20 * time.Millisecond},
+		"past grace":   {grace: 10 * time.Millisecond, upload: 5 * time.Second, wantCancelled: true},
+	} {
+		started := make(chan struct{}, 1)
+		var cancelled atomic.Bool
+		stop := startRunLogUploadsGrace(context.Background(), time.Millisecond, tc.grace, func(ctx context.Context) error {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			select {
+			case <-ctx.Done():
+				cancelled.Store(true)
+			case <-time.After(tc.upload):
+			}
+			return nil
+		}, quiet())
+		<-started
+		begin := time.Now()
+		stop()
+		if cancelled.Load() != tc.wantCancelled || time.Since(begin) > 3*time.Second {
+			t.Errorf("%s: cancelled %v after %s, want cancelled %v", name, cancelled.Load(), time.Since(begin), tc.wantCancelled)
 		}
 	}
 }
@@ -149,4 +185,48 @@ type putterFunc func(ctx context.Context, bucket, key string, r io.Reader, size 
 
 func (f putterFunc) Put(ctx context.Context, bucket, key string, r io.Reader, size int64) error {
 	return f(ctx, bucket, key, r, size)
+}
+
+// The real S3 client retries an upload that failed transiently, so the
+// run log must reach it as a body it can send again (regression: a body
+// that can't seek was sent empty on the retry).
+func TestPutRunLogSurvivesATransientS3Error(t *testing.T) {
+	var mu sync.Mutex
+	var puts int
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			w.WriteHeader(http.StatusNotImplemented)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		puts++
+		if puts == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `<Error><Code>SlowDown</Code><Message>slow down</Message></Error>`)
+			return
+		}
+		got = string(body)
+		w.Header().Set("ETag", `"x"`)
+	}))
+	t.Cleanup(srv.Close)
+	client, err := objstore.NewS3Client(objstore.S3Config{
+		Endpoint: strings.TrimPrefix(srv.URL, "http://"), AccessKey: "k", SecretKey: "s", Region: "us-east-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "run.log")
+	if err := os.WriteFile(path, []byte("the run log\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := putRunLog(context.Background(), client, "run-bucket", "v1/run.log", path); err != nil {
+		t.Fatalf("putRunLog: %v", err)
+	}
+	if puts != 2 || !strings.Contains(got, "\r\nthe run log\n\r\n") { // aws-chunked over http
+		t.Errorf("%d puts, last body %q; want a retry with the whole log", puts, got)
+	}
 }

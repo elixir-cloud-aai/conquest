@@ -310,9 +310,11 @@ spec:
             {{- $taskProvenance := .Values.taskProvenance | default dict }}
             - name: CONQUEST_TASK_PROVENANCE
               value: {{ ternary "false" "true" (eq (toString $taskProvenance.enabled) "false") | quote }}
-            {{- with (.Values.runLog | default dict).uploadInterval }}
+            {{- /* toString: an unquoted 0 (off) is a value too */}}
+            {{- $runLogInterval := (.Values.runLog | default dict).uploadInterval }}
+            {{- if and (not (kindIs "invalid" $runLogInterval)) (ne (toString $runLogInterval) "") }}
             - name: CONQUEST_RUN_LOG_INTERVAL
-              value: {{ . | quote }}
+              value: {{ toString $runLogInterval | quote }}
             {{- end }}
             {{- with .Values.cors.allowedOrigins }}
             - name: CONQUEST_CORS_ALLOWED_ORIGINS

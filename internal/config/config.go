@@ -10,6 +10,7 @@ import (
 
 	"github.com/anuragxxd/conquest/internal/cors"
 	"github.com/anuragxxd/conquest/internal/runbucket"
+	"github.com/anuragxxd/conquest/internal/runlog"
 	"github.com/anuragxxd/conquest/internal/runnerauth"
 	"github.com/anuragxxd/conquest/internal/storage"
 )
@@ -395,13 +396,8 @@ func Load() (*Config, error) {
 		c.RunFilesURLExpiry = d
 	}
 
-	c.RunLogInterval = 30 * time.Second
-	if v := strings.TrimSpace(os.Getenv("CONQUEST_RUN_LOG_INTERVAL")); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil || d < 0 {
-			return nil, fmt.Errorf("CONQUEST_RUN_LOG_INTERVAL must be a duration such as 30s (0: only at the end), got %q", v)
-		}
-		c.RunLogInterval = d
+	if c.RunLogInterval, err = runlog.ParseInterval(os.Getenv(runlog.EnvInterval)); err != nil {
+		return nil, err
 	}
 
 	if c.RunnerSecret != "" && len(c.RunnerSecret) < runnerauth.MinSecretBytes {

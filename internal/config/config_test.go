@@ -464,7 +464,7 @@ func TestLoad_RunLogInterval(t *testing.T) {
 			t.Errorf("%q: run log interval %v, err %v; want %s", v, cfg, err, want)
 		}
 	}
-	for _, bad := range []string{"nope", "-1s", "10"} {
+	for _, bad := range []string{"nope", "-1s", "10", "100ms"} {
 		t.Setenv("CONQUEST_RUN_LOG_INTERVAL", bad)
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_RUN_LOG_INTERVAL") {
 			t.Errorf("%q: err %v, want one naming CONQUEST_RUN_LOG_INTERVAL", bad, err)

@@ -326,8 +326,8 @@ taskProvenance:
 
 # Run log: runners upload the run log (logs/run.log) at this interval while
 # the workflow engine runs, so that run_log.stdout serves the log so far,
-# and once more at the end (CONQUEST_RUN_LOG_INTERVAL), a Go duration; "0":
-# only at the end. Empty: 30s.
+# and once more at the end (CONQUEST_RUN_LOG_INTERVAL), a Go duration of at
+# least 1s; 0: only at the end. Empty: 30s.
 runLog:
   uploadInterval: ""
 
