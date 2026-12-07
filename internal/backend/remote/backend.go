@@ -134,6 +134,7 @@ func (b *Backend) Refresh(ctx context.Context, task *domain.Task) (*backend.Back
 	if task.BackendRef == "" {
 		return &backend.BackendStatus{Phase: task.State, Reason: "not submitted yet"}, nil
 	}
+	var outputErr string
 	remote, status, err := b.getTask(ctx, task.BackendRef, "MINIMAL")
 	if err == nil && remote != nil && remote.State.IsTerminal() {
 		// terminal: one more read for exit code and logs
@@ -144,6 +145,7 @@ func (b *Backend) Refresh(ctx context.Context, task *domain.Task) (*backend.Back
 			b.log.Warn("remote task's FULL view too large to read; its executors' output is not kept",
 				"task_id", task.TaskID, "remote_task_id", task.BackendRef)
 			remote, status, err = b.getTask(ctx, task.BackendRef, "BASIC")
+			outputErr = "executors' output too large to read"
 		}
 	}
 	if err != nil {
@@ -167,6 +169,7 @@ func (b *Backend) Refresh(ctx context.Context, task *domain.Task) (*backend.Back
 	if phase.IsTerminal() {
 		st.ExitCode = remote.exitCode()
 		st.ExecutorLogs = remote.executorLogs()
+		st.ExecutorLogsError = outputErr
 	}
 	return st, nil
 }
@@ -323,6 +326,7 @@ func (b *Backend) getTask(ctx context.Context, id, view string) (*remoteTask, in
 	}
 	var t remoteTask
 	if err := json.Unmarshal(resp.body, &t); err != nil {
+		// a body of maxBody bytes or more was cut off by do
 		if len(resp.body) >= maxBody {
 			return nil, resp.status, fmt.Errorf("decode task: %w", errTooLarge)
 		}

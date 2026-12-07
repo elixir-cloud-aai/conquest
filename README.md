@@ -1101,7 +1101,8 @@ serve as well.
   them as given. It reads at most 4 MiB of a response: if the
   `FULL` view is larger, it takes the task's state and exit code from the
   `BASIC` view, which leaves out the output and the endpoint's system
-  logs, stores no output and logs a warning on the server.
+  logs, stores no output, and the task log says `executor logs not
+  stored: executors' output too large to read`.
 - **No output, no harm:** a stream the endpoint leaves empty is neither
   stored nor named. A store that fails (run storage unavailable, run
   data deleted) leaves the run as it is; the task log says

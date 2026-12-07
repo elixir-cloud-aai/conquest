@@ -327,8 +327,8 @@ func TestRefreshOfEndedTaskWithOutputTooLargeUsesBasicView(t *testing.T) {
 	if err != nil || st.Phase != domain.StateComplete || st.ExitCode == nil || *st.ExitCode != 3 {
 		t.Fatalf("status = %+v, err = %v", st, err)
 	}
-	if st.ExecutorLogs != nil {
-		t.Errorf("executor logs = %d entries, want none", len(st.ExecutorLogs))
+	if st.ExecutorLogs != nil || st.ExecutorLogsError != "executors' output too large to read" {
+		t.Errorf("executor logs = %d entries, error %q; want none and why", len(st.ExecutorLogs), st.ExecutorLogsError)
 	}
 	if got := strings.Join(fake.views, ","); got != "MINIMAL,FULL,BASIC" {
 		t.Errorf("views %s, want MINIMAL,FULL,BASIC", got)

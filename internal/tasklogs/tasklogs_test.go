@@ -244,3 +244,17 @@ func TestTaskLogsIgnoresForeignKeys(t *testing.T) {
 		}
 	}
 }
+
+// A backend that couldn't read the output says why, and so does the task.
+func TestTaskEndedNotesWhyTheBackendGaveNoOutput(t *testing.T) {
+	s, objs := setup(runs{})
+	task, st := endedTask(), endedStatus()
+	st.ExecutorLogsError = "executors' output too large to read"
+
+	s.TaskEnded(context.Background(), task, st)
+
+	_, _, logs := s.TaskLogs(keep(t, task, st))
+	if len(objs.put) != 0 || strings.Join(logs, "|") != "executor logs not stored: executors' output too large to read" {
+		t.Errorf("stored %v, system logs %q", objs.put, logs)
+	}
+}

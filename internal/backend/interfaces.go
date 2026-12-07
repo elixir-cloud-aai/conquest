@@ -83,6 +83,11 @@ type BackendStatus struct {
 	// their FULL view). The reconciler doesn't store them; a TaskObserver
 	// may.
 	ExecutorLogs []ExecutorLog
+
+	// ExecutorLogsError says why a task that ended has no ExecutorLogs
+	// although the backend reports output (e.g. too large to read); fit
+	// for the run's owner.
+	ExecutorLogsError string
 }
 
 // ExecutorLog is what a backend reports of one executor's output; either

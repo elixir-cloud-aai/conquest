@@ -176,7 +176,7 @@ const (
 func TaskLogKey(taskID string, attempt, executor int, stream Stream) string {
 	return fmt.Sprintf(
 		"logs/tasks/%s/attempt-%03d/executor-%d.%s.log",
-		sanitize(taskID), attempt, executor, sanitize(string(stream)),
+		sanitize(taskID), attempt, executor, stream,
 	)
 }
 

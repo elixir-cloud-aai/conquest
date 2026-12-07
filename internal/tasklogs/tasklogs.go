@@ -101,11 +101,15 @@ type executorKeys struct {
 // stored, why (DetailError) in status.Details. It implements
 // reconciler.TaskObserver.
 func (s *Store) TaskEnded(ctx context.Context, task *domain.Task, status *backend.BackendStatus) {
-	if s.cfg.Off || len(status.ExecutorLogs) == 0 {
+	if s.cfg.Off || (len(status.ExecutorLogs) == 0 && status.ExecutorLogsError == "") {
 		return
 	}
 	if status.Details == nil {
 		status.Details = map[string]any{}
+	}
+	if len(status.ExecutorLogs) == 0 {
+		status.Details[DetailError] = status.ExecutorLogsError
+		return
 	}
 	keys, err := s.store(ctx, task, status.ExecutorLogs)
 	if stored(keys) {
@@ -202,6 +206,7 @@ func (s *Store) store(ctx context.Context, task *domain.Task, logs []backend.Exe
 // stdout and stderr of the task's last executor ("" if none), and system
 // log lines about them: why not all were stored.
 func (s *Store) TaskLogs(task *domain.Task) (stdout, stderr string, systemLogs []string) {
+	// tags as DetailKey and DetailError
 	var details struct {
 		Keys  []executorKeys `json:"executor_logs"`
 		Error string         `json:"executor_logs_error"`
