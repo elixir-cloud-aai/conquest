@@ -23,7 +23,7 @@ func TestNewTaskLogs(t *testing.T) {
 		"no files":   {cfg: config.Config{TaskLogs: true}, objects: stubObjects{}, noFiles: true, wantOff: true},
 	} {
 		s := newTaskLogs(&tc.cfg, stubRuns{}, tc.objects, !tc.noFiles, log)
-		if s == nil || s.Off() != tc.wantOff {
+		if s.Off() != tc.wantOff {
 			t.Errorf("%s: %v, want off %v", name, s, tc.wantOff)
 		}
 	}

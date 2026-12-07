@@ -40,7 +40,8 @@ type TaskObserver interface {
 }
 
 // TaskObservers is a TaskObserver that tells each of its observers in
-// turn; nil entries are skipped.
+// turn; nil entries are skipped. The reconciler waits for all of them, so
+// their time adds up (e.g. task logs and provenance, at most 10 s each).
 type TaskObservers []TaskObserver
 
 // TaskEnded implements TaskObserver.

@@ -13,7 +13,6 @@
 package tasklogs
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -175,12 +174,11 @@ func (s *Store) store(ctx context.Context, task *domain.Task, logs []backend.Exe
 	if err != nil {
 		return nil, &failure{reason: "run storage unavailable", cause: err}
 	}
-	layout := s.runs.LayoutOf(run)
-	root := layout.RunRoot(run.RunID)
+	root := s.runs.LayoutOf(run).RunRoot(run.RunID)
 	keys := make([]executorKeys, len(logs))
 	for i, l := range logs {
 		for _, out := range []struct {
-			stream string
+			stream storage.Stream
 			data   string
 			key    *string
 		}{
@@ -190,11 +188,11 @@ func (s *Store) store(ctx context.Context, task *domain.Task, logs []backend.Exe
 			if out.data == "" {
 				continue
 			}
-			full := layout.TaskLog(run.RunID, task.TaskID, int(task.Attempt), i, out.stream)
-			if err := client.Put(ctx, bucket, full, bytes.NewReader([]byte(out.data)), int64(len(out.data))); err != nil {
+			key := storage.TaskLogKey(task.TaskID, int(task.Attempt), i, out.stream)
+			if err := client.Put(ctx, bucket, root+key, strings.NewReader(out.data), int64(len(out.data))); err != nil {
 				return keys, &failure{reason: "run storage unavailable", cause: err}
 			}
-			*out.key = strings.TrimPrefix(full, root)
+			*out.key = key
 		}
 	}
 	return keys, nil

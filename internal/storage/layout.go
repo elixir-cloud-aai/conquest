@@ -158,27 +158,36 @@ func (l Layout) RunLogURI(runID string) string {
 	return l.uri(l.RunLog(runID))
 }
 
-// Streams of an executor's output, as named in task log keys.
+// Stream is one output stream of an executor, as named in task log keys.
+type Stream string
+
+// Streams of an executor's output.
 const (
-	StreamStdout = "stdout"
-	StreamStderr = "stderr"
+	StreamStdout Stream = "stdout"
+	StreamStderr Stream = "stderr"
 )
 
-// TaskLog returns the key of one output stream (StreamStdout or
-// StreamStderr) of one executor of a task, scoped by attempt and executor
-// index. This supports the TES convention where the logs array grows on
-// retry, and each task may have multiple executors.
+// TaskLogKey returns the key of one output stream of one executor of a
+// task relative to the run's root, scoped by attempt and executor index.
+// This supports the TES convention where the logs array grows on retry,
+// and each task may have multiple executors.
 //
 //	logs/tasks/<taskID>/attempt-<NNN>/executor-<N>.<stream>.log
-func (l Layout) TaskLog(runID, taskID string, attempt, executor int, stream string) string {
-	return l.runPath(runID, fmt.Sprintf(
+func TaskLogKey(taskID string, attempt, executor int, stream Stream) string {
+	return fmt.Sprintf(
 		"logs/tasks/%s/attempt-%03d/executor-%d.%s.log",
-		sanitize(taskID), attempt, executor, sanitize(stream),
-	))
+		sanitize(taskID), attempt, executor, sanitize(string(stream)),
+	)
+}
+
+// TaskLog returns the key of one output stream of one executor of a task
+// (see TaskLogKey).
+func (l Layout) TaskLog(runID, taskID string, attempt, executor int, stream Stream) string {
+	return l.runPath(runID, TaskLogKey(taskID, attempt, executor, stream))
 }
 
 // TaskLogURI returns the full S3 URI for a task log.
-func (l Layout) TaskLogURI(runID, taskID string, attempt, executor int, stream string) string {
+func (l Layout) TaskLogURI(runID, taskID string, attempt, executor int, stream Stream) string {
 	return l.uri(l.TaskLog(runID, taskID, attempt, executor, stream))
 }
 

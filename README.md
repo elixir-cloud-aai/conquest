@@ -1103,7 +1103,7 @@ serve as well.
   `executor logs not stored: <reason>` (a reason only; the cause goes to
   the server log) and names what was stored before the failure. Storing
   takes at most 10 s, which the reconciler waits for, before it fetches
-  the provenance record.
+  the provenance record (so up to 20 s per ended task together).
 - Local tasks (the Kubernetes backend) report no output this way, so
   their task logs have no `stdout` or `stderr`.
 - **Off:** `CONQUEST_TASK_LOGS=false` stores nothing more; stored output
@@ -1493,7 +1493,8 @@ false` turns the records off). No database migration either.
 After the upgrade to a version with task output, task logs name a task's
 `stdout` and `stderr` only where they were stored (remote tasks that end
 after the upgrade); before, `stdout` named a key nothing wrote
-(`executor-0.log`). `taskLogs.enabled: false` stops storing them.
+(`executor-0.log`). Local tasks and tasks that ended before the upgrade
+have neither. `taskLogs.enabled: false` stops storing them.
 
 CI publishes the images of every push to `master`: to Docker Hub
 (`docker.io/anurag1201/*`, `.github/workflows/images.yaml`, this repository

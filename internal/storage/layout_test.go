@@ -158,6 +158,14 @@ func TestTaskLog_HigherAttempt(t *testing.T) {
 	assertContains(t, got, "attempt-002/executor-1.stderr.log")
 }
 
+func TestTaskLogKeyIsRelativeToTheRunRoot(t *testing.T) {
+	l := testLayout()
+	key := TaskLogKey(testTaskID, 2, 1, StreamStdout)
+	if got := l.TaskLog(testRunID, testTaskID, 2, 1, StreamStdout); got != l.RunRoot(testRunID)+key {
+		t.Errorf("TaskLog = %q, want run root + %q", got, key)
+	}
+}
+
 func TestTaskLogURI(t *testing.T) {
 	l := testLayout()
 	got := l.TaskLogURI(testRunID, testTaskID, 0, 0, StreamStdout)
