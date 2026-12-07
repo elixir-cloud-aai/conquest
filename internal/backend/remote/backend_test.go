@@ -8,11 +8,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/anuragxxd/conquest/internal/backend"
 	"github.com/anuragxxd/conquest/internal/domain"
 )
 
@@ -27,6 +29,9 @@ type fakeTES struct {
 	sysLogs   []string
 	cancelled []string
 	getStatus int
+	// fullLogs, if set, is the FULL view's logs instead of one attempt
+	// with exitCode and sysLogs
+	fullLogs []any
 }
 
 func (f *fakeTES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +59,9 @@ func (f *fakeTES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		task := map[string]any{"id": "remote-1", "state": f.state}
-		if r.URL.Query().Get("view") == "FULL" {
+		if r.URL.Query().Get("view") == "FULL" && f.fullLogs != nil {
+			task["logs"] = f.fullLogs
+		} else if r.URL.Query().Get("view") == "FULL" {
 			task["logs"] = []any{map[string]any{
 				"logs":        []any{map[string]any{"exit_code": f.exitCode}},
 				"system_logs": f.sysLogs,
@@ -262,6 +269,39 @@ func TestRefreshCompleteReadsExitCodeAndLogs(t *testing.T) {
 	}
 	if logs, _ := st.Details["system_logs"].([]string); len(logs) != 1 {
 		t.Errorf("system logs = %v", st.Details["system_logs"])
+	}
+}
+
+// A task that ended gives its executors' stdout and stderr of the last
+// attempt, in executor order; one that runs gives none.
+func TestRefreshOfEndedTaskGivesExecutorLogs(t *testing.T) {
+	fake := &fakeTES{state: "EXECUTOR_ERROR", fullLogs: []any{
+		map[string]any{"logs": []any{map[string]any{"exit_code": 1, "stdout": "old"}}},
+		map[string]any{"logs": []any{
+			map[string]any{"exit_code": 0, "stdout": "out 0\n"},
+			map[string]any{"exit_code": 2, "stdout": "out 1\n", "stderr": "err 1\n"},
+		}},
+	}}
+	b, _ := newTestBackend(t, fake, nil)
+	task := newTask()
+	task.State, task.BackendRef = domain.StateRunning, "remote-1"
+
+	st, err := b.Refresh(context.Background(), task)
+
+	if err != nil || st.Phase != domain.StateExecutorError || st.ExitCode == nil || *st.ExitCode != 2 {
+		t.Fatalf("status = %+v, err = %v", st, err)
+	}
+	want := []backend.ExecutorLog{{Stdout: "out 0\n"}, {Stdout: "out 1\n", Stderr: "err 1\n"}}
+	if !reflect.DeepEqual(st.ExecutorLogs, want) {
+		t.Errorf("executor logs = %+v, want %+v", st.ExecutorLogs, want)
+	}
+	if _, ok := st.Details["executor_logs"]; ok {
+		t.Error("executor output must not go into the stored details")
+	}
+
+	fake.state = "RUNNING"
+	if st, err := b.Refresh(context.Background(), task); err != nil || st.ExecutorLogs != nil {
+		t.Errorf("running task: executor logs = %+v, err = %v; want none", st.ExecutorLogs, err)
 	}
 }
 

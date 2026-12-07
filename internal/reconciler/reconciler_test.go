@@ -228,3 +228,13 @@ func TestReconcileTask_TellsTheObserverOfTerminalStates(t *testing.T) {
 		}
 	}
 }
+
+// TaskObservers tell each observer in turn, skipping nil ones.
+func TestTaskObserversTellEachInTurn(t *testing.T) {
+	first, second := &observer{}, &observer{}
+	status := &backend.BackendStatus{Phase: domain.StateComplete}
+	TaskObservers{first, nil, second}.TaskEnded(context.Background(), &domain.Task{TaskID: "t1"}, status)
+	if len(first.ended) != 1 || len(second.ended) != 1 || status.Details["observed"] != true {
+		t.Errorf("first %v, second %v, details %v", first.ended, second.ended, status.Details)
+	}
+}

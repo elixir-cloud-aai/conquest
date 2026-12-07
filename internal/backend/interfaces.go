@@ -77,6 +77,19 @@ type BackendStatus struct {
 	// the endpoint, remote task ID and system logs of a remote TES task.
 	// The reconciler stores it, with Reason, as the task's backend state.
 	Details map[string]any
+
+	// ExecutorLogs are the executors' output, in executor order, of a task
+	// that ended, where the backend reports it (remote TES endpoints in
+	// their FULL view). The reconciler doesn't store them; a TaskObserver
+	// may.
+	ExecutorLogs []ExecutorLog
+}
+
+// ExecutorLog is what a backend reports of one executor's output; either
+// may be empty, e.g. where both streams are reported as stdout.
+type ExecutorLog struct {
+	Stdout string
+	Stderr string
 }
 
 // ---------------------------------------------------------------------------

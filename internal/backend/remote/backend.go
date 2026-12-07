@@ -155,6 +155,7 @@ func (b *Backend) Refresh(ctx context.Context, task *domain.Task) (*backend.Back
 	}
 	if phase.IsTerminal() {
 		st.ExitCode = remote.exitCode()
+		st.ExecutorLogs = remote.executorLogs()
 	}
 	return st, nil
 }
@@ -240,6 +241,8 @@ type remoteTask struct {
 	Logs  []struct {
 		Logs []struct {
 			ExitCode *int32 `json:"exit_code"`
+			Stdout   string `json:"stdout"`
+			Stderr   string `json:"stderr"`
 		} `json:"logs"`
 		SystemLogs []string `json:"system_logs"`
 	} `json:"logs"`
@@ -258,6 +261,24 @@ func (t *remoteTask) exitCode() *int32 {
 		}
 	}
 	return nil
+}
+
+// executorLogs returns the executors' output of the last attempt, in
+// executor order; nil if no executor reported any.
+func (t *remoteTask) executorLogs() []backend.ExecutorLog {
+	if len(t.Logs) == 0 {
+		return nil
+	}
+	var out []backend.ExecutorLog
+	reported := false
+	for _, l := range t.Logs[len(t.Logs)-1].Logs {
+		out = append(out, backend.ExecutorLog{Stdout: l.Stdout, Stderr: l.Stderr})
+		reported = reported || l.Stdout != "" || l.Stderr != ""
+	}
+	if !reported {
+		return nil
+	}
+	return out
 }
 
 func (t *remoteTask) systemLogs() []string {
