@@ -331,6 +331,15 @@ taskProvenance:
 runLog:
   interval: ""
 
+# Task logs: when a task ends, the server stores its executors' stdout and
+# stderr, where the backend reports them (remote TES endpoints, in the
+# task's FULL view), under the run's logs
+# (logs/tasks/<task id>/attempt-<NNN>/executor-<n>.<stdout|stderr>.log),
+# where run files serve them to the run's owner; WES task logs name only
+# what was stored (CONQUEST_TASK_LOGS). Needs CONQUEST_S3_ENDPOINT.
+taskLogs:
+  enabled: true
+
 # CORS: exact origins of browser front ends (e.g. a portal) that may call
 # the public WES and TES APIs with a bearer token; preflight requests are
 # answered without a token. Never "*". Empty (default): no CORS headers.

@@ -123,6 +123,11 @@ type Config struct {
 	// its endpoint when it ends, under its run's outputs
 	// (CONQUEST_TASK_PROVENANCE, default true; see internal/provenance).
 	TaskProvenance bool
+	// TaskLogs stores the executors' stdout and stderr of each task that
+	// ends, where its backend reports them (remote TES endpoints), under
+	// its run's logs (CONQUEST_TASK_LOGS, default true; see
+	// internal/tasklogs).
+	TaskLogs bool
 	// PublicURL is this server's base URL as WES callers reach it
 	// (CONQUEST_PUBLIC_URL), the prefix of run file URLs. Default:
 	// StorageGatewayURL; empty: those URLs are paths on this server.
@@ -218,6 +223,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	taskLogs, err := envBoolStrict("CONQUEST_TASK_LOGS", true)
+	if err != nil {
+		return nil, err
+	}
 
 	nextflowRunnerImages := map[string]string{}
 	if raw := strings.TrimSpace(os.Getenv("CONQUEST_NEXTFLOW_RUNNER_IMAGES")); raw != "" {
@@ -259,6 +268,7 @@ func Load() (*Config, error) {
 		StorageGatewayURL:             strings.TrimSpace(os.Getenv("CONQUEST_STORAGE_GATEWAY_URL")),
 		RunFiles:                      runFiles,
 		TaskProvenance:                taskProvenance,
+		TaskLogs:                      taskLogs,
 		PublicURL:                     strings.TrimSpace(os.Getenv("CONQUEST_PUBLIC_URL")),
 		StorageGatewaySecret:          os.Getenv("CONQUEST_STORAGE_GATEWAY_SECRET"),
 		RunnerSecret:                  os.Getenv("CONQUEST_RUNNER_SECRET"),

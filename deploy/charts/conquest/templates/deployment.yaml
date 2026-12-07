@@ -316,6 +316,9 @@ spec:
             - name: CONQUEST_RUN_LOG_INTERVAL
               value: {{ toString $runLogInterval | quote }}
             {{- end }}
+            {{- $taskLogs := .Values.taskLogs | default dict }}
+            - name: CONQUEST_TASK_LOGS
+              value: {{ ternary "false" "true" (eq (toString $taskLogs.enabled) "false") | quote }}
             {{- with .Values.cors.allowedOrigins }}
             - name: CONQUEST_CORS_ALLOWED_ORIGINS
               value: {{ join "," . | quote }}

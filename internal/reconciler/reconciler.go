@@ -39,6 +39,20 @@ type TaskObserver interface {
 	TaskEnded(ctx context.Context, task *domain.Task, status *backend.BackendStatus)
 }
 
+// TaskObservers is a TaskObserver that tells each of its observers in
+// turn; nil entries are skipped. The reconciler waits for all of them, so
+// their time adds up (e.g. task logs and provenance, at most 10 s each).
+type TaskObservers []TaskObserver
+
+// TaskEnded implements TaskObserver.
+func (obs TaskObservers) TaskEnded(ctx context.Context, task *domain.Task, status *backend.BackendStatus) {
+	for _, o := range obs {
+		if o != nil {
+			o.TaskEnded(ctx, task, status)
+		}
+	}
+}
+
 // Reconciler periodically polls active tasks and syncs their state.
 type Reconciler struct {
 	tasks    repository.TaskStore

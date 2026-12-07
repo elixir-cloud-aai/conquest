@@ -853,8 +853,9 @@ needed.
   don't exist and runs whose data was deleted (Run retention) all answer
   `404`.
 - **Responses:** WES responses name these objects by their files URL
-  instead of `s3://`: `run_log.stdout`, each task log's `stdout` and the
-  files in `outputs` (see Run outputs below). Directory outputs (`.../`)
+  instead of `s3://`: `run_log.stdout`, each task log's `stdout` and
+  `stderr` (where stored, see Task output below) and the files in
+  `outputs` (see Run outputs below). Directory outputs (`.../`)
   keep their `s3://` URI. The URLs start with `CONQUEST_PUBLIC_URL` (chart
   `runFiles.publicURL`; default `CONQUEST_STORAGE_GATEWAY_URL`, the same
   server), or are paths on this server without one.
@@ -1094,7 +1095,55 @@ field for a task's state or endpoint, so they go into `system_logs`:
   ran; the run's owner can't read it there, as Conquest owns the task at
   the endpoint. Local tasks keep Conquest's own TES path.
 - `system_logs`: `state: <TES state>`, `endpoint: <name>` (`local` for the
-  local backend), `remote task: <ID>`, and the provenance line below.
+  local backend), `remote task: <ID>`, the provenance line below, and
+  `executor logs not stored: <reason>` (see Task output below).
+- `stdout`, `stderr`: the task's output, where it was stored (see Task
+  output below); empty otherwise, so they never name a missing object.
+
+**Task output** (on by default, `CONQUEST_TASK_LOGS`, chart
+`taskLogs.enabled`; package `internal/tasklogs`): when the reconciler
+sees a remote task end, it reads the task in the endpoint's `FULL` view,
+which reports each executor's `stdout` and `stderr` (`logs[].logs[]`) of
+each attempt. Conquest stores the last attempt's non-empty streams under
+the run's logs, at
+`logs/tasks/<task ID>/attempt-<NNN>/executor-<n>.stdout.log` and
+`.stderr.log` (`<NNN>` is Conquest's attempt), and the task log's
+`stdout` and `stderr` name the last executor's stored streams by their
+run-files URL. Other
+executors' streams are stored under their own keys, which run files
+serve as well.
+
+- **What endpoints report** (from their sources, not checked live):
+  proTES passes on its backend's task logs. TESK reports the executor
+  pod's log, both streams together, as `stdout` and leaves `stderr`
+  empty. Poiesis reports the last 64 KiB of the container log as
+  `stdout`, or of the executor's `stdout` and `stderr` files where the
+  task names them. TES leaves these fields to the implementation (only
+  a head or tail, or even a URL in place of the content); Conquest stores
+  them as given. It reads at most 4 MiB of a response: if the
+  `FULL` view is larger, it takes the task's state and exit code from the
+  `BASIC` view, which leaves out the output and the endpoint's system
+  logs, stores no output, and the task log says `executor logs not
+  stored: endpoint's task too large to read`.
+- **No output, no harm:** a stream the endpoint leaves empty is neither
+  stored nor named. A store that fails (run storage unavailable, run
+  data deleted) leaves the run as it is; the task log says
+  `executor logs not stored: <reason>` (a reason only; the cause goes to
+  the server log) and names what was stored before the failure. Storing
+  takes at most 10 s, which the reconciler waits for, before it fetches
+  the provenance record (so up to 20 s per ended task together).
+- **When:** the output is stored right after the reconciler stores the
+  task's final state, so a task can show its final state up to about
+  10 s before its `stdout` and `stderr` are named (as with provenance).
+- **Best effort:** the output is stored once, when the reconciler sees
+  the task end. If the server stops in between, or storing the task's
+  details fails (database error), the task log names no output and says
+  nothing; the server log has the cause. Provenance has the same limit.
+- Local tasks (the Kubernetes backend) report no output this way, so
+  their task logs have no `stdout` or `stderr`.
+- **Off:** `CONQUEST_TASK_LOGS=false` stores nothing more; stored output
+  stays named. Without `CONQUEST_S3_ENDPOINT` or without run files it is
+  off too, as for provenance.
 
 **Provenance** (on by default, `CONQUEST_TASK_PROVENANCE`, chart
 `taskProvenance.enabled`; package `internal/provenance`): Conquest sends
@@ -1288,6 +1337,7 @@ No config files.
 | `CONQUEST_RUN_FILES_URL_EXPIRY`     | `5m`                 | Validity of presigned run file URLs, at most `1h` (see Run files) |
 | `CONQUEST_RUN_LOG_INTERVAL`         | `30s`                | How often runners upload the run log while the engine runs, at least `1s`; `0`: only at the end (see Run files) |
 | `CONQUEST_TASK_PROVENANCE`          | `true`               | Store remote tasks' provenance under their runs' outputs (see Remote tasks in WES task logs and their provenance) |
+| `CONQUEST_TASK_LOGS`                | `true`               | Store tasks' executor stdout and stderr under their runs' logs (see Remote tasks in WES task logs and their provenance) |
 | `CONQUEST_SERVICE_INFO_*`           | —                    | GA4GH service-info base fields (see Service info) |
 | `CONQUEST_RECONCILER_INTERVAL`      | `5s`                 | How often reconcilers poll K8s    |
 | `CONQUEST_ASYNC_DISPATCH`           | `true`               | Submit TES tasks in the background |
@@ -1384,6 +1434,10 @@ authenticated.
   logs and their provenance): on by default (`taskProvenance.enabled`);
   remote tasks' provenance records go to their run owners through run
   files only.
+- **Task output** (with federation; see Remote tasks in WES task logs
+  and their provenance): on by default (`taskLogs.enabled`); remote
+  tasks' executor stdout and stderr go to their run owners through run
+  files only.
 - **Routes**: the chart creates no Ingress or HTTPRoute. Route publicly
   only what callers outside the cluster need: `/ga4gh/wes/v1/` for
   workflow submitters and, with remote TES endpoints
@@ -1472,6 +1526,11 @@ endpoint (`tes_uri`) and carry their state, endpoint and provenance in
 were). Runs get `outputs/provenance/` for their remote tasks (see Remote
 tasks in WES task logs and their provenance; `taskProvenance.enabled:
 false` turns the records off). No database migration either.
+After the upgrade to a version with task output, task logs name a task's
+`stdout` and `stderr` only where they were stored (remote tasks that end
+after the upgrade); before, `stdout` named a key nothing wrote
+(`executor-0.log`). Local tasks and tasks that ended before the upgrade
+have neither. `taskLogs.enabled: false` stops storing them.
 
 CI publishes the images of every push to `master`: to Docker Hub
 (`docker.io/anurag1201/*`, `.github/workflows/images.yaml`, this repository

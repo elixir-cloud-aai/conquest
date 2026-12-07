@@ -19,7 +19,8 @@
 //	    run.log                    Overall run log
 //	    tasks/<task-id>/
 //	      attempt-000/
-//	        executor-0.log         Per-executor log (supports retry + multi-executor)
+//	        executor-0.stdout.log  Per-executor output streams (supports retry +
+//	        executor-0.stderr.log  multi-executor; stored for remote tasks)
 //	  outputs/                     Final workflow outputs
 //	  metadata/
 //	    run.json                   Run state snapshot

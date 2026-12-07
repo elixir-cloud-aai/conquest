@@ -433,3 +433,16 @@ func TestChart_RunLogInterval(t *testing.T) {
 		}
 	}
 }
+
+// taskLogs.enabled sets CONQUEST_TASK_LOGS; on by default, off
+// also when given as the string "false".
+func TestChart_TaskLogs(t *testing.T) {
+	if v, ok := serverEnv(t, mustRender(t))["CONQUEST_TASK_LOGS"]; ok && v != "true" {
+		t.Errorf("default CONQUEST_TASK_LOGS = %q, want unset or true", v)
+	}
+	for _, set := range []string{"taskLogs.enabled=false", "string:taskLogs.enabled=false"} {
+		if v := serverEnv(t, mustRender(t, set))["CONQUEST_TASK_LOGS"]; v != "false" {
+			t.Errorf("%s: CONQUEST_TASK_LOGS = %q, want false", set, v)
+		}
+	}
+}
