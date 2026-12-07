@@ -85,6 +85,42 @@ func TestRunLogUploadsStopWithTheContext(t *testing.T) {
 	stop()
 }
 
+// A stalled interval upload is cancelled after its timeout, so the next
+// interval tries again.
+func TestRunLogUploadsTimeOut(t *testing.T) {
+	var calls, timedOut atomic.Int32
+	stop := startRunLogUploadsGrace(context.Background(), time.Millisecond, time.Second, 20*time.Millisecond, func(ctx context.Context) error {
+		calls.Add(1)
+		select {
+		case <-ctx.Done():
+			timedOut.Add(1)
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+			return nil
+		}
+	}, quiet())
+	deadline := time.Now().Add(3 * time.Second)
+	for calls.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	stop()
+	if calls.Load() < 2 || timedOut.Load() < 1 {
+		t.Errorf("%d uploads, %d timed out; want a timeout and another upload", calls.Load(), timedOut.Load())
+	}
+}
+
+func TestRunLogUploadTimeout(t *testing.T) {
+	for interval, want := range map[time.Duration]time.Duration{
+		time.Second:      time.Minute,
+		30 * time.Second: time.Minute,
+		5 * time.Minute:  10 * time.Minute,
+	} {
+		if got := runLogUploadTimeout(interval); got != want {
+			t.Errorf("%s: %s, want %s", interval, got, want)
+		}
+	}
+}
+
 func TestRunLogIntervalFromEnv(t *testing.T) {
 	for value, want := range map[string]time.Duration{
 		"":      runlog.DefaultInterval,
@@ -111,8 +147,9 @@ func TestRunLogUploadsStopLetsAnUploadFinish(t *testing.T) {
 		"past grace":   {grace: 10 * time.Millisecond, upload: 5 * time.Second, wantCancelled: true},
 	} {
 		started := make(chan struct{}, 1)
-		var cancelled atomic.Bool
-		stop := startRunLogUploadsGrace(context.Background(), time.Millisecond, tc.grace, func(ctx context.Context) error {
+		var cancelled, returned atomic.Bool
+		stop := startRunLogUploadsGrace(context.Background(), time.Millisecond, tc.grace, time.Hour, func(ctx context.Context) error {
+			defer returned.Store(true)
 			select {
 			case started <- struct{}{}:
 			default:
@@ -127,6 +164,9 @@ func TestRunLogUploadsStopLetsAnUploadFinish(t *testing.T) {
 		<-started
 		begin := time.Now()
 		stop()
+		if !returned.Load() {
+			t.Errorf("%s: stop returned before the upload did", name)
+		}
 		if cancelled.Load() != tc.wantCancelled || time.Since(begin) > 3*time.Second {
 			t.Errorf("%s: cancelled %v after %s, want cancelled %v", name, cancelled.Load(), time.Since(begin), tc.wantCancelled)
 		}
@@ -244,14 +284,19 @@ func (r *recorder) add(e string) {
 	r.events = append(r.events, e)
 }
 
-func (r *recorder) Put(_ context.Context, _, _ string, rd io.Reader, _ int64) error {
+func (r *recorder) Put(ctx context.Context, _, _ string, rd io.Reader, _ int64) error {
+	if ctx.Err() != nil {
+		r.add("put cancelled")
+		return ctx.Err()
+	}
 	data, _ := io.ReadAll(rd)
 	r.add("put " + string(data))
 	return r.putErr
 }
 
 // The helper runs the engine, uploads the log once more after it and
-// returns the engine's error, whatever the uploads do.
+// returns the engine's error, whatever the uploads do; also when the
+// runner is cancelled (SIGTERM) while the engine runs.
 func TestRunWithRunLogUploads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run.log")
 	if err := os.WriteFile(path, []byte("log"), 0o600); err != nil {
@@ -262,9 +307,11 @@ func TestRunWithRunLogUploads(t *testing.T) {
 	for name, tc := range map[string]struct {
 		clientErr error
 		putErr    error
+		cancel    bool
 		want      string
 	}{
 		"final upload after the engine": {want: "run|put log"},
+		"runner cancelled":              {cancel: true, want: "run|put log"},
 		"upload fails":                  {putErr: errors.New("s3 down"), want: "run|put log"},
 		"no client":                     {clientErr: errors.New("bad endpoint"), want: "run"},
 	} {
@@ -277,10 +324,15 @@ func TestRunWithRunLogUploads(t *testing.T) {
 			}
 			return rec, nil
 		}
-		err := runWithRunLogUploads(context.Background(), target, quiet(), func() error {
+		ctx, cancel := context.WithCancel(context.Background())
+		err := runWithRunLogUploads(ctx, target, quiet(), func() error {
 			rec.add("run")
+			if tc.cancel {
+				cancel()
+			}
 			return engineErr
 		})
+		cancel()
 		newRunLogClient = orig
 		if !errors.Is(err, engineErr) || strings.Join(rec.events, "|") != tc.want {
 			t.Errorf("%s: err %v, events %q; want the engine's error and %q", name, err, rec.events, tc.want)

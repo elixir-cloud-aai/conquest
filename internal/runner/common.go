@@ -86,8 +86,11 @@ func runWithRunLogUploads(ctx context.Context, t runLogTarget, log *slog.Logger,
 	}, log)
 	runErr := run()
 	stop()
-	// Upload the run log regardless of success or failure.
-	if size, err := putRunLog(ctx, client, t.Bucket, t.Key, t.Path); err != nil {
+	// Upload the run log regardless of success or failure, also when the
+	// runner was cancelled (SIGTERM) while the engine ran.
+	finalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalUploadTimeout)
+	defer cancel()
+	if size, err := putRunLog(finalCtx, client, t.Bucket, t.Key, t.Path); err != nil {
 		log.Error("failed to upload run log", "err", err)
 	} else {
 		log.Info("uploaded run log", "run_id", t.RunID, "key", t.Key, "size", size)
@@ -107,20 +110,33 @@ func runLogInterval(log *slog.Logger) time.Duration {
 	return d
 }
 
+// finalUploadTimeout bounds the final run log upload, which runs even
+// after the runner was cancelled; it fits within Kubernetes' default
+// termination grace period of 30s, after the stop grace below.
+const finalUploadTimeout = 15 * time.Second
+
+// runLogUploadTimeout bounds one interval upload, so that a stalled
+// request doesn't hold back the next ones: twice the interval, at least
+// a minute.
+func runLogUploadTimeout(interval time.Duration) time.Duration {
+	return max(2*interval, time.Minute)
+}
+
 // stopGrace is how long stopping waits for an upload in flight before it
 // cancels it, so that a cancelled multipart upload is rarely left behind.
-const stopGrace = 10 * time.Second
+const stopGrace = 5 * time.Second
 
 // startRunLogUploads calls upload every interval (off if interval <= 0)
 // until ctx ends or stop is called. stop lets an upload in flight finish
 // (cancelling it after stopGrace) and returns once nothing uploads: an
-// upload after it returns, the final one, is the last. Failures are
-// logged; the next interval tries again.
+// upload after it returns, the final one, is the last. Each upload is
+// cancelled after runLogUploadTimeout. Failures are logged; the next
+// interval tries again.
 func startRunLogUploads(ctx context.Context, interval time.Duration, upload func(context.Context) error, log *slog.Logger) (stop func()) {
-	return startRunLogUploadsGrace(ctx, interval, stopGrace, upload, log)
+	return startRunLogUploadsGrace(ctx, interval, stopGrace, runLogUploadTimeout(interval), upload, log)
 }
 
-func startRunLogUploadsGrace(ctx context.Context, interval, grace time.Duration, upload func(context.Context) error, log *slog.Logger) (stop func()) {
+func startRunLogUploadsGrace(ctx context.Context, interval, grace, timeout time.Duration, upload func(context.Context) error, log *slog.Logger) (stop func()) {
 	if interval <= 0 {
 		return func() {}
 	}
@@ -145,7 +161,10 @@ func startRunLogUploadsGrace(ctx context.Context, interval, grace time.Duration,
 					return
 				default:
 				}
-				if err := upload(ctx); err != nil && ctx.Err() == nil {
+				uctx, ucancel := context.WithTimeout(ctx, timeout)
+				err := upload(uctx)
+				ucancel()
+				if err != nil && ctx.Err() == nil {
 					log.Warn("failed to upload run log so far", "err", err)
 				}
 			}

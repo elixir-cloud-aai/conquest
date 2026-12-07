@@ -821,10 +821,11 @@ needed.
 
 - **Run log while running:** runners upload the run log (`logs/run.log`,
   the engine's stdout and stderr) every 30 s while the engine runs, so
-  `run_log.stdout` serves the log so far, at most one interval behind, and
-  once more when the engine exits; that last upload is authoritative (an
-  interval upload still in flight may finish first, for up to 10 s, then
-  it is cancelled). Before the first upload, the route answers `404`.
+  `run_log.stdout` serves the log so far, about one interval behind while
+  the uploads succeed, and once more when the engine exits, also when the
+  runner is stopped; that last upload is authoritative (an interval upload
+  still in flight may finish first, for up to 5 s, then it is cancelled;
+  the last upload itself gives up after 15 s). Before the first upload, the route answers `404`.
   The interval is `CONQUEST_RUN_LOG_INTERVAL` (chart
   `runLog.interval`, a Go duration of at least `1s` such as `10s`;
   `0`: only at the end): each upload sends the whole log so far. The
@@ -835,7 +836,11 @@ needed.
   another value. The uploads don't depend on run files: without them,
   `run_log.stdout` is the log's `s3://` URI, which grows the same way. A
   failed interval upload is logged by the runner and tried again at the
-  next interval.
+  next interval; one that takes longer than twice the interval (at least
+  a minute) is cancelled, and until a later one succeeds the log served
+  stays older. In a bucket with versioning, each upload leaves a version
+  of the whole log behind: expire noncurrent versions with a lifecycle
+  rule.
 - **Who:** the route sits with the WES API: the same authentication (no or
   an invalid token: `401`), ownership (another caller's run: `404`, see Run
   owners) and CORS as the run.
