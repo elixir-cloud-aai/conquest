@@ -357,6 +357,18 @@ func TestChart_RunFilesURLExpiry(t *testing.T) {
 	}
 }
 
+// runFiles.inlineMaxBytes sets CONQUEST_RUN_FILES_INLINE_MAX_BYTES; unset by
+// default.
+func TestChart_RunFilesInlineMaxBytes(t *testing.T) {
+	if v, ok := serverEnv(t, mustRender(t))["CONQUEST_RUN_FILES_INLINE_MAX_BYTES"]; ok {
+		t.Errorf("default CONQUEST_RUN_FILES_INLINE_MAX_BYTES = %q, want unset", v)
+	}
+	env := serverEnv(t, mustRender(t, "runFiles.inlineMaxBytes=1048576"))
+	if env["CONQUEST_RUN_FILES_INLINE_MAX_BYTES"] != "1048576" {
+		t.Errorf("CONQUEST_RUN_FILES_INLINE_MAX_BYTES = %q, want 1048576", env["CONQUEST_RUN_FILES_INLINE_MAX_BYTES"])
+	}
+}
+
 // runFiles.enabled given as the string "false" (e.g. --set-string) turns run
 // files off too.
 func TestChart_RunFilesOffAsString(t *testing.T) {

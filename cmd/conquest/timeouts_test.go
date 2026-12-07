@@ -5,7 +5,16 @@ import (
 	"time"
 
 	"github.com/anuragxxd/conquest/internal/runbucket"
+	"github.com/anuragxxd/conquest/internal/runfiles"
 )
+
+// A stalled object store answers 502 before the write timeout cuts the
+// connection (run files).
+func TestRunFilesStorageTimeoutFitsTheWriteTimeout(t *testing.T) {
+	if runfiles.DefaultStorageTimeout > serverWriteTimeout-5*time.Second {
+		t.Fatalf("runfiles.DefaultStorageTimeout %s must leave 5s of the write timeout %s", runfiles.DefaultStorageTimeout, serverWriteTimeout)
+	}
+}
 
 // A run submission answers before the server's write deadline, and an obc
 // claim gets all of its bind timeout within the submission.

@@ -62,8 +62,10 @@ type bucketObjects struct {
 	objstore.Client
 	bucket  string
 	keys    map[string]bool
-	presign []string     // presigned "METHOD bucket/key expiry"
-	params  []url.Values // the response overrides of each presigned URL
+	presign []string          // presigned "METHOD bucket/key expiry"
+	params  []url.Values      // the response overrides of each presigned URL
+	content map[string][]byte // the keys' bytes (inline mode); none: empty
+	reads   []string          // inline reads "key offset length etag"
 }
 
 func (b *bucketObjects) Exists(_ context.Context, bucket, key string) (bool, error) {

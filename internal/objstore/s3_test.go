@@ -3,6 +3,7 @@ package objstore
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,8 +23,13 @@ type fakeS3 struct {
 	listFails bool
 	failKey   string // DeleteObjects reports an error for this key
 	deleted   []string
-	maxKeys   []string // max-keys of each list request
+	maxKeys   []string          // max-keys of each list request
+	objects   map[string]string // bucket bkt's objects (Stat, GetRange)
+	gets      []string          // "Range If-Match" of each object GET
 }
+
+// objectETag is the ETag of every object of fakeS3.
+const objectETag = "abc123"
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
@@ -67,6 +73,35 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		b.WriteString(`</DeleteResult>`)
 		fmt.Fprint(w, b.String())
+	case r.Method == http.MethodHead || r.Method == http.MethodGet:
+		data, ok := f.objects[strings.TrimPrefix(r.URL.Path, "/bkt/")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			if r.Method == http.MethodGet {
+				fmt.Fprint(w, `<Error><Code>NoSuchKey</Code><Message>no</Message></Error>`)
+			}
+			return
+		}
+		w.Header().Set("ETag", `"`+objectETag+`"`)
+		w.Header().Set("Last-Modified", "Mon, 07 Dec 2026 10:00:00 GMT")
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+			return
+		}
+		f.gets = append(f.gets, r.Header.Get("Range")+" "+r.Header.Get("If-Match"))
+		if m := r.Header.Get("If-Match"); m != "" && m != `"`+objectETag+`"` {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			fmt.Fprint(w, `<Error><Code>PreconditionFailed</Code><Message>changed</Message></Error>`)
+			return
+		}
+		var first, last int
+		if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &first, &last); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, len(data)))
+		w.WriteHeader(http.StatusPartialContent)
+		fmt.Fprint(w, data[first:last+1])
 	default:
 		w.WriteHeader(http.StatusNotImplemented)
 	}
@@ -198,5 +233,53 @@ func TestPresignGet_SignsResponseOverrides(t *testing.T) {
 			t.Error("the overrides don't change the signature: they aren't signed")
 		}
 		break
+	}
+}
+
+// Stat gives an object's size and ETag; a missing object is
+// ErrObjectNotFound.
+func TestStat(t *testing.T) {
+	f := &fakeS3{objects: map[string]string{"runs/r/logs/run.log": "0123456789"}}
+	c := fakeClient(t, f)
+	info, err := c.Stat(context.Background(), "bkt", "runs/r/logs/run.log")
+	if err != nil || info.Size != 10 || info.ETag != objectETag {
+		t.Fatalf("Stat: %+v, %v; want 10 bytes, ETag %s", info, err, objectETag)
+	}
+	if _, err := c.Stat(context.Background(), "bkt", "runs/r/logs/missing.log"); !errors.Is(err, ErrObjectNotFound) {
+		t.Fatalf("missing: %v, want ErrObjectNotFound", err)
+	}
+}
+
+// GetRange asks for exactly the bytes, and only of the version with the
+// ETag; a changed object fails.
+func TestGetRange(t *testing.T) {
+	f := &fakeS3{objects: map[string]string{"runs/r/logs/run.log": "0123456789"}}
+	c := fakeClient(t, f)
+	read := func(offset, length int64, etag string) (string, error) {
+		rc, err := c.GetRange(context.Background(), "bkt", "runs/r/logs/run.log", offset, length, etag)
+		if err != nil {
+			return "", err
+		}
+		defer rc.Close()
+		b, err := io.ReadAll(rc)
+		return string(b), err
+	}
+	if got, err := read(0, 1, objectETag); err != nil || got != "0" {
+		t.Fatalf("first byte: %q, %v", got, err)
+	}
+	if got, err := read(6, 4, ""); err != nil || got != "6789" {
+		t.Fatalf("tail: %q, %v", got, err)
+	}
+	if _, err := read(2, 3, "other"); err == nil {
+		t.Fatal("changed object: no error")
+	}
+	want := []string{`bytes=0-0 "` + objectETag + `"`, "bytes=6-9 ", `bytes=2-4 "other"`}
+	if strings.Join(f.gets, "|") != strings.Join(want, "|") {
+		t.Errorf("GETs %q, want %q", f.gets, want)
+	}
+	for _, bad := range [][2]int64{{-1, 1}, {0, 0}, {0, -1}} {
+		if _, err := c.GetRange(context.Background(), "bkt", "k", bad[0], bad[1], ""); err == nil {
+			t.Errorf("offset %d length %d: no error", bad[0], bad[1])
+		}
 	}
 }

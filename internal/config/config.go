@@ -19,6 +19,11 @@ import (
 // runfiles.MaxExpiry (tested in cmd/conquest).
 const MaxRunFilesURLExpiry = time.Hour
 
+// MaxRunFilesInlineMaxBytes caps CONQUEST_RUN_FILES_INLINE_MAX_BYTES (16
+// MiB): the server holds each inline answer in memory. It equals
+// runfiles.MaxInlineMaxBytes (tested in cmd/conquest).
+const MaxRunFilesInlineMaxBytes int64 = 16 << 20
+
 type Config struct {
 	HTTPAddr                      string
 	PostgresDSN                   string
@@ -135,6 +140,11 @@ type Config struct {
 	// (CONQUEST_RUN_FILES_URL_EXPIRY, at most MaxRunFilesURLExpiry); zero:
 	// the run files default (5m).
 	RunFilesURLExpiry time.Duration
+	// RunFilesInlineMaxBytes caps the run files' inline answers
+	// (CONQUEST_RUN_FILES_INLINE_MAX_BYTES, at most
+	// MaxRunFilesInlineMaxBytes; 413 above it); zero: the run files default
+	// (2 MiB).
+	RunFilesInlineMaxBytes int64
 	// StorageGatewaySecret signs gateway URLs (at least 32 bytes).
 	StorageGatewaySecret string
 	// S3PublicEndpoint is the S3 endpoint as remote endpoints reach it, used
@@ -399,6 +409,13 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("CONQUEST_RUN_FILES_URL_EXPIRY must be a duration above 0 and at most %s, such as 5m, got %q", MaxRunFilesURLExpiry, v)
 		}
 		c.RunFilesURLExpiry = d
+	}
+	if v := strings.TrimSpace(os.Getenv("CONQUEST_RUN_FILES_INLINE_MAX_BYTES")); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 || n > MaxRunFilesInlineMaxBytes {
+			return nil, fmt.Errorf("CONQUEST_RUN_FILES_INLINE_MAX_BYTES must be a number of bytes above 0 and at most %d, such as 2097152, got %q", MaxRunFilesInlineMaxBytes, v)
+		}
+		c.RunFilesInlineMaxBytes = n
 	}
 
 	if c.RunnerSecret != "" && len(c.RunnerSecret) < runnerauth.MinSecretBytes {
