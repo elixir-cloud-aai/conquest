@@ -778,8 +778,11 @@ web portals whose pages call the public WES and TES APIs directly (package
 `Access-Control-Allow-Origin` (the caller's origin, with `Vary: Origin`),
 and preflight requests (`OPTIONS` with `Access-Control-Request-Method`)
 get `204` with methods `GET, POST, OPTIONS` and headers
-`Authorization, Content-Type`, answered before authentication, since
-browsers send them without the token. A wildcard (`*`) is refused at
+`Authorization, Content-Type, Range`, answered before authentication, since
+browsers send them without the token. Other responses to those origins
+expose `Content-Disposition` and `Content-Range` to scripts
+(`Access-Control-Expose-Headers`; `Content-Length` and `Content-Type` are
+readable anyway), for the inline mode of Run files. A wildcard (`*`) is refused at
 startup, credentials (cookies) are never allowed, and the runner callback
 API and the storage gateway get no CORS headers. CORS only tells browsers
 which pages may read the answers; it grants no access. With authentication
@@ -873,6 +876,41 @@ needed.
   answers carry `Vary: Accept`. A page on another origin reaches the route
   only if its origin is allowed (`CONQUEST_CORS_ALLOWED_ORIGINS`, see
   CORS), as for any WES call with a token.
+- **Inline mode, for small files in browser clients:** a page's `fetch()`
+  can't read the presigned URLs where the object store sends no CORS
+  headers (generic-issues#206). With the query parameter `inline=1` (or
+  `inline=true`; `0` and `false` mean the modes above, any other value or
+  a repeated parameter is `400`), e.g.
+  `GET .../files/logs/run.log?inline=1` with the owner's token, the route
+  makes the same checks (`401`, `404` as above) and the server reads the
+  object itself, with the run's credentials, and answers with its bytes;
+  `inline` wins over `Accept`. Answers:
+  - `200` with the whole object, or `206` with one byte range when the
+    request has `Range: bytes=<first>-<last>`, `bytes=<first>-` or
+    `bytes=-<n>` (the last `n` bytes, e.g. a log's tail), with
+    `Content-Range: bytes <first>-<last>/<size>`. Several ranges, other
+    units, malformed ranges or an `If-Range` header get the whole object
+    (`200`), as RFC 9110 allows; a range past the end of the object is
+    `416` with `Content-Range: bytes */<size>`.
+  - `413` when the answer would hold more than
+    `CONQUEST_RUN_FILES_INLINE_MAX_BYTES` bytes (chart
+    `runFiles.inlineMaxBytes`; default `2097152`, 2 MiB; at most
+    `16777216`, 16 MiB, as the server holds each answer in memory): ask for
+    a range within the cap, or download the file by its presigned URL.
+  - Headers: `Content-Type: application/octet-stream`,
+    `X-Content-Type-Options: nosniff`,
+    `Content-Security-Policy: sandbox; default-src 'none'`,
+    `Content-Disposition` as for the presigned downloads above,
+    `Cache-Control: no-store`, `Accept-Ranges: bytes` and
+    `Content-Length`. So a browser never renders the bytes as a page on
+    Conquest's origin; a script that wants to show HTML or SVG output must
+    sandbox it itself (e.g. an `iframe` with `sandbox` and `srcdoc`).
+  - The server reads the bytes in full before it answers, and reads only
+    the version it checked (the object's ETag): a store error, a timeout
+    (30 s) or an object that changed meanwhile is `502`, with no bytes of
+    the object. `413`, `416` and `502` carry a WES error body.
+  - A page on another origin may send `Range` and read `Content-Range` and
+    `Content-Disposition` (see CORS).
 
 **Run outputs** (`outputs` of `GET /runs/{run_id}`; its shape depends on
 the engine, and only string values that name run objects become URLs):
@@ -896,10 +934,10 @@ the engine, and only string values that name run objects become URLs):
     run's data, the list can shrink between requests.
 
 The route answers `GET` only (`HEAD`: `405`), as the presigned URLs are
-signed for `GET`. When the object store fails (checking the object or
-presigning its URL) or doesn't answer within 30 s, it answers `502`, as
-the storage gateway does: the fault is upstream of Conquest, and no
-redirect is sent.
+signed for `GET`. When the object store fails (checking or reading the
+object, or presigning its URL) or doesn't answer within 30 s, it answers
+`502`, as the storage gateway does: the fault is upstream of Conquest, and
+no redirect (or object bytes) is sent.
 
 `CONQUEST_RUN_FILES=false` turns the route off, and responses name logs
 and outputs by `s3://` URIs as before.
@@ -1264,6 +1302,7 @@ No config files.
 | `CONQUEST_RUN_FILES`                | `true`               | Serve run logs and outputs (see Run files) |
 | `CONQUEST_PUBLIC_URL`               | storage gateway URL  | Base URL of run file URLs (see Run files) |
 | `CONQUEST_RUN_FILES_URL_EXPIRY`     | `5m`                 | Validity of presigned run file URLs, at most `1h` (see Run files) |
+| `CONQUEST_RUN_FILES_INLINE_MAX_BYTES` | `2097152` (2 MiB)  | Largest run file or byte range served inline, at most `16777216` (see Run files) |
 | `CONQUEST_TASK_PROVENANCE`          | `true`               | Store remote tasks' provenance under their runs' outputs (see Remote tasks in WES task logs and their provenance) |
 | `CONQUEST_SERVICE_INFO_*`           | —                    | GA4GH service-info base fields (see Service info) |
 | `CONQUEST_RECONCILER_INTERVAL`      | `5s`                 | How often reconcilers poll K8s    |

@@ -434,6 +434,30 @@ func TestLoad_RunFilesExpiry(t *testing.T) {
 	}
 }
 
+func TestLoad_RunFilesInlineMaxBytes(t *testing.T) {
+	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+	t.Setenv("CONQUEST_RUN_FILES_INLINE_MAX_BYTES", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RunFilesInlineMaxBytes != 0 {
+		t.Fatalf("default cap %d, want 0 (the package default)", cfg.RunFilesInlineMaxBytes)
+	}
+	for v, want := range map[string]int64{"1048576": 1 << 20, " 16777216 ": MaxRunFilesInlineMaxBytes} {
+		t.Setenv("CONQUEST_RUN_FILES_INLINE_MAX_BYTES", v)
+		if cfg, err = Load(); err != nil || cfg.RunFilesInlineMaxBytes != want {
+			t.Errorf("%q: cap %d, err %v; want %d", v, cfg.RunFilesInlineMaxBytes, err, want)
+		}
+	}
+	for _, bad := range []string{"2MiB", "0", "-1", "16777217", "1e6"} {
+		t.Setenv("CONQUEST_RUN_FILES_INLINE_MAX_BYTES", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_RUN_FILES_INLINE_MAX_BYTES") {
+			t.Errorf("%q: err %v, want one naming CONQUEST_RUN_FILES_INLINE_MAX_BYTES", bad, err)
+		}
+	}
+}
+
 func TestLoad_TaskProvenance(t *testing.T) {
 	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
 	t.Setenv("CONQUEST_TASK_PROVENANCE", "")

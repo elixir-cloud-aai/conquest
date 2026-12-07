@@ -72,6 +72,51 @@ func (c *S3Client) Exists(ctx context.Context, bucket, key string) (bool, error)
 	return true, nil
 }
 
+// ObjectInfo describes a stored object.
+type ObjectInfo struct {
+	// Size is the object's length in bytes.
+	Size int64
+	// ETag is the store's entity tag of the object, without quotes.
+	ETag string
+}
+
+// ErrObjectNotFound is wrapped by the errors of Stat for objects that don't
+// exist.
+var ErrObjectNotFound = errors.New("object not found")
+
+// Stat returns the size and ETag of an object; for an object that doesn't
+// exist, an error wrapping ErrObjectNotFound.
+func (c *S3Client) Stat(ctx context.Context, bucket, key string) (ObjectInfo, error) {
+	info, err := c.mc.StatObject(ctx, bucket, key, minio.StatObjectOptions{})
+	if err != nil {
+		if minio.ToErrorResponse(err).Code == "NoSuchKey" {
+			return ObjectInfo{}, fmt.Errorf("stat %s: %w", key, ErrObjectNotFound)
+		}
+		return ObjectInfo{}, err
+	}
+	return ObjectInfo{Size: info.Size, ETag: info.ETag}, nil
+}
+
+// GetRange reads length bytes (above 0) of an object from offset, and only
+// while the object's ETag is etag, if etag is not empty: a changed object
+// fails the read instead of mixing two versions. Errors may also come from
+// the reader's Read. Caller must close the reader.
+func (c *S3Client) GetRange(ctx context.Context, bucket, key string, offset, length int64, etag string) (io.ReadCloser, error) {
+	if offset < 0 || length <= 0 {
+		return nil, fmt.Errorf("get range %s: offset %d, length %d: want offset >= 0, length > 0", key, offset, length)
+	}
+	opts := minio.GetObjectOptions{}
+	if err := opts.SetRange(offset, offset+length-1); err != nil {
+		return nil, err
+	}
+	if etag != "" {
+		if err := opts.SetMatchETag(etag); err != nil {
+			return nil, err
+		}
+	}
+	return c.mc.GetObject(ctx, bucket, key, opts)
+}
+
 func (c *S3Client) ListPrefix(ctx context.Context, bucket, prefix string) ([]string, error) {
 	var keys []string
 	for obj := range c.mc.ListObjects(ctx, bucket, minio.ListObjectsOptions{

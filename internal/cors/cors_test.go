@@ -55,7 +55,7 @@ func TestPreflightIsAnsweredBeforeAuth(t *testing.T) {
 	h := w.Header()
 	if h.Get("Access-Control-Allow-Origin") != "https://portal.example.org" ||
 		h.Get("Access-Control-Allow-Methods") != "GET, POST, OPTIONS" ||
-		h.Get("Access-Control-Allow-Headers") != "Authorization, Content-Type" ||
+		h.Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, Range" ||
 		h.Get("Access-Control-Allow-Credentials") != "" {
 		t.Fatalf("headers %v", h)
 	}
@@ -77,6 +77,11 @@ func TestActualRequestGetsAllowOrigin(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(w.Header().Values("Vary"), ","), "Origin") {
 		t.Fatalf("no Vary: Origin: %v", w.Header())
+	}
+	// scripts may read the run files' inline headers (Content-Length is
+	// safelisted)
+	if got := w.Header().Get("Access-Control-Expose-Headers"); got != "Content-Disposition, Content-Range" {
+		t.Fatalf("Access-Control-Expose-Headers %q", got)
 	}
 }
 
@@ -102,7 +107,7 @@ func TestOtherRequestsPassUnchanged(t *testing.T) {
 	}
 	for _, c := range cases {
 		w, reached := serve(c.origins, c.method, c.path, c.header)
-		if !reached || w.Header().Get("Access-Control-Allow-Origin") != "" {
+		if !reached || w.Header().Get("Access-Control-Allow-Origin") != "" || w.Header().Get("Access-Control-Expose-Headers") != "" {
 			t.Errorf("%s: reached %v, headers %v", c.name, reached, w.Header())
 		}
 	}

@@ -15,11 +15,15 @@ import (
 	"strings"
 )
 
-// Methods and headers a front end may use.
+// Methods and headers a front end may use, and the response headers
+// beyond the CORS-safelisted ones its scripts may read (those of the run
+// files' inline answers: Range in, Content-Range and Content-Disposition
+// out).
 const (
-	allowMethods = "GET, POST, OPTIONS"
-	allowHeaders = "Authorization, Content-Type"
-	maxAge       = "600"
+	allowMethods  = "GET, POST, OPTIONS"
+	allowHeaders  = "Authorization, Content-Type, Range"
+	exposeHeaders = "Content-Disposition, Content-Range"
+	maxAge        = "600"
 )
 
 // ParseOrigins parses a comma-separated list of exact origins
@@ -82,6 +86,7 @@ func Middleware(origins, pathPrefixes []string) func(http.Handler) http.Handler 
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
+			w.Header().Set("Access-Control-Expose-Headers", exposeHeaders)
 			next.ServeHTTP(w, r)
 		})
 	}

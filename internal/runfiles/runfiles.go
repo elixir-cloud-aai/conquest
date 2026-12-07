@@ -5,7 +5,9 @@
 // redirect (302) to a URL presigned for exactly that object, in the run's
 // own bucket and with the run's credentials; with Accept: application/json
 // it answers 200 with that URL and its expiry as JSON instead, for browser
-// clients. Either URL makes the object store send the object as a download
+// clients. With ?inline=1 (InlineParam) it answers with the object's bytes
+// itself, or one byte range of them, up to a cap (inline.go), for browser
+// clients that can't read the store (no CORS there). Either URL makes the object store send the object as a download
 // (Content-Disposition: attachment, Content-Type: application/octet-stream),
 // so that no output, e.g. HTML or SVG a workflow wrote, is rendered on the
 // store's origin (generic-issues#202). key is relative to the run's
@@ -101,6 +103,9 @@ type Config struct {
 	// StorageTimeout bounds the object store calls of one request; zero:
 	// DefaultStorageTimeout.
 	StorageTimeout time.Duration
+	// InlineMaxBytes caps the bytes of one inline answer (413 above it);
+	// zero: DefaultInlineMaxBytes, at most MaxInlineMaxBytes.
+	InlineMaxBytes int64
 }
 
 // Server serves runs' files.
@@ -134,6 +139,12 @@ func New(cfg Config, runs Runs, objects Objects, log *slog.Logger) (*Server, err
 	if cfg.StorageTimeout <= 0 {
 		cfg.StorageTimeout = DefaultStorageTimeout
 	}
+	if cfg.InlineMaxBytes < 0 || cfg.InlineMaxBytes > MaxInlineMaxBytes {
+		return nil, fmt.Errorf("run files: inline cap %d not in 0..%d bytes", cfg.InlineMaxBytes, MaxInlineMaxBytes)
+	}
+	if cfg.InlineMaxBytes == 0 {
+		cfg.InlineMaxBytes = DefaultInlineMaxBytes
+	}
 	if log == nil {
 		log = slog.Default()
 	}
@@ -143,11 +154,19 @@ func New(cfg Config, runs Runs, objects Objects, log *slog.Logger) (*Server, err
 // Expiry is how long the presigned URLs the Server redirects to are valid.
 func (s *Server) Expiry() time.Duration { return s.cfg.Expiry }
 
+// InlineMaxBytes is the cap of the inline answers.
+func (s *Server) InlineMaxBytes() int64 { return s.cfg.InlineMaxBytes }
+
 // ServeHTTP answers GET RoutePattern.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	runID, rel, ok := parsePath(r.URL.EscapedPath())
 	if !ok || !served(rel) {
 		notFound(w)
+		return
+	}
+	inline, bad := inlineMode(r)
+	if bad {
+		writeError(w, http.StatusBadRequest, "inline must be 1, true, 0 or false, once")
 		return
 	}
 	// the answer depends on Accept (redirect or JSON)
@@ -181,6 +200,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.log.Error("run files: run storage", "run_id", runID, "err", err)
 		writeError(w, http.StatusBadGateway, "run storage unavailable")
+		return
+	}
+	if inline {
+		s.serveInline(ctx, w, r, client, bucket, key, runID, rel)
 		return
 	}
 	exists, err := client.Exists(ctx, bucket, key)
