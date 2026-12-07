@@ -141,7 +141,12 @@ func RunWDL(ctx context.Context, cfg WDLConfig, log *slog.Logger) error {
 	}
 
 	log.Info("executing miniwdl", "cmd", "miniwdl "+strings.Join(cmdArgs, " "))
+	// the log so far, while the engine runs; the upload below is final
+	stopUploads := startRunLogUploads(ctx, runLogInterval(log), func(ctx context.Context) error {
+		return uploadRunLogSoFar(ctx, cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region, cfg.RunLogKey, logFilePath)
+	}, log)
 	runErr := cmd.Run()
+	stopUploads()
 
 	// Always attempt to upload the run log, even on failure.
 	uploadErr := uploadRunLog(ctx, cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region, cfg.RunID, cfg.RunLogKey, logFilePath, log)

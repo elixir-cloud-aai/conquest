@@ -126,7 +126,12 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 
 	log.Info("executing nextflow", "cmd", "nextflow "+strings.Join(gen.CLIArgs, " "))
 
+	// the log so far, while the engine runs; the upload below is final
+	stopUploads := startRunLogUploads(ctx, runLogInterval(log), func(ctx context.Context) error {
+		return uploadRunLogSoFar(ctx, cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region, cfg.RunLogKey, workspaceDir+"/run.log")
+	}, log)
 	nfErr := nfCmd.Run()
+	stopUploads()
 
 	// Upload the run log to S3 regardless of success/failure.
 	uploadErr := uploadRunLog(ctx, cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region, cfg.RunID, cfg.RunLogKey, workspaceDir+"/run.log", log)
