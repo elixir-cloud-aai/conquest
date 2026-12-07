@@ -138,6 +138,13 @@ func startRunLogUploadsGrace(ctx context.Context, interval, grace time.Duration,
 			case <-stopping:
 				return
 			case <-ticker.C:
+				// select picks at random when stop and a tick come together:
+				// never start an upload after stop
+				select {
+				case <-stopping:
+					return
+				default:
+				}
 				if err := upload(ctx); err != nil && ctx.Err() == nil {
 					log.Warn("failed to upload run log so far", "err", err)
 				}
