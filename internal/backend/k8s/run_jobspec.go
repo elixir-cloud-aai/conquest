@@ -61,6 +61,10 @@ func buildRunnerJobSpec(
 		envVars = append(envVars, corev1.EnvVar{Name: runnerauth.EnvToken, Value: cfg.RunnerToken(run.RunID)})
 	}
 
+	if cfg.RunLogInterval != "" {
+		envVars = append(envVars, corev1.EnvVar{Name: "CONQUEST_RUN_LOG_INTERVAL", Value: cfg.RunLogInterval})
+	}
+
 	// Inject workspace capability flag for PVC modes (Phase 1b).
 	if wsEnv := ws.RunnerEnv(); len(wsEnv) > 0 {
 		envVars = append(envVars, wsEnv...)

@@ -324,6 +324,13 @@ runFiles:
 taskProvenance:
   enabled: true
 
+# Run log: runners upload the run log (logs/run.log) at this interval while
+# the workflow engine runs, so that run_log.stdout serves the log so far,
+# and once more at the end (CONQUEST_RUN_LOG_INTERVAL), a Go duration; "0":
+# only at the end. Empty: 30s.
+runLog:
+  uploadInterval: ""
+
 # CORS: exact origins of browser front ends (e.g. a portal) that may call
 # the public WES and TES APIs with a bearer token; preflight requests are
 # answered without a token. Never "*". Empty (default): no CORS headers.

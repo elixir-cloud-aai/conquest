@@ -130,6 +130,10 @@ type Config struct {
 	// (CONQUEST_RUN_FILES_URL_EXPIRY, at most MaxRunFilesURLExpiry); zero:
 	// the run files default (5m).
 	RunFilesURLExpiry time.Duration
+	// RunLogInterval is how often runners upload the run log while the
+	// workflow engine runs (CONQUEST_RUN_LOG_INTERVAL, default 30s; 0: only
+	// once at the end), passed on to runner Jobs.
+	RunLogInterval time.Duration
 	// StorageGatewaySecret signs gateway URLs (at least 32 bytes).
 	StorageGatewaySecret string
 	// S3PublicEndpoint is the S3 endpoint as remote endpoints reach it, used
@@ -389,6 +393,15 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("CONQUEST_RUN_FILES_URL_EXPIRY must be a duration above 0 and at most %s, such as 5m, got %q", MaxRunFilesURLExpiry, v)
 		}
 		c.RunFilesURLExpiry = d
+	}
+
+	c.RunLogInterval = 30 * time.Second
+	if v := strings.TrimSpace(os.Getenv("CONQUEST_RUN_LOG_INTERVAL")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 {
+			return nil, fmt.Errorf("CONQUEST_RUN_LOG_INTERVAL must be a duration such as 30s (0: only at the end), got %q", v)
+		}
+		c.RunLogInterval = d
 	}
 
 	if c.RunnerSecret != "" && len(c.RunnerSecret) < runnerauth.MinSecretBytes {

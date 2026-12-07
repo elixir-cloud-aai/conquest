@@ -416,3 +416,14 @@ func TestChart_TaskProvenance(t *testing.T) {
 		}
 	}
 }
+
+// runLog.uploadInterval sets CONQUEST_RUN_LOG_INTERVAL; unset by default
+// (the server's default, 30s).
+func TestChart_RunLogInterval(t *testing.T) {
+	if v, ok := serverEnv(t, mustRender(t))["CONQUEST_RUN_LOG_INTERVAL"]; ok {
+		t.Errorf("default CONQUEST_RUN_LOG_INTERVAL = %q, want unset", v)
+	}
+	if v := serverEnv(t, mustRender(t, "runLog.uploadInterval=10s"))["CONQUEST_RUN_LOG_INTERVAL"]; v != "10s" {
+		t.Errorf("CONQUEST_RUN_LOG_INTERVAL = %q, want 10s", v)
+	}
+}
