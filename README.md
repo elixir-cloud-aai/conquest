@@ -1178,8 +1178,11 @@ serve as well.
 - **WDL tasks:** the miniwdl plugin writes each stream of the task's
   command to its file, which WDL's `stdout()` and `stderr()` read, and to
   the executor's own stream (with `tee`), so endpoints report them too.
-  The command's exit status is kept. Task images need `bash` (as before)
-  and `tee` (coreutils or BusyBox). A very chatty task can now exceed the
+  The command's exit status is kept; a task whose command succeeded fails
+  if a stream file can't be written in full. Task images need `bash` (as
+  before) and `tee` (coreutils or BusyBox). A background process that a
+  task command leaves running with its output not redirected now keeps
+  the task running until it ends (`daemon >/dev/null 2>&1 &` avoids that). A very chatty task can now exceed the
   4 MiB Conquest reads of a `FULL` view (see above): its output is then
   not stored, while `stdout()` and `stderr()` still work.
 - **No output, no harm:** a stream the endpoint leaves empty is neither

@@ -119,3 +119,35 @@ def test_s3_task_reports_its_streams(tmp_path, monkeypatch):
     assert result.stderr == "to-err\n"
     assert (root / "streams" / "stdout.txt").read_text() == "to-out\nno newline"
     assert (root / "streams" / "stderr.txt").read_text() == "to-err\n"
+
+
+@pytest.mark.parametrize("shell", ["bash", "sh"])
+@pytest.mark.parametrize("broken", ["out", "err"])
+def test_tee_streams_fails_when_a_stream_file_is_not_written(tmp_path, shell, broken):
+    # stdout() and stderr() must not read a short file from a task that
+    # "succeeded"; /dev/full refuses every write, like a full disk
+    paths = {"out": str(tmp_path / "o"), "err": str(tmp_path / "e"), broken: "/dev/full"}
+    script = plugin._tee_streams("echo a; echo b >&2", paths["out"], paths["err"])
+
+    assert run(script, shell=shell).returncode == 1
+
+
+def test_tee_streams_keeps_a_failing_command_status_when_tee_fails(tmp_path):
+    script = plugin._tee_streams("echo a; sh -c 'exit 3'", "/dev/full", str(tmp_path / "e"))
+
+    assert run(script).returncode == 3
+
+
+def test_tee_streams_waits_for_background_output(tmp_path):
+    # a background process that keeps the command's streams keeps the code
+    # running (the price of complete stream files); one that redirects its
+    # output doesn't
+    out = tmp_path / "o"
+    script = plugin._tee_streams(
+        "(sleep 1; echo late) & (sleep 30 >/dev/null 2>&1 &); echo now", str(out), str(tmp_path / "e")
+    )
+
+    result = run(script)
+
+    assert result.returncode == 0
+    assert out.read_text() == "now\nlate\n"

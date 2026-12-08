@@ -586,36 +586,48 @@ def _tee_streams(command: str, stdout_path: str, stderr_path: str) -> str:
     WDL's ``stdout()`` and ``stderr()`` read the task's stream files, and TES
     backends report what the executor itself prints (its FULL view's
     ``stdout`` and ``stderr``). So each stream goes to its file and to the
-    executor's own stream. The code's exit status is the command's.
+    executor's own stream. The code's exit status is the command's, or 1
+    if the command succeeded but a ``tee`` failed (e.g. a stream file that
+    can't be written, a full disk, no ``tee`` in the image), so ``stdout()``
+    never reads a short file from a successful task.
 
     The code is POSIX shell (no process substitution), so it waits for both
     ``tee`` processes, and the files are complete when it ends: a TES
     backend may stop the container or upload the files right after. The
-    command's exit status travels through fd 5 into ``$(...)``; fd 4 is the
-    executor's stdout. The command gets neither, so a background process it
-    leaves holds nothing open but its own streams. Spread out::
+    statuses travel through fd 5 into ``$(...)`` (``c<status>`` for the
+    command, ``t`` for each failed ``tee``); fd 4 is the executor's stdout.
+    The command gets neither. Spread out::
 
-        {                              # fd 4: the executor's stdout
-          _conquest_rc=$(              # captures only what goes to fd 5
+        {                                  # fd 4: the executor's stdout
+          _conquest_s=$(                   # captures only what goes to fd 5
             {
               {
-                { CMD 4>&- 5>&-; echo $? >&5; } | tee OUT >&4 5>&-
-              } 2>&1 | tee ERR >&2 4>&- 5>&-
-            } 5>&1                     # fd 5: into $(...)
+                { ( CMD ) 4>&- 5>&-; echo "c$?" >&5; } |
+                  { tee OUT >&4 5>&- || echo t >&5; }
+              } 2>&1 | { tee ERR >&2 4>&- 5>&- || echo t >&5; }
+            } 5>&1
           )
         } 4>&1
-        (exit "${_conquest_rc:-1}")    # 1 if CMD's status got lost
+        # _conquest_rc: the digits after "c"; 1 if they're missing, or if
+        # they're 0 and a "t" came back
+        (exit "$_conquest_rc")
 
-    Not covered: without ``tee`` in the image the command gets SIGPIPE on
-    its first write and the task fails; if a stream file can't be written,
-    ``tee`` still passes the stream on and the exit status stays the
-    command's, but WDL's ``stdout()`` or ``stderr()`` then fails.
+    Limits: a background process the command leaves holding its stdout or
+    stderr keeps the code running until it ends or closes them, as the
+    ``tee`` processes wait for it (redirect such a process's output, e.g.
+    ``daemon >/dev/null 2>&1 &``). If the executor's own stdout stops being
+    read, the command gets SIGPIPE.
     """
     out, err = _shell_quote(stdout_path), _shell_quote(stderr_path)
     return (
-        "{ _conquest_rc=$( { { { "
-        f"{command} 4>&- 5>&-; echo $? >&5; }} | tee {out} >&4 5>&-; }} 2>&1 "
-        f"| tee {err} >&2 4>&- 5>&-; }} 5>&1 ); }} 4>&1; "
+        "{ _conquest_s=$( { { { (\n"
+        f"{command}\n"
+        ') 4>&- 5>&-; echo "c$?" >&5; } | '
+        f"{{ tee {out} >&4 5>&- || echo t >&5; }}; }} 2>&1 "
+        f"| {{ tee {err} >&2 4>&- 5>&- || echo t >&5; }}; }} 5>&1 ); }} 4>&1; "
+        '_conquest_rc=${_conquest_s#*c}; _conquest_rc=${_conquest_rc%%[!0-9]*}; '
+        'case "$_conquest_s" in *c*) ;; *) _conquest_rc=;; esac; '
+        'case "${_conquest_rc:-1}:$_conquest_s" in 0:*t*) _conquest_rc=1;; esac; '
         '(exit "${_conquest_rc:-1}")'
     )
 
