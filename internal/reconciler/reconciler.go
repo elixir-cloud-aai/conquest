@@ -238,13 +238,17 @@ func (r *Reconciler) reconcileTask(ctx context.Context, task *domain.Task) {
 	}
 
 	// Update backend state blob.
-	if status.PodName != "" || len(status.Details) > 0 {
+	failed := status.FailureReason != "" && status.Phase.IsTerminal() && status.Phase != domain.StateComplete
+	if status.PodName != "" || len(status.Details) > 0 || failed {
 		state := map[string]any{"reason": status.Reason}
 		if status.PodName != "" {
 			state["pod_name"] = status.PodName
 		}
 		for k, v := range status.Details {
 			state[k] = v
+		}
+		if failed {
+			state[backend.DetailFailureReason] = status.FailureReason
 		}
 		bs, _ := json.Marshal(state)
 		if err := r.tasks.SetBackendState(ctx, task.TaskID, bs); err != nil {
