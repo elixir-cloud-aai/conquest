@@ -589,8 +589,8 @@ def _tee_streams(command: str, stdout_path: str, stderr_path: str) -> str:
     executor's own stream. The code's exit status is the command's, or 1
     if the command succeeded but a ``tee`` failed (e.g. a stream file that
     can't be written, a full disk), so ``stdout()`` never reads a short
-    file from a successful task. Without ``tee`` in the image the command
-    fails on its first write (SIGPIPE).
+    file from a successful task. Without ``tee`` in the image the code
+    fails too: 1, or the SIGPIPE status if the command writes.
 
     The code is POSIX shell (no process substitution), so it waits for both
     ``tee`` processes, and the files are complete when it ends: a TES
