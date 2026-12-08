@@ -1143,10 +1143,40 @@ field for a task's state or endpoint, so they go into `system_logs`:
   `<endpoint url>/tasks/<remote task ID>` (the configured `url`, without
   query or fragment; credentials are never in it). It says where the task
   ran; the run's owner can't read it there, as Conquest owns the task at
-  the endpoint. Local tasks keep Conquest's own TES path.
+  the endpoint. Local tasks keep Conquest's own TES path. A task that no
+  backend took (its submission failed, or it waits for one) and a task at
+  an endpoint that is no longer configured have no `tes_uri`.
 - `system_logs`: `state: <TES state>`, `endpoint: <name>` (`local` for the
-  local backend), `remote task: <ID>`, the provenance line below, and
+  local backend, `none` while no backend has taken the task),
+  `remote task: <ID>`, `reason: <reason>` and `endpoint log: <line>` (see
+  Why a task failed below), the provenance line below, and
   `executor logs not stored: <reason>` (see Task output below).
+
+**Why a task failed:** a task that ends in `SYSTEM_ERROR` or
+`EXECUTOR_ERROR` can say why in its `system_logs`:
+
+- `reason: <reason>`: why Conquest ended the task, where it knows more
+  than the state. A submission that failed says
+  `reason: submission failed: endpoint <name> outcome unknown: HTTP <status>`
+  (or `refused`, or `no response`), and after retries
+  `reason: submission failed after <n> attempts: no backend accepted the
+  task: endpoint <name> refused: HTTP <status>; …`. A routing rule that
+  leaves no backend, a remote task that its endpoint no longer knows, an
+  endpoint that stayed unreachable for `stale_after` and an endpoint that
+  is no longer configured say so too. The reason names endpoints and HTTP
+  statuses only: never endpoint addresses, response bodies or
+  credentials. The full error goes to the server log and the task's
+  state-change event; any other submission error says `internal error`.
+- `endpoint log: <line>`: the system logs of the task's last attempt at
+  its endpoint (`logs[].system_logs` of the endpoint's `FULL` view, the
+  last 10 lines, each cut to 500 characters), where TES implementations
+  say why a task failed (e.g. a pod that couldn't be scheduled, an image
+  that couldn't be pulled). Conquest reads them when it sees the task
+  end, so tasks that complete show them as well.
+
+Local tasks (the Kubernetes backend) get a `reason:` line only when their
+submission fails; their stdout and stderr aren't stored either (see Task
+output below).
 - `stdout`, `stderr`: the task's output, where it was stored (see Task
   output below); empty otherwise, so they never name a missing object.
 
@@ -1583,6 +1613,13 @@ After the upgrade to a version with task output, task logs name a task's
 after the upgrade); before, `stdout` named a key nothing wrote
 (`executor-0.log`). Local tasks and tasks that ended before the upgrade
 have neither. `taskLogs.enabled: false` stops storing them.
+After the upgrade to a version that says why tasks failed, task logs show
+`reason:` and `endpoint log:` lines (see Why a task failed) for tasks
+that end after the upgrade; remote tasks that ended before show the
+endpoint's lines too, as Conquest already stored them. A task that no
+backend took now says `endpoint: none` instead of `endpoint: local` and
+has no `tes_uri` instead of Conquest's own TES path. No database
+migration.
 
 CI publishes the images of every push to `master`: to Docker Hub
 (`docker.io/anurag1201/*`, `.github/workflows/images.yaml`, this repository

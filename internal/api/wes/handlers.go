@@ -52,7 +52,8 @@ type Files interface {
 // TaskInfo describes tasks beyond Conquest's own records, e.g. where a
 // remote endpoint runs them; provenance.Attacher satisfies it.
 type TaskInfo interface {
-	// DescribeTask returns the task's tes_uri ("": Conquest's own), its
+	// DescribeTask returns the task's tes_uri ("": Conquest's own for a
+	// submitted local task, none for others), its
 	// system log lines and the key of its provenance record relative to
 	// the run's root ("": none).
 	DescribeTask(t *domain.Task) (tesURI string, systemLogs []string, provenanceKey string)
@@ -355,7 +356,10 @@ func (h *Handler) taskLog(t *domain.Task, run *domain.Run, layout storage.Layout
 	deleted := run != nil && run.DataDeletedAt != nil
 	if h.taskInfo != nil {
 		uri, logs, key := h.taskInfo.DescribeTask(t)
-		if uri != "" {
+		if uri != "" || t.BackendName != "" || t.BackendRef == "" {
+			// Conquest's own TES path only for a local task that was
+			// submitted: not where a remote task ran, nor any place for a
+			// task that no backend took
 			l.TesURI = uri
 		}
 		l.SystemLogs = logs

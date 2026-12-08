@@ -266,13 +266,22 @@ func outcome(body []byte, status int, err error) ([]byte, bool, error) {
 
 // DescribeTask returns the WES task log fields of a task: the remote
 // task's URL at its endpoint ("" for local tasks and unknown endpoints),
-// system log lines with its state, endpoint, remote task ID and, if no
-// record was attached, why, and the attached record's key relative to the
-// run's root ("" if none).
+// system log lines with its state, endpoint ("none" while no backend has
+// taken it), remote task ID, why it failed, the endpoint's system log
+// lines and, if no record was attached, why, and the attached record's
+// key relative to the run's root ("" if none).
 func (a *Attacher) DescribeTask(task *domain.Task) (tesURI string, systemLogs []string, provenanceKey string) {
+	var details map[string]any
+	if len(task.BackendState) > 0 && json.Unmarshal(task.BackendState, &details) != nil {
+		details = nil
+	}
 	systemLogs = []string{"state: " + string(task.State)}
 	if task.BackendName == "" {
-		return "", append(systemLogs, "endpoint: local"), ""
+		endpoint := "local"
+		if task.BackendRef == "" {
+			endpoint = "none"
+		}
+		return "", append(append(systemLogs, "endpoint: "+endpoint), failureLogs(details)...), ""
 	}
 	systemLogs = append(systemLogs, "endpoint: "+task.BackendName)
 	if task.BackendRef != "" {
@@ -281,14 +290,29 @@ func (a *Attacher) DescribeTask(task *domain.Task) (tesURI string, systemLogs []
 			tesURI = ep.TaskURL(task.BackendRef)
 		}
 	}
-	var details map[string]any
-	if len(task.BackendState) > 0 && json.Unmarshal(task.BackendState, &details) != nil {
-		details = nil
-	}
+	systemLogs = append(systemLogs, failureLogs(details)...)
 	if key, _ := details[DetailKey].(string); strings.HasPrefix(key, prefix) && !strings.Contains(key, "..") {
 		provenanceKey = key
 	} else if reason, _ := details[DetailError].(string); reason != "" {
 		systemLogs = append(systemLogs, "provenance not attached: "+reason)
 	}
 	return tesURI, systemLogs, provenanceKey
+}
+
+// failureLogs returns the system log lines that say why a task failed, from
+// its backend details: the failure reason fit for the run's owner, and the
+// system logs of the endpoint's last attempt as the remote backend stored
+// them (the last lines, each cut to 500 characters).
+func failureLogs(details map[string]any) []string {
+	var logs []string
+	if reason, _ := details[backend.DetailFailureReason].(string); reason != "" {
+		logs = append(logs, "reason: "+reason)
+	}
+	lines, _ := details["system_logs"].([]any)
+	for _, l := range lines {
+		if s, ok := l.(string); ok && s != "" {
+			logs = append(logs, "endpoint log: "+s)
+		}
+	}
+	return logs
 }
