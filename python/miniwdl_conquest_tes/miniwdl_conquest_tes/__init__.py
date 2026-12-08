@@ -588,8 +588,9 @@ def _tee_streams(command: str, stdout_path: str, stderr_path: str) -> str:
     ``stdout`` and ``stderr``). So each stream goes to its file and to the
     executor's own stream. The code's exit status is the command's, or 1
     if the command succeeded but a ``tee`` failed (e.g. a stream file that
-    can't be written, a full disk, no ``tee`` in the image), so ``stdout()``
-    never reads a short file from a successful task.
+    can't be written, a full disk), so ``stdout()`` never reads a short
+    file from a successful task. Without ``tee`` in the image the command
+    fails on its first write (SIGPIPE).
 
     The code is POSIX shell (no process substitution), so it waits for both
     ``tee`` processes, and the files are complete when it ends: a TES
@@ -616,7 +617,7 @@ def _tee_streams(command: str, stdout_path: str, stderr_path: str) -> str:
     stderr keeps the code running until it ends or closes them, as the
     ``tee`` processes wait for it (redirect such a process's output, e.g.
     ``daemon >/dev/null 2>&1 &``). If the executor's own stdout stops being
-    read, the command gets SIGPIPE.
+    read, the command may get SIGPIPE.
     """
     out, err = _shell_quote(stdout_path), _shell_quote(stderr_path)
     return (
@@ -625,6 +626,8 @@ def _tee_streams(command: str, stdout_path: str, stderr_path: str) -> str:
         ') 4>&- 5>&-; echo "c$?" >&5; } | '
         f"{{ tee {out} >&4 5>&- || echo t >&5; }}; }} 2>&1 "
         f"| {{ tee {err} >&2 4>&- 5>&- || echo t >&5; }}; }} 5>&1 ); }} 4>&1; "
+        # the digits after "c" (none if no "c" came back), then 1 for a
+        # successful command whose stream files weren't written in full
         '_conquest_rc=${_conquest_s#*c}; _conquest_rc=${_conquest_rc%%[!0-9]*}; '
         'case "$_conquest_s" in *c*) ;; *) _conquest_rc=;; esac; '
         'case "${_conquest_rc:-1}:$_conquest_s" in 0:*t*) _conquest_rc=1;; esac; '

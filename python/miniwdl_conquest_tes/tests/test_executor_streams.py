@@ -151,3 +151,17 @@ def test_tee_streams_waits_for_background_output(tmp_path):
 
     assert result.returncode == 0
     assert out.read_text() == "now\nlate\n"
+
+
+def test_tee_streams_fails_without_tee(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "sh", "echo"):
+        os.symlink(shutil.which(tool), bin_dir / tool)
+    script = plugin._tee_streams("echo a; echo b >&2", str(tmp_path / "o"), str(tmp_path / "e"))
+
+    result = subprocess.run(
+        [str(bin_dir / "bash"), "-c", script], capture_output=True, text=True, timeout=30, env={"PATH": str(bin_dir)}
+    )
+
+    assert result.returncode != 0
