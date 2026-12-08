@@ -355,10 +355,8 @@ class ConquestTESContainer(TaskContainer):
         # The command shell (default /bin/bash) is configured in miniwdl; we
         # replicate the same invocation pattern used by the built-in backends.
         shell = self.cfg.get("task_runtime", "command_shell")
-        exec_command = (
-            f"cd {_shell_quote(work_dir)} && "
-            f"{shell} {_shell_quote(command_path)} "
-            f"> {_shell_quote(stdout_path)} 2> {_shell_quote(stderr_path)}"
+        exec_command = f"cd {_shell_quote(work_dir)} && " + _tee_streams(
+            f"{shell} {_shell_quote(command_path)}", stdout_path, stderr_path
         )
 
         executor = tes.Executor(
@@ -419,10 +417,13 @@ class ConquestTESContainer(TaskContainer):
         shell = self.cfg.get("task_runtime", "command_shell")
         exec_command = (
             f"mkdir -p {_shell_quote(work)} {_shell_quote(streams)} && cd {_shell_quote(work)} && "
-            f"{{ {shell} {_shell_quote(command_path)} "
-            f"> {_shell_quote(os.path.join(streams, 'stdout.txt'))} "
-            f"2> {_shell_quote(os.path.join(streams, 'stderr.txt'))}; "
-            f"rc=$?; {DEREFERENCE_LINKS} {_shell_quote(work)}; exit $rc; }}"
+            f"{{ "
+            + _tee_streams(
+                f"{shell} {_shell_quote(command_path)}",
+                os.path.join(streams, "stdout.txt"),
+                os.path.join(streams, "stderr.txt"),
+            )
+            + f"; rc=$?; {DEREFERENCE_LINKS} {_shell_quote(work)}; exit $rc; }}"
         )
         env = dict(self.runtime_values.get("env", {}))
         executor = tes.Executor(
@@ -577,6 +578,30 @@ DEREFERENCE_LINKS = (
     "|| rm -rf \"$l.conquest-deref\"; "
     "else rm -f \"$l\"; fi; done; }; _deref"
 )
+
+
+def _tee_streams(command: str, stdout_path: str, stderr_path: str) -> str:
+    """Shell code that runs a command with its streams teed to files.
+
+    WDL's ``stdout()`` and ``stderr()`` read the task's stream files, and TES
+    backends report what the executor itself prints (its FULL view's
+    ``stdout`` and ``stderr``). So each stream goes to its file and to the
+    executor's own stream. The code's exit status is the command's.
+
+    The code is POSIX shell (no process substitution), so it waits for both
+    ``tee`` processes, and the files are complete when it ends: a TES
+    backend may stop the container or upload the files right after. The
+    command's exit status travels through fd 5 into ``$(...)``; fd 4 is the
+    executor's stdout. The command gets neither, so a background process it
+    leaves holds nothing open but its own streams.
+    """
+    out, err = _shell_quote(stdout_path), _shell_quote(stderr_path)
+    return (
+        "{ _conquest_rc=$( { { { "
+        f"{command} 4>&- 5>&-; echo $? >&5; }} | tee {out} >&4 5>&-; }} 2>&1 "
+        f"| tee {err} >&2 4>&- 5>&-; }} 5>&1 ); }} 4>&1; "
+        '(exit "${_conquest_rc:-1}")'
+    )
 
 
 def _shell_quote(s: str) -> str:
