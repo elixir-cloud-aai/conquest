@@ -1151,14 +1151,19 @@ field for a task's state or endpoint, so they go into `system_logs`:
   `remote task: <ID>`, `reason: <reason>` and `endpoint log: <line>` (see
   Why a task failed below), the provenance line below, and
   `executor logs not stored: <reason>` (see Task output below).
+- `stdout`, `stderr`: the task's output, where it was stored (see Task
+  output below); empty otherwise, so they never name a missing object.
 
-**Why a task failed:** a task that ends in `SYSTEM_ERROR` or
-`EXECUTOR_ERROR` can say why in its `system_logs`:
+**Why a task failed** (with federation, as the other lines above): a task
+that ends in `SYSTEM_ERROR` or `EXECUTOR_ERROR` can say why in its
+`system_logs`:
 
 - `reason: <reason>`: why Conquest ended the task, where it knows more
   than the state. A submission that failed says
   `reason: submission failed: endpoint <name> outcome unknown: HTTP <status>`
-  (or `refused`, or `no response`), and after retries
+  (or `refused`; `no response` when no answer came; `endpoint <name>
+  not reached` when Conquest could not prepare, authorize or send the
+  request), and after retries
   `reason: submission failed after <n> attempts: no backend accepted the
   task: endpoint <name> refused: HTTP <status>; …`. A routing rule that
   leaves no backend, a remote task that its endpoint no longer knows, an
@@ -1172,13 +1177,13 @@ field for a task's state or endpoint, so they go into `system_logs`:
   last 10 lines, each cut to 500 characters), where TES implementations
   say why a task failed (e.g. a pod that couldn't be scheduled, an image
   that couldn't be pulled). Conquest reads them when it sees the task
-  end, so tasks that complete show them as well.
+  end, so tasks that complete show them as well. They are the endpoint's
+  own text, shown as the endpoint gave it (not filtered): the endpoint
+  gives them to Conquest as the task's owner there.
 
 Local tasks (the Kubernetes backend) get a `reason:` line only when their
 submission fails; their stdout and stderr aren't stored either (see Task
 output below).
-- `stdout`, `stderr`: the task's output, where it was stored (see Task
-  output below); empty otherwise, so they never name a missing object.
 
 **Task output** (on by default, `CONQUEST_TASK_LOGS`, chart
 `taskLogs.enabled`; package `internal/tasklogs`): when the reconciler
@@ -1613,7 +1618,8 @@ After the upgrade to a version with task output, task logs name a task's
 after the upgrade); before, `stdout` named a key nothing wrote
 (`executor-0.log`). Local tasks and tasks that ended before the upgrade
 have neither. `taskLogs.enabled: false` stops storing them.
-After the upgrade to a version that says why tasks failed, task logs show
+After the upgrade to a version that says why tasks failed, task logs with
+federation (without, they stay as they were) show
 `reason:` and `endpoint log:` lines (see Why a task failed) for tasks
 that end after the upgrade; remote tasks that ended before show the
 endpoint's lines too, as Conquest already stored them. A task that no

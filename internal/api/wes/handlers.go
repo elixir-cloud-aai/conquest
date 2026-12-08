@@ -52,10 +52,10 @@ type Files interface {
 // TaskInfo describes tasks beyond Conquest's own records, e.g. where a
 // remote endpoint runs them; provenance.Attacher satisfies it.
 type TaskInfo interface {
-	// DescribeTask returns the task's tes_uri ("": Conquest's own for a
-	// submitted local task, none for others), its
-	// system log lines and the key of its provenance record relative to
-	// the run's root ("": none).
+	// DescribeTask returns the task's remote tes_uri ("" if none: the
+	// handler then names Conquest's own TES path for a submitted local
+	// task, nothing for others), its system log lines and the key of its
+	// provenance record relative to the run's root ("": none).
 	DescribeTask(t *domain.Task) (tesURI string, systemLogs []string, provenanceKey string)
 }
 

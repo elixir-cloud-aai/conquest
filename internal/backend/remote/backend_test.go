@@ -232,7 +232,7 @@ func TestSubmitToUnreachableEndpointIsRefused(t *testing.T) {
 		t.Fatalf("err = %v, want refused", err)
 	}
 	// the dial error names the endpoint's address: never the owner's to read
-	if got, want := backend.OwnerReason(err), "endpoint tes-a refused"; got != want {
+	if got, want := backend.OwnerReason(err), "endpoint tes-a not reached"; got != want {
 		t.Fatalf("owner reason = %q, want %q", got, want)
 	}
 }

@@ -32,7 +32,7 @@ func TestAllRemoteCandidatesRefusingSaysWhyToTheOwner(t *testing.T) {
 	if !backend.IsRetryable(err) {
 		t.Fatalf("err = %v, want retryable", err)
 	}
-	want := "no backend accepted the task: endpoint tesk-b refused: HTTP 403; endpoint funnel-a refused"
+	want := "no backend accepted the task: endpoint tesk-b refused: HTTP 403; endpoint funnel-a not reached"
 	if got := backend.OwnerReason(err); got != want {
 		t.Fatalf("owner reason = %q, want %q", got, want)
 	}

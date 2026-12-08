@@ -280,7 +280,7 @@ func (d *Dispatcher) failed(ctx context.Context, task *domain.Task, claim reposi
 // task's backend details (backend.DetailFailureReason).
 func (d *Dispatcher) keepFailureReason(ctx context.Context, task *domain.Task, reason string) {
 	details := map[string]any{}
-	if len(task.BackendState) > 0 && json.Unmarshal(task.BackendState, &details) != nil {
+	if len(task.BackendState) > 0 && json.Unmarshal(task.BackendState, &details) != nil || details == nil {
 		details = map[string]any{}
 	}
 	details[backend.DetailFailureReason] = reason

@@ -106,7 +106,9 @@ func (e *SubmitError) OwnerReason() string {
 	case !e.Refused:
 		return reason + ": no response"
 	}
-	return reason
+	// refused without an answer: Conquest couldn't prepare, authorize or
+	// deliver the request, so the endpoint never saw it
+	return fmt.Sprintf("endpoint %s not reached", e.Endpoint)
 }
 
 // Submit creates the task on the endpoint and sets task.BackendRef to the

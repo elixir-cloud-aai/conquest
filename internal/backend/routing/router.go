@@ -153,6 +153,7 @@ func (r *router) decide(task *domain.Task, run runInfo, now time.Time) (*Record,
 		rec.Candidates = append(rec.Candidates, Local)
 	}
 	if len(rec.Candidates) == 0 {
+		// owner-safe by construction: it names only the rule
 		err := fmt.Errorf("rule %s allows no backend for this task and forbids running it locally", rec.Rule)
 		return rec, &ownerError{error: err, reason: err.Error()}
 	}
