@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/anuragxxd/conquest/internal/backend"
@@ -78,6 +79,7 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 	// for endpoints that name the user a task is for (on_behalf_of_header)
 	ctx = remote.WithRunOwner(ctx, run.Owner)
 
+	var refusals []string // what the run's owner may read of each refusal
 	for _, name := range rec.Candidates {
 		target := b.local
 		if name != Local {
@@ -99,6 +101,7 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 		var se *remote.SubmitError
 		if name != Local && errors.As(err, &se) && se.Refused {
 			rec.Attempts = append(rec.Attempts, Attempt{Backend: name, Outcome: "refused", Error: err.Error()})
+			refusals = append(refusals, backend.OwnerReason(err))
 			b.log.Warn("endpoint refused task; trying next backend", "task_id", task.TaskID, "endpoint", name, "err", err)
 			continue
 		}
@@ -116,7 +119,10 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 	}
 	// every candidate refused: nothing was created, so a later attempt may
 	// find an endpoint that accepts it
-	return backend.Retryable(fmt.Errorf("no backend accepted the task (tried %v)", rec.Candidates))
+	return backend.Retryable(&ownerError{
+		error:  fmt.Errorf("no backend accepted the task (tried %v)", rec.Candidates),
+		reason: "no backend accepted the task: " + strings.Join(refusals, "; "),
+	})
 }
 
 // Refresh asks the backend that took the task.
@@ -124,8 +130,9 @@ func (b *Backend) Refresh(ctx context.Context, task *domain.Task) (*backend.Back
 	target, ok := b.backendFor(task)
 	if !ok {
 		return &backend.BackendStatus{
-			Phase:  domain.StateSystemError,
-			Reason: fmt.Sprintf("endpoint %q is no longer configured", task.BackendName),
+			Phase:         domain.StateSystemError,
+			Reason:        fmt.Sprintf("endpoint %q is no longer configured", task.BackendName),
+			FailureReason: fmt.Sprintf("endpoint %q is no longer configured", task.BackendName),
 		}, nil
 	}
 	return target.Refresh(ctx, task)

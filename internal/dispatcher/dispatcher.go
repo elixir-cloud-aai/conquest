@@ -203,7 +203,9 @@ func (d *Dispatcher) dispatch(ctx context.Context, claim repository.DispatchClai
 		d.log.Error("task submitted, but its backend could not be recorded; cancelling it",
 			"task_id", task.TaskID, "backend_ref", task.BackendRef, "err", err)
 		_ = d.backend.Cancel(context.Background(), task)
-		d.setState(ctx, task, domain.StateSystemError, "backend reference not recorded: "+err.Error())
+		if d.setState(ctx, task, domain.StateSystemError, "backend reference not recorded: "+err.Error()) {
+			d.keepFailureReason(ctx, task, "submission failed: backend reference not recorded")
+		}
 		return
 	}
 	if !d.markInitializing(ctx, task) {
@@ -263,12 +265,29 @@ func (d *Dispatcher) failed(ctx context.Context, task *domain.Task, claim reposi
 			"task_id", task.TaskID, "attempt", claim.Attempt, "retry_in", delay.String(), "err", err)
 		return
 	}
-	reason := "submission failed: " + err.Error()
+	prefix := "submission failed: "
 	if backend.IsRetryable(err) {
-		reason = "submission failed after " + strconv.Itoa(claim.Attempt) + " attempts: " + err.Error()
+		prefix = "submission failed after " + strconv.Itoa(claim.Attempt) + " attempts: "
 	}
 	d.log.Error("task submission failed", "task_id", task.TaskID, "attempt", claim.Attempt, "err", err)
-	d.setState(ctx, task, domain.StateSystemError, reason)
+	if d.setState(ctx, task, domain.StateSystemError, prefix+err.Error()) {
+		// owners read the reason; the cause stays in the event and the log
+		d.keepFailureReason(ctx, task, prefix+backend.OwnerReason(err))
+	}
+}
+
+// keepFailureReason stores reason, fit for the run's owner, with the
+// task's backend details (backend.DetailFailureReason).
+func (d *Dispatcher) keepFailureReason(ctx context.Context, task *domain.Task, reason string) {
+	details := map[string]any{}
+	if len(task.BackendState) > 0 && json.Unmarshal(task.BackendState, &details) != nil || details == nil {
+		details = map[string]any{}
+	}
+	details[backend.DetailFailureReason] = reason
+	bs, _ := json.Marshal(details)
+	if err := d.tasks.SetBackendState(ctx, task.TaskID, bs); err != nil {
+		d.log.Warn("failed to keep the failure reason of a task", "task_id", task.TaskID, "err", err)
+	}
 }
 
 // backoff is MinBackoff doubled per attempt after the first, at most
@@ -284,12 +303,14 @@ func (d *Dispatcher) backoff(attempt int) time.Duration {
 	return delay
 }
 
-func (d *Dispatcher) setState(ctx context.Context, task *domain.Task, to domain.State, reason string) {
+// setState moves the task from QUEUED to to and reports whether it did.
+func (d *Dispatcher) setState(ctx context.Context, task *domain.Task, to domain.State, reason string) bool {
 	if err := d.tasks.UpdateState(ctx, task.TaskID, domain.StateQueued, to); err != nil {
 		d.log.Warn("failed to update task state", "task_id", task.TaskID, "to", to, "err", err)
-		return
+		return false
 	}
 	d.appendStateEvent(ctx, task, domain.StateQueued, to, reason)
+	return true
 }
 
 func (d *Dispatcher) appendStateEvent(ctx context.Context, task *domain.Task, from, to domain.State, reason string) {

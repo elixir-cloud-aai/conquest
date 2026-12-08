@@ -76,7 +76,9 @@ type SubmitError struct {
 	// so it may be offered to another backend. When false, the endpoint
 	// may have created it, and offering it elsewhere could run it twice.
 	Refused bool
-	Err     error
+	// Status is the endpoint's HTTP status; 0 without a response.
+	Status int
+	Err    error
 }
 
 func (e *SubmitError) Error() string {
@@ -88,6 +90,26 @@ func (e *SubmitError) Error() string {
 }
 
 func (e *SubmitError) Unwrap() error { return e.Err }
+
+// OwnerReason names the endpoint, the outcome and the HTTP status: never
+// the endpoint's address or response, which Err may hold.
+func (e *SubmitError) OwnerReason() string {
+	reason := fmt.Sprintf("endpoint %s refused", e.Endpoint)
+	if !e.Refused {
+		reason = fmt.Sprintf("endpoint %s outcome unknown", e.Endpoint)
+	}
+	switch {
+	case e.Status >= 200 && e.Status <= 299:
+		return fmt.Sprintf("%s: HTTP %d without a task ID", reason, e.Status)
+	case e.Status != 0:
+		return fmt.Sprintf("%s: HTTP %d", reason, e.Status)
+	case !e.Refused:
+		return reason + ": no response"
+	}
+	// refused without an answer: Conquest couldn't prepare, authorize or
+	// deliver the request, so the endpoint never saw it
+	return fmt.Sprintf("endpoint %s not reached", e.Endpoint)
+}
 
 // Submit creates the task on the endpoint and sets task.BackendRef to the
 // endpoint's task ID. Errors are *SubmitError.
@@ -110,6 +132,7 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 	if resp.status < 200 || resp.status > 299 {
 		return &SubmitError{
 			Endpoint: b.cfg.Name,
+			Status:   resp.status,
 			// 4xx: the endpoint rejected the request. 503: it says it
 			// can't take work now. Other 5xx (and 408/429 timeouts at a
 			// proxy) leave it open whether the task was created.
@@ -122,7 +145,8 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(resp.body, &created); err != nil || created.ID == "" {
-		return &SubmitError{Endpoint: b.cfg.Name, Err: fmt.Errorf("response has no task id: %s", snippet(resp.body))}
+		return &SubmitError{Endpoint: b.cfg.Name, Status: resp.status,
+			Err: fmt.Errorf("response has no task id: %s", snippet(resp.body))}
 	}
 	task.BackendRef = created.ID
 	b.log.Info("submitted task to remote TES", "task_id", task.TaskID, "remote_task_id", created.ID)
@@ -154,9 +178,10 @@ func (b *Backend) Refresh(ctx context.Context, task *domain.Task) (*backend.Back
 	b.clearFailure(task.TaskID)
 	if status == http.StatusNotFound || remote == nil {
 		return &backend.BackendStatus{
-			Phase:   domain.StateSystemError,
-			Reason:  "task not found on remote endpoint",
-			Details: b.details(task, nil),
+			Phase:         domain.StateSystemError,
+			Reason:        "task not found on remote endpoint",
+			FailureReason: "task not found on endpoint " + b.cfg.Name,
+			Details:       b.details(task, nil),
 		}, nil
 	}
 
@@ -207,9 +232,11 @@ func (b *Backend) lookupFailed(task *domain.Task, err error) (*backend.BackendSt
 	}
 	b.clearFailure(task.TaskID)
 	return &backend.BackendStatus{
-		Phase:   domain.StateSystemError,
-		Reason:  fmt.Sprintf("remote endpoint unreachable for %s: %v", b.cfg.StaleAfter.Duration, err),
-		Details: b.details(task, nil),
+		Phase:  domain.StateSystemError,
+		Reason: fmt.Sprintf("remote endpoint unreachable for %s: %v", b.cfg.StaleAfter.Duration, err),
+		// without err, which may name the endpoint's address
+		FailureReason: fmt.Sprintf("endpoint %s unreachable for %s", b.cfg.Name, b.cfg.StaleAfter.Duration),
+		Details:       b.details(task, nil),
 	}, nil
 }
 

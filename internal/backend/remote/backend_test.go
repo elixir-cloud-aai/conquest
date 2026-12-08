@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -194,6 +195,14 @@ func TestSubmitClassifiesFailures(t *testing.T) {
 		if !errors.As(err, &se) || se.Refused != tc.refused {
 			t.Errorf("HTTP %d: err = %v, want refused=%v", tc.status, err, tc.refused)
 		}
+		// owners read the endpoint, the outcome and the status, never the body
+		outcome := "outcome unknown"
+		if tc.refused {
+			outcome = "refused"
+		}
+		if want := fmt.Sprintf("endpoint tes-a %s: HTTP %d", outcome, tc.status); backend.OwnerReason(err) != want {
+			t.Errorf("HTTP %d: owner reason = %q, want %q", tc.status, backend.OwnerReason(err), want)
+		}
 	}
 }
 
@@ -207,6 +216,9 @@ func TestSubmitWithoutTaskIDIsUnknownOutcome(t *testing.T) {
 	if !errors.As(err, &se) || se.Refused {
 		t.Fatalf("err = %v, want unknown outcome", err)
 	}
+	if got, want := backend.OwnerReason(err), "endpoint tes-a outcome unknown: HTTP 200 without a task ID"; got != want {
+		t.Fatalf("owner reason = %q, want %q", got, want)
+	}
 }
 
 func TestSubmitToUnreachableEndpointIsRefused(t *testing.T) {
@@ -218,6 +230,10 @@ func TestSubmitToUnreachableEndpointIsRefused(t *testing.T) {
 	var se *SubmitError
 	if !errors.As(err, &se) || !se.Refused {
 		t.Fatalf("err = %v, want refused", err)
+	}
+	// the dial error names the endpoint's address: never the owner's to read
+	if got, want := backend.OwnerReason(err), "endpoint tes-a not reached"; got != want {
+		t.Fatalf("owner reason = %q, want %q", got, want)
 	}
 }
 
@@ -345,6 +361,9 @@ func TestRefreshOfMissingTaskIsSystemError(t *testing.T) {
 	if err != nil || st.Phase != domain.StateSystemError {
 		t.Fatalf("status = %+v, err = %v", st, err)
 	}
+	if st.FailureReason != "task not found on endpoint tes-a" {
+		t.Fatalf("failure reason = %q", st.FailureReason)
+	}
 }
 
 func TestRefreshGivesUpAfterStaleAfter(t *testing.T) {
@@ -366,6 +385,10 @@ func TestRefreshGivesUpAfterStaleAfter(t *testing.T) {
 	st, err := b.Refresh(context.Background(), task)
 	if err != nil || st.Phase != domain.StateSystemError {
 		t.Fatalf("after StaleAfter: status = %+v, err = %v", st, err)
+	}
+	// the lookup error names the endpoint's address: never the owner's to read
+	if st.FailureReason != "endpoint tes-a unreachable for 1m0s" {
+		t.Fatalf("failure reason = %q", st.FailureReason)
 	}
 }
 

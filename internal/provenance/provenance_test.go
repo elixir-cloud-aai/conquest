@@ -305,7 +305,7 @@ func TestDescribeTask(t *testing.T) {
 		t.Errorf("running: %q", logs)
 	}
 
-	local := &domain.Task{TaskID: "t", State: domain.StateComplete, BackendState: json.RawMessage(`{"pod_name":"p"}`)}
+	local := &domain.Task{TaskID: "t", BackendRef: "job-t", State: domain.StateComplete, BackendState: json.RawMessage(`{"pod_name":"p"}`)}
 	uri, logs, key = a.DescribeTask(local)
 	if uri != "" || key != "" || strings.Join(logs, "|") != "state: COMPLETE|endpoint: local" {
 		t.Errorf("local: %q %q %q", uri, logs, key)
