@@ -44,3 +44,27 @@ func TestReconcileTask_KeepsTheFailureReason(t *testing.T) {
 		}
 	}
 }
+
+// A failure without details of its own (e.g. a removed endpoint) keeps
+// the details stored before.
+func TestReconcileTask_FailureWithoutDetailsKeepsStoredDetails(t *testing.T) {
+	store := &stubTaskStore{}
+	be := &stubBackend{status: &backend.BackendStatus{Phase: domain.StateSystemError,
+		Reason: `endpoint "gone" is no longer configured`, FailureReason: `endpoint "gone" is no longer configured`}}
+	r := New(store, &stubEventStore{}, be, DefaultConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	task := domain.NewTask("run-1")
+	task.TESTaskID = task.TaskID
+	task.State = domain.StateRunning
+	task.BackendState = json.RawMessage(`{"endpoint":"gone","remote_task_id":"R","system_logs":["kept"]}`)
+
+	r.reconcileTask(context.Background(), task)
+
+	var state map[string]any
+	if err := json.Unmarshal(store.backendState, &state); err != nil {
+		t.Fatalf("backend state %s: %v", store.backendState, err)
+	}
+	if state["remote_task_id"] != "R" || state["system_logs"] == nil ||
+		state[backend.DetailFailureReason] != `endpoint "gone" is no longer configured` {
+		t.Fatalf("backend state %s", store.backendState)
+	}
+}
