@@ -355,10 +355,8 @@ class ConquestTESContainer(TaskContainer):
         # The command shell (default /bin/bash) is configured in miniwdl; we
         # replicate the same invocation pattern used by the built-in backends.
         shell = self.cfg.get("task_runtime", "command_shell")
-        exec_command = (
-            f"cd {_shell_quote(work_dir)} && "
-            f"{shell} {_shell_quote(command_path)} "
-            f"> {_shell_quote(stdout_path)} 2> {_shell_quote(stderr_path)}"
+        exec_command = f"cd {_shell_quote(work_dir)} && " + _tee_streams(
+            f"{shell} {_shell_quote(command_path)}", stdout_path, stderr_path
         )
 
         executor = tes.Executor(
@@ -419,10 +417,13 @@ class ConquestTESContainer(TaskContainer):
         shell = self.cfg.get("task_runtime", "command_shell")
         exec_command = (
             f"mkdir -p {_shell_quote(work)} {_shell_quote(streams)} && cd {_shell_quote(work)} && "
-            f"{{ {shell} {_shell_quote(command_path)} "
-            f"> {_shell_quote(os.path.join(streams, 'stdout.txt'))} "
-            f"2> {_shell_quote(os.path.join(streams, 'stderr.txt'))}; "
-            f"rc=$?; {DEREFERENCE_LINKS} {_shell_quote(work)}; exit $rc; }}"
+            f"{{ "
+            + _tee_streams(
+                f"{shell} {_shell_quote(command_path)}",
+                os.path.join(streams, "stdout.txt"),
+                os.path.join(streams, "stderr.txt"),
+            )
+            + f"; rc=$?; {DEREFERENCE_LINKS} {_shell_quote(work)}; exit $rc; }}"
         )
         env = dict(self.runtime_values.get("env", {}))
         executor = tes.Executor(
@@ -577,6 +578,61 @@ DEREFERENCE_LINKS = (
     "|| rm -rf \"$l.conquest-deref\"; "
     "else rm -f \"$l\"; fi; done; }; _deref"
 )
+
+
+def _tee_streams(command: str, stdout_path: str, stderr_path: str) -> str:
+    """Shell code that runs a command with its streams teed to files.
+
+    WDL's ``stdout()`` and ``stderr()`` read the task's stream files, and TES
+    backends report what the executor itself prints (its FULL view's
+    ``stdout`` and ``stderr``). So each stream goes to its file and to the
+    executor's own stream. The code's exit status is the command's, or 1
+    if the command succeeded but a ``tee`` failed (e.g. a stream file that
+    can't be written, a full disk), so ``stdout()`` never reads a short
+    file from a successful task. Without ``tee`` in the image the code
+    fails too: 1, or the SIGPIPE status if the command writes.
+
+    The code is POSIX shell (no process substitution), so it waits for both
+    ``tee`` processes, and the files are complete when it ends: a TES
+    backend may stop the container or upload the files right after. The
+    statuses travel through fd 5 into ``$(...)`` (``c<status>`` for the
+    command, ``t`` for each failed ``tee``); fd 4 is the executor's stdout.
+    The command gets neither. Spread out::
+
+        {                                  # fd 4: the executor's stdout
+          _conquest_s=$(                   # captures only what goes to fd 5
+            {
+              {
+                { ( CMD ) 4>&- 5>&-; echo "c$?" >&5; } |
+                  { tee OUT >&4 5>&- || echo t >&5; }
+              } 2>&1 | { tee ERR >&2 4>&- 5>&- || echo t >&5; }
+            } 5>&1
+          )
+        } 4>&1
+        # _conquest_rc: the digits after "c"; 1 if they're missing, or if
+        # they're 0 and a "t" came back
+        (exit "$_conquest_rc")
+
+    Limits: a background process the command leaves holding its stdout or
+    stderr keeps the code running until it ends or closes them, as the
+    ``tee`` processes wait for it (redirect such a process's output, e.g.
+    ``daemon >/dev/null 2>&1 &``). If the executor's own stdout stops being
+    read, the command may get SIGPIPE.
+    """
+    out, err = _shell_quote(stdout_path), _shell_quote(stderr_path)
+    return (
+        "{ _conquest_s=$( { { { (\n"
+        f"{command}\n"
+        ') 4>&- 5>&-; echo "c$?" >&5; } | '
+        f"{{ tee {out} >&4 5>&- || echo t >&5; }}; }} 2>&1 "
+        f"| {{ tee {err} >&2 4>&- 5>&- || echo t >&5; }}; }} 5>&1 ); }} 4>&1; "
+        # the digits after "c" (none if no "c" came back), then 1 for a
+        # successful command whose stream files weren't written in full
+        '_conquest_rc=${_conquest_s#*c}; _conquest_rc=${_conquest_rc%%[!0-9]*}; '
+        'case "$_conquest_s" in *c*) ;; *) _conquest_rc=;; esac; '
+        'case "${_conquest_rc:-1}:$_conquest_s" in 0:*t*) _conquest_rc=1;; esac; '
+        '(exit "${_conquest_rc:-1}")'
+    )
 
 
 def _shell_quote(s: str) -> str:

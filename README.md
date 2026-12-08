@@ -1175,6 +1175,17 @@ serve as well.
   `BASIC` view, which leaves out the output and the endpoint's system
   logs, stores no output, and the task log says `executor logs not
   stored: endpoint's task too large to read`.
+- **WDL tasks:** the miniwdl plugin writes each stream of the task's
+  command to its file, which WDL's `stdout()` and `stderr()` read, and to
+  the executor's own stream (with `tee`), so endpoints report them too.
+  The command's exit status is kept; a task whose command succeeded fails
+  if a stream file can't be written in full. Task images need `bash` (as
+  before) and `tee` (coreutils or BusyBox). A background process that a
+  task command leaves running with its output not redirected keeps the
+  task running until it ends (`daemon >/dev/null 2>&1 &` avoids that). A
+  very chatty task can exceed the 4 MiB Conquest reads of a `FULL` view
+  (see above): its output is then not stored, while `stdout()` and
+  `stderr()` still work.
 - **No output, no harm:** a stream the endpoint leaves empty is neither
   stored nor named. A store that fails (run storage unavailable, run
   data deleted) leaves the run as it is; the task log says
