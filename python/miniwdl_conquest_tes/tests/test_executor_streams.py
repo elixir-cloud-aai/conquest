@@ -6,6 +6,8 @@ stream, where TES backends pick it up for the task's FULL view.
 """
 
 import logging
+import os
+import shutil
 import subprocess
 
 import pytest
@@ -40,6 +42,10 @@ def shared(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("shell", ["bash", "sh"])
 def test_tee_streams_keeps_files_streams_and_exit_code(tmp_path, shell):
+    # "sh" checks that the code is POSIX shell where sh isn't bash (e.g.
+    # dash on Debian and Ubuntu, as in CI)
+    if shell == "sh" and os.path.basename(os.path.realpath(shutil.which("sh") or "")) == "bash":
+        pytest.skip("sh is bash here")
     out, err = tmp_path / "out.txt", tmp_path / "err.txt"
     script = plugin._tee_streams(f"{shell} -c {plugin._shell_quote(COMMAND)}", str(out), str(err))
 

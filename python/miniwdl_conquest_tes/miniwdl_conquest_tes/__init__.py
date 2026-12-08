@@ -593,7 +593,23 @@ def _tee_streams(command: str, stdout_path: str, stderr_path: str) -> str:
     backend may stop the container or upload the files right after. The
     command's exit status travels through fd 5 into ``$(...)``; fd 4 is the
     executor's stdout. The command gets neither, so a background process it
-    leaves holds nothing open but its own streams.
+    leaves holds nothing open but its own streams. Spread out::
+
+        {                              # fd 4: the executor's stdout
+          _conquest_rc=$(              # captures only what goes to fd 5
+            {
+              {
+                { CMD 4>&- 5>&-; echo $? >&5; } | tee OUT >&4 5>&-
+              } 2>&1 | tee ERR >&2 4>&- 5>&-
+            } 5>&1                     # fd 5: into $(...)
+          )
+        } 4>&1
+        (exit "${_conquest_rc:-1}")    # 1 if CMD's status got lost
+
+    Not covered: without ``tee`` in the image the command gets SIGPIPE on
+    its first write and the task fails; if a stream file can't be written,
+    ``tee`` still passes the stream on and the exit status stays the
+    command's, but WDL's ``stdout()`` or ``stderr()`` then fails.
     """
     out, err = _shell_quote(stdout_path), _shell_quote(stderr_path)
     return (

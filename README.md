@@ -1179,7 +1179,9 @@ serve as well.
   command to its file, which WDL's `stdout()` and `stderr()` read, and to
   the executor's own stream (with `tee`), so endpoints report them too.
   The command's exit status is kept. Task images need `bash` (as before)
-  and `tee` (coreutils or BusyBox).
+  and `tee` (coreutils or BusyBox). A very chatty task can now exceed the
+  4 MiB Conquest reads of a `FULL` view (see above): its output is then
+  not stored, while `stdout()` and `stderr()` still work.
 - **No output, no harm:** a stream the endpoint leaves empty is neither
   stored nor named. A store that fails (run storage unavailable, run
   data deleted) leaves the run as it is; the task log says
