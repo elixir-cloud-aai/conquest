@@ -88,6 +88,11 @@ type BackendStatus struct {
 	// although the backend reports output (e.g. too large to read); fit
 	// for the run's owner.
 	ExecutorLogsError string
+
+	// FailureReason says why a task ended other than COMPLETE, where the
+	// backend knows more than its state; fit for the run's owner. The
+	// reconciler stores it as the task's DetailFailureReason.
+	FailureReason string
 }
 
 // ExecutorLog is what a backend reports of one executor's output; either
