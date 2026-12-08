@@ -74,14 +74,17 @@ def test_tee_streams_quotes_the_stream_paths(tmp_path):
     assert not (tmp_path / "pwned").exists()
 
 
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="needs /proc/self/fd")
 def test_tee_streams_holds_no_extra_descriptors_in_the_command(tmp_path):
     # a command that leaves a background child holding only fd 4 or 5 must
     # not keep the executor waiting
     script = plugin._tee_streams("ls /proc/self/fd", str(tmp_path / "o"), str(tmp_path / "e"))
 
-    fds = run(script).stdout.split()
+    result = run(script)
 
-    assert "4" not in fds and "5" not in fds
+    assert result.returncode == 0
+    fds = result.stdout.split()
+    assert "0" in fds and "4" not in fds and "5" not in fds
 
 
 def test_shared_workspace_task_reports_its_streams(shared):
