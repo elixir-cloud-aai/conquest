@@ -66,7 +66,8 @@ func TestForwardRunTagsWithoutRunTags(t *testing.T) {
 }
 
 // Run tags never overwrite tags Conquest sets itself (the endpoint's tags,
-// conquest_task_id), nor the engine's tags of the task.
+// conquest_task_id), nor the engine's tags of the task. "*" matches every
+// key here, as none contains "/".
 func TestForwardRunTagsNeverOverwriteOtherTags(t *testing.T) {
 	got := submitTags(t, map[string]string{
 		"gateway.backends": "forged",
@@ -85,7 +86,7 @@ func TestForwardRunTagsNeverOverwriteOtherTags(t *testing.T) {
 }
 
 // Conquest's own run tags (conquest_*, conquest.*) are never forwarded,
-// whatever the patterns.
+// even by patterns that match them.
 func TestForwardRunTagsNeverForwardsConquestTags(t *testing.T) {
 	got := submitTags(t, map[string]string{
 		"conquest.data_class":  "public",
@@ -96,6 +97,41 @@ func TestForwardRunTagsNeverForwardsConquestTags(t *testing.T) {
 
 	want := map[string]any{"user": "kept", "gateway.pipeline": "locality", TaskIDTag: "t1"}
 	if mustJSON(got) != mustJSON(want) {
+		t.Errorf("tags = %s, want %s", mustJSON(got), mustJSON(want))
+	}
+}
+
+// Patterns are path.Match globs: "*" and "?" never match "/", so keys
+// with "/" need a pattern that spells the "/" out.
+func TestForwardRunTagsWildcardsDontMatchSlash(t *testing.T) {
+	runTags := map[string]string{"example.org/route": "x", "gateway.pipeline": "locality"}
+
+	got := submitTags(t, runTags, forwarding("*", "example.org?route"))
+	want := map[string]any{"user": "kept", "gateway.pipeline": "locality", TaskIDTag: "t1"}
+	if mustJSON(got) != mustJSON(want) {
+		t.Errorf("tags = %s, want %s", mustJSON(got), mustJSON(want))
+	}
+
+	got = submitTags(t, runTags, forwarding("example.org/*"))
+	want = map[string]any{"user": "kept", "example.org/route": "x", TaskIDTag: "t1"}
+	if mustJSON(got) != mustJSON(want) {
+		t.Errorf("tags = %s, want %s", mustJSON(got), mustJSON(want))
+	}
+}
+
+// A task stored without tags still gets the run's matching tags.
+func TestForwardRunTagsToTaskWithoutTags(t *testing.T) {
+	fake := &fakeTES{}
+	b, _ := newTestBackend(t, fake, forwarding("gateway.pipeline"))
+	task := newTask()
+	task.TaskRequestPayload = json.RawMessage(`{"executors": [{"image": "busybox", "command": ["true"]}]}`)
+
+	if err := b.Submit(WithRunTags(context.Background(), map[string]string{"gateway.pipeline": "locality"}), task); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+
+	want := map[string]any{"gateway.pipeline": "locality", TaskIDTag: "t1"}
+	if got := fake.created[0]["tags"]; mustJSON(got) != mustJSON(want) {
 		t.Errorf("tags = %s, want %s", mustJSON(got), mustJSON(want))
 	}
 }
