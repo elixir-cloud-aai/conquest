@@ -74,6 +74,14 @@ type EndpointConfig struct {
 	// Tags are added to every task sent to the endpoint, e.g. a proTES
 	// `gateway.backends` choice.
 	Tags map[string]string `json:"tags,omitempty"`
+	// ForwardRunTags are glob patterns (path.Match: "*" and "?" never
+	// match "/") on WES run tag keys, e.g. "gateway.pipeline": run tags
+	// whose keys match one are added to every task of the run sent to the
+	// endpoint, e.g. for a gateway's routing choice per run. Never
+	// Conquest's own tags (conquest_*, conquest.*); tags of the task
+	// itself, Tags and the Conquest task ID take precedence. Empty
+	// (default): no run tags are forwarded.
+	ForwardRunTags []string `json:"forward_run_tags,omitempty"`
 	// Headers are added to every request to the endpoint, e.g. a site
 	// header a gateway expects. Not for credentials: use Auth; not for the
 	// run's user: use OnBehalfOfHeader.
@@ -193,6 +201,9 @@ func (c *EndpointConfig) Validate() error {
 		}
 	}
 	if err := c.validateOnBehalfOfHeader(); err != nil {
+		return fmt.Errorf("endpoint %s: %w", c.Name, err)
+	}
+	if err := c.validateForwardRunTags(); err != nil {
 		return fmt.Errorf("endpoint %s: %w", c.Name, err)
 	}
 	if c.RequestTimeout.Duration <= 0 {
