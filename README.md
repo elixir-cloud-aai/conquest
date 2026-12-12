@@ -1009,7 +1009,7 @@ endpoints:
     optional_file_outputs: true          # missing FILE outputs are skipped, as locally
     data_classes: [public]               # run tag conquest.data_class must be listed
     client_selectable: true              # clients may pick it with a hint
-    forward_run_tags: ["gateway.*"]      # run tags copied onto its tasks (off by default)
+    forward_run_tags: ["gateway.pipeline"]  # run tags copied onto its tasks (off by default)
     max_cpu_cores: 16
 routing:
   client_hints: true
@@ -1052,13 +1052,14 @@ nf-ga4gh doesn't declare), as Conquest's own filer uploads them.
 **Forwarding run tags.** By default, a forwarded task carries no tags of
 its WES run: run tags only steer Conquest's own routing. An endpoint can
 take some of them with `forward_run_tags`, glob patterns (as `task_names`,
-Go's `path.Match`) on run tag keys:
+Go's `path.Match`, so `*` and `?` never match `/`: `*` doesn't match
+`example.org/route`) on run tag keys:
 
 ```yaml
 endpoints:
   - name: gateway
     url: https://gateway.example.org/ga4gh/tes/v1
-    forward_run_tags: ["gateway.*"]
+    forward_run_tags: ["gateway.pipeline"]
 ```
 
 Every task of a run sent to that endpoint then carries the run's tags whose
@@ -1069,7 +1070,9 @@ never overwrite other tags: the task's own tags (from the engine) come
 first, and the endpoint's `tags` and `conquest_task_id` always win.
 Conquest's own run tags (`conquest_*`, `conquest.*`, e.g.
 `conquest.data_class`) are never forwarded, whatever the patterns. Tasks
-that run locally are unchanged. Forward only keys the endpoint expects:
+that run locally are unchanged. Forward only keys the endpoint expects
+(a broad pattern such as `gateway.*` would also let submitters set, for
+example, `gateway.backends` where the endpoint has no `tags` of its own):
 run tags are set by whoever starts the run, so the endpoint must check
 them (e.g. which routing choices that user may make) as it checks any
 client's tags.

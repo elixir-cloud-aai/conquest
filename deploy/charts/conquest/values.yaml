@@ -420,10 +420,11 @@ federation:
     #   # X-On-Behalf-Of); discloses it to the endpoint. Off by default.
     #   on_behalf_of_header: X-On-Behalf-Of
     #   on_behalf_of_issuer: https://login.example.org/oidc/  # required with it
-    #   # Copy WES run tags whose keys match these glob patterns onto every
-    #   # task of the run sent here (e.g. a gateway's routing choice per
-    #   # run); never conquest_*/conquest.* tags. Off by default.
-    #   forward_run_tags: ["gateway.*"]
+    #   # Copy WES run tags whose keys match these glob patterns (* and ?
+    #   # never match "/") onto every task of the run sent here (e.g. a
+    #   # gateway's routing choice per run); never conquest_*/conquest.*
+    #   # tags. Off by default.
+    #   forward_run_tags: ["gateway.pipeline"]
     routing:
       client_hints: false
       rules: []

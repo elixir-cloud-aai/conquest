@@ -489,9 +489,9 @@ func TestChart_FederationForwardRunTags(t *testing.T) {
 		"federation.enabled=true",
 		"federation.config.endpoints[0].name=gateway",
 		"federation.config.endpoints[0].url=https://gateway.example.org/ga4gh/tes/v1",
-		"federation.config.endpoints[0].forward_run_tags[0]=gateway.*",
+		"federation.config.endpoints[0].forward_run_tags[0]=gateway.pipeline",
 	))
-	if len(cfg.Endpoints) != 1 || !slices.Equal(cfg.Endpoints[0].ForwardRunTags, []string{"gateway.*"}) {
-		t.Errorf("endpoints = %+v, want gateway forwarding gateway.*", cfg.Endpoints)
+	if len(cfg.Endpoints) != 1 || !slices.Equal(cfg.Endpoints[0].ForwardRunTags, []string{"gateway.pipeline"}) {
+		t.Errorf("endpoints = %+v, want gateway forwarding gateway.pipeline", cfg.Endpoints)
 	}
 }
