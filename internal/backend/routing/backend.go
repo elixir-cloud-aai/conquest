@@ -78,6 +78,8 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 	}
 	// for endpoints that name the user a task is for (on_behalf_of_header)
 	ctx = remote.WithRunOwner(ctx, run.Owner)
+	// for endpoints that forward run tags (forward_run_tags)
+	ctx = remote.WithRunTags(ctx, run.Tags)
 
 	var refusals []string // what the run's owner may read of each refusal
 	for _, name := range rec.Candidates {

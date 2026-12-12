@@ -34,8 +34,9 @@ type TaskLister interface {
 // endpoint. Fields Conquest doesn't model are kept as they are.
 //
 //   - Server-set fields are dropped.
-//   - Conquest's own tags (conquest_*, conquest.*) are dropped; the
-//     endpoint's configured tags and the Conquest task ID are added.
+//   - Conquest's own tags (conquest_*, conquest.*) are dropped; the run's
+//     tags the endpoint forwards (ForwardRunTags, not over the task's own),
+//     the endpoint's configured tags and the Conquest task ID are added.
 //   - Outputs are adapted to what TES servers support (rewriteOutputs).
 //   - With the gateway style, DIRECTORY inputs become one FILE input per
 //     object.
@@ -58,6 +59,11 @@ func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig
 			if !isConquestTag(k) {
 				tags[k] = v
 			}
+		}
+	}
+	for k, v := range cfg.forwardedRunTags(ctx) {
+		if _, set := tags[k]; !set {
+			tags[k] = v
 		}
 	}
 	for k, v := range cfg.Tags {

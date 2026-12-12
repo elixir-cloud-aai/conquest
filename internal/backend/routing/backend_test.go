@@ -6,8 +6,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -23,12 +26,14 @@ type fakeBackend struct {
 	submitted []string
 	refreshed []string
 	cancelled []string
-	owners    []string // run owner in each Submit's context
+	owners    []string            // run owner in each Submit's context
+	runTags   []map[string]string // run tags in each Submit's context
 }
 
 func (f *fakeBackend) Submit(ctx context.Context, task *domain.Task) error {
 	f.submitted = append(f.submitted, task.TaskID)
 	f.owners = append(f.owners, remote.RunOwnerFromContext(ctx))
+	f.runTags = append(f.runTags, remote.RunTagsFromContext(ctx))
 	if f.submitErr != nil {
 		return f.submitErr
 	}
@@ -259,6 +264,79 @@ func TestSubmitNamesTheRunOwnerToARemoteEndpoint(t *testing.T) {
 	}
 	if v := got[0].Get("X-On-Behalf-Of"); v != "alice" {
 		t.Errorf("X-On-Behalf-Of = %q, want alice", v)
+	}
+}
+
+func TestSubmitPassesTheRunTags(t *testing.T) {
+	runTags := map[string]string{DataClassTag: "public", "gateway.pipeline": "locality"}
+	b, _, _, tesk := setup(t, runTags)
+
+	if err := b.Submit(context.Background(), taskWith(nfTask)); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+
+	if len(tesk.runTags) != 1 || !maps.Equal(tesk.runTags[0], runTags) {
+		t.Errorf("backend saw run tags %v, want %v", tesk.runTags, runTags)
+	}
+}
+
+// End to end from a federation config file through a real remote backend:
+// the endpoint gets the run tags that match its forward_run_tags, and run
+// tags overwrite neither its own tags nor conquest_task_id.
+func TestSubmitForwardsAllowListedRunTagsToARemoteEndpoint(t *testing.T) {
+	var got []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		got = append(got, body)
+		_, _ = io.WriteString(w, `{"id":"remote-1"}`)
+	}))
+	t.Cleanup(srv.Close)
+	file := filepath.Join(t.TempDir(), "federation.yaml")
+	config := `
+endpoints:
+  - name: gateway
+    url: ` + srv.URL + `/ga4gh/tes/v1
+    tags: {gateway.backends: tesk}
+    forward_run_tags: ["gateway.*"]
+    data_classes: [unclassified]
+routing:
+  rules:
+    - name: all
+      match: {}
+      backends: [gateway]
+`
+	if err := os.WriteFile(file, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(file)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	payload, _ := json.Marshal(map[string]any{"tags": map[string]string{
+		"gateway.pipeline":     "locality",
+		"gateway.backends":     "forged",
+		"conquest_task_id":     "forged",
+		"conquest.tes_backend": "gateway",
+		"project":              "not forwarded",
+	}})
+	runs := fakeRuns{"r1": {RunID: "r1", WorkflowEngine: "nextflow", RequestPayload: payload}}
+	b, err := New(cfg, &fakeBackend{name: "local"}, runs, "conquest", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	task := taskWith(nfTask)
+
+	if err := b.Submit(context.Background(), task); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+
+	if task.BackendName != "gateway" || len(got) != 1 {
+		t.Fatalf("task = %+v, requests = %d", task, len(got))
+	}
+	want := map[string]any{"gateway.pipeline": "locality", "gateway.backends": "tesk", remote.TaskIDTag: "t1"}
+	if tags, _ := got[0]["tags"].(map[string]any); !maps.Equal(tags, want) {
+		t.Errorf("tags = %v, want %v", tags, want)
 	}
 }
 
