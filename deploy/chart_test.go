@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/anuragxxd/conquest/internal/backend/routing"
 )
 
 // object is one rendered manifest.
@@ -456,5 +459,39 @@ func TestChart_TaskLogs(t *testing.T) {
 		if v := serverEnv(t, mustRender(t, set))["CONQUEST_TASK_LOGS"]; v != "false" {
 			t.Errorf("%s: CONQUEST_TASK_LOGS = %q, want false", set, v)
 		}
+	}
+}
+
+// An endpoint's forward_run_tags reaches the federation config as a
+// setting Conquest accepts; the chart's default config forwards none.
+func TestChart_FederationForwardRunTags(t *testing.T) {
+	load := func(objs []object) *routing.Config {
+		t.Helper()
+		sec := find(objs, "Secret", "conquest-federation")
+		if sec == nil {
+			t.Fatal("no federation Secret")
+		}
+		file := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(file, []byte(str(get(sec, "stringData", "config.yaml"))), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := routing.LoadConfig(file)
+		if err != nil {
+			t.Fatalf("federation config: %v", err)
+		}
+		return cfg
+	}
+
+	if cfg := load(mustRender(t, "federation.enabled=true")); len(cfg.Endpoints) != 0 {
+		t.Errorf("default endpoints = %+v, want none", cfg.Endpoints)
+	}
+	cfg := load(mustRender(t,
+		"federation.enabled=true",
+		"federation.config.endpoints[0].name=gateway",
+		"federation.config.endpoints[0].url=https://gateway.example.org/ga4gh/tes/v1",
+		"federation.config.endpoints[0].forward_run_tags[0]=gateway.*",
+	))
+	if len(cfg.Endpoints) != 1 || !slices.Equal(cfg.Endpoints[0].ForwardRunTags, []string{"gateway.*"}) {
+		t.Errorf("endpoints = %+v, want gateway forwarding gateway.*", cfg.Endpoints)
 	}
 }

@@ -1009,6 +1009,7 @@ endpoints:
     optional_file_outputs: true          # missing FILE outputs are skipped, as locally
     data_classes: [public]               # run tag conquest.data_class must be listed
     client_selectable: true              # clients may pick it with a hint
+    forward_run_tags: ["gateway.*"]      # run tags copied onto its tasks (off by default)
     max_cpu_cores: 16
 routing:
   client_hints: true
@@ -1047,6 +1048,31 @@ Nextflow brace globs (`*{1,2}.fq.gz`) are expanded into plain wildcards, which
 TES servers' glob implementations lack. For Nextflow tasks, TES 1.1 endpoints
 are also asked for every `.command.*` file (e.g. `.command.env`, which
 nf-ga4gh doesn't declare), as Conquest's own filer uploads them.
+
+**Forwarding run tags.** By default, a forwarded task carries no tags of
+its WES run: run tags only steer Conquest's own routing. An endpoint can
+take some of them with `forward_run_tags`, glob patterns (as `task_names`,
+Go's `path.Match`) on run tag keys:
+
+```yaml
+endpoints:
+  - name: gateway
+    url: https://gateway.example.org/ga4gh/tes/v1
+    forward_run_tags: ["gateway.*"]
+```
+
+Every task of a run sent to that endpoint then carries the run's tags whose
+keys match a pattern, e.g. a run started with the tag
+`gateway.pipeline: locality` lets the TES gateway behind it route each task
+with that choice. Conquest gives these tags no meaning of its own. Run tags
+never overwrite other tags: the task's own tags (from the engine) come
+first, and the endpoint's `tags` and `conquest_task_id` always win.
+Conquest's own run tags (`conquest_*`, `conquest.*`, e.g.
+`conquest.data_class`) are never forwarded, whatever the patterns. Tasks
+that run locally are unchanged. Forward only keys the endpoint expects:
+run tags are set by whoever starts the run, so the endpoint must check
+them (e.g. which routing choices that user may make) as it checks any
+client's tags.
 
 **Storage gateway: no S3 credentials at remote sites.** With
 `s3_url_style: gateway` (chart: `storageGateway.*`), a forwarded task's S3
