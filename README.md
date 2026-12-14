@@ -1146,10 +1146,13 @@ derived from the secret, so a new secret gets a new ID). To rotate the
 secret without failing tasks in flight, set the new secret, and the old one
 as `CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET` with the end of the overlap in
 `CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL` (RFC 3339; chart
-`storageGateway.previousSecret.existingSecret` and `.until`). New tokens use
-the new secret; tokens of the old one work until the overlap ends, then get
-`404`. Choose an overlap longer than your longest task plus its time in
-remote queues, then remove the previous secret.
+`storageGateway.previousSecret.existingSecret` and `.until`, and `.keyID` if
+you set `storageGateway.keyID`). New tokens use the new secret; tokens of the
+old one work until the overlap ends, then get `404`. Choose an overlap longer
+than your longest task plus its time in remote queues, then remove the
+previous secret. With the chart's generated secret, copy its Secret
+(`<chart fullname>-storage-gateway`) to a new name for `previousSecret.existingSecret`,
+then delete the generated one so the next upgrade generates a new secret.
 
 *Upgrading from the path format.* Before this format, URLs carried a
 task-wide HMAC of the task ID in the path
@@ -1217,7 +1220,10 @@ notice.
 
 - Access to Conquest's objects: through the storage gateway, or else read and
   write access to Conquest's bucket configured on the remote side (not with
-  per-run buckets, see Run buckets).
+  per-run buckets, see Run buckets). Through the gateway, the remote filer
+  must keep the URL's query (`?cap=`) when it derives the URLs of files below
+  `DIRECTORY` and wildcard outputs: checked in the code of tesk-core and
+  Poiesis, unchecked for Funnel.
 - Executor images pullable from there (Conquest's Snakemake task image too).
 - Files staged so the executor's image user can write next to them:
   Conquest's Snakemake task image runs as root for that reason (see Pod
