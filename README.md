@@ -1100,8 +1100,11 @@ entry and one direction:
   keys below its URL (`DIRECTORY`; directory inputs are expanded into one
   `FILE` input per object, since HTTP can't list, so each object gets its
   own token);
-- an output's token allows `PUT` of its object (`FILE`) or of the keys below
-  its URL (`DIRECTORY` and wildcard outputs).
+- an output's token allows `PUT` of its object (`FILE`, also when sent as a
+  single-file wildcard on its directory's URL with `optional_file_outputs`)
+  or of the keys below its URL (`DIRECTORY` and wildcard outputs); the
+  output Conquest adds for Nextflow's control files (`.command.*`) allows
+  only keys in its directory whose names start with `.command.`.
 
 A token used for another entry or in the other direction gets `403`; a
 tampered or forged one, or one of an unknown or expired key, gets `404`, as
@@ -1112,8 +1115,9 @@ task's stored request. The token is
 <key ID>.<grant>.<base64url(object)>.<base64url(HMAC-SHA256)>
 ```
 
-where the grant is `r` (read) or `w` (write), followed by `p` for a prefix,
-the object is `<bucket>/<key>` (a prefix ends in `/`), and the HMAC covers
+where the grant is `r` (read) or `w` (write), followed by `p` for a prefix
+or `n` for a name prefix, the object is `<bucket>/<key>` (a prefix ends in
+`/`; a name prefix is `<bucket>/<directory>/<name prefix>`), and the HMAC covers
 the task ID, the grant and the object (`t` with no object is the task-wide
 grant of Conquest's own task pods). Tokens carry nothing secret but the
 HMAC; anyone who holds one can use it until it stops working.
@@ -1155,7 +1159,13 @@ upgrade keep those URLs; `CONQUEST_STORAGE_GATEWAY_LEGACY_URLS` (chart
 signed with the current or, during the overlap, the previous secret. Set it
 to `false` once those tasks have ended; a later release turns it off by
 default. During a rolling upgrade, a replica of the earlier release answers
-the new URLs with `404`.
+the new URLs with `404`. In order:
+
+1. Upgrade the server and `CONQUEST_IMAGE` (the task pods' image) together,
+   with `CONQUEST_STORAGE_GATEWAY_LEGACY_URLS=true` (the default).
+2. Wait until the tasks created before the upgrade have ended (plus the
+   gateway's grace period of 10 minutes).
+3. Set `CONQUEST_STORAGE_GATEWAY_LEGACY_URLS=false`.
 
 **Naming the user a task is for.** Remote endpoints see Conquest's
 credentials, not the user who started the run. A gateway that lets a trusted
@@ -1629,6 +1639,11 @@ authenticated.
   and their provenance): on by default (`taskLogs.enabled`); remote
   tasks' executor stdout and stderr go to their run owners through run
   files only.
+- **Storage gateway** (see Storage gateway): `storageGateway.legacyURLs`
+  is `true` by default, so URLs of the earlier path format keep working;
+  set it to `false` once the tasks created before the upgrade have ended.
+  Leave the query out of access logs for `/storage/v1/t/`, or restrict
+  who reads them.
 - **Routes**: the chart creates no Ingress or HTTPRoute. Route publicly
   only what callers outside the cluster need: `/ga4gh/wes/v1/` for
   workflow submitters and, with remote TES endpoints
