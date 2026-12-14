@@ -11,12 +11,14 @@
 // one direction: an input's token allows GET and HEAD of its object (FILE)
 // or of keys below its prefix (DIRECTORY), an output's token allows PUT of
 // its object (FILE) or of keys below its prefix (DIRECTORY and wildcard
-// outputs). A token is
+// outputs), or of keys in one directory with a name prefix (Nextflow's
+// control files). A token is
 //
 //	<key ID>.<grant>.<base64url(object)>.<base64url(HMAC)>
 //
-// where the grant is "r" or "w", followed by "p" for a prefix, the object is
-// "<bucket>/<key>" (a prefix ends in "/"), and the HMAC covers the task ID,
+// where the grant is "r" or "w", followed by "p" for a prefix or "n" for a
+// name prefix, the object is "<bucket>/<key>" (a prefix ends in "/"), and
+// the HMAC covers the task ID,
 // grant and object. The key ID names the secret that signed it, so the
 // secret can rotate while tasks are in flight (Config.PreviousSecret).
 //
@@ -250,34 +252,68 @@ func (g *Gateway) SetRunStorage(rs RunStorage) { g.runs = rs }
 
 // Grants of capability tokens.
 const (
-	grantRead        = "r"  // GET and HEAD of one object
-	grantReadPrefix  = "rp" // GET and HEAD of keys below a prefix
-	grantWrite       = "w"  // PUT of one object
-	grantWritePrefix = "wp" // PUT of keys below a prefix
-	grantTask        = "t"  // whatever the task's request allows
+	grantRead            = "r"  // GET and HEAD of one object
+	grantReadPrefix      = "rp" // GET and HEAD of keys below a prefix
+	grantReadNamePrefix  = "rn" // GET and HEAD of keys in a directory with a name prefix
+	grantWrite           = "w"  // PUT of one object
+	grantWritePrefix     = "wp" // PUT of keys below a prefix
+	grantWriteNamePrefix = "wn" // PUT of keys in a directory with a name prefix
+	grantTask            = "t"  // whatever the task's request allows
 )
 
-// EntryURL returns the capability URL of one TES input (write false) or
-// output (write true) of a task: for one object, or, with prefix
-// (DIRECTORY and wildcard entries), for the keys below key, which the
-// remote filer appends to the URL's path. The capability allows that entry,
-// in that direction, only.
-func (g *Gateway) EntryURL(taskID, bucket, key string, write, prefix bool) string {
-	grant, object := grantRead, bucket+"/"+key
-	switch {
-	case write && prefix:
-		grant, object = grantWritePrefix, dirPrefix(object)
-	case write:
-		grant = grantWrite
-	case prefix:
-		grant, object = grantReadPrefix, dirPrefix(object)
+// Scope is what an entry's capability covers.
+type Scope int
+
+const (
+	// Object is one object (FILE entries).
+	Object Scope = iota
+	// Prefix is the keys below a prefix (DIRECTORY and wildcard entries).
+	Prefix
+	// NamePrefix is the keys in one directory whose names start with a
+	// given prefix, e.g. ".command." for Nextflow's control files.
+	NamePrefix
+)
+
+// Grant is what an entry's capability allows.
+type Grant struct {
+	// Write allows PUT (outputs); otherwise GET and HEAD (inputs).
+	Write bool
+	Scope Scope
+	// Key is the object, prefix or "<directory>/<name prefix>" the grant
+	// covers, in the URL's bucket; empty: the URL's key. Set it when the
+	// remote filer reaches the entry below the URL's key, e.g. a FILE
+	// output sent as a single-file wildcard on its directory's URL.
+	Key string
+}
+
+// EntryURL returns the capability URL of one TES input or output of a task:
+// the URL of key, carrying a capability that allows grant only. For Prefix
+// and NamePrefix grants and for grants on a Key below the URL's key, the
+// remote filer appends the rest of the path to the URL's path.
+func (g *Gateway) EntryURL(taskID, bucket, key string, grant Grant) string {
+	object := key
+	if grant.Key != "" {
+		object = grant.Key
+	}
+	object = bucket + "/" + object
+	var name string
+	switch grant.Scope {
+	case Prefix:
+		name, object = grantReadPrefix, dirPrefix(object)
+	case NamePrefix:
+		name = grantReadNamePrefix
+	default:
+		name = grantRead
+	}
+	if grant.Write {
+		name = "w" + name[1:]
 	}
 	segments := strings.Split(key, "/")
 	for i, s := range segments {
 		segments[i] = url.PathEscape(s)
 	}
 	return fmt.Sprintf("%s%s/%s/%s/%s?cap=%s", g.cfg.PublicURL, RoutePrefix, url.PathEscape(taskID),
-		url.PathEscape(bucket), strings.Join(segments, "/"), g.token(taskID, grant, object))
+		url.PathEscape(bucket), strings.Join(segments, "/"), g.token(taskID, name, object))
 }
 
 // TaskRoot returns the task-wide capability URL of a task on the given base
@@ -324,7 +360,7 @@ func (g *Gateway) verify(taskID, token string) (capability, bool) {
 	}
 	kid, grant := parts[0], parts[1]
 	switch grant {
-	case grantRead, grantReadPrefix, grantWrite, grantWritePrefix, grantTask:
+	case grantRead, grantReadPrefix, grantReadNamePrefix, grantWrite, grantWritePrefix, grantWriteNamePrefix, grantTask:
 	default:
 		return capability{}, false
 	}
@@ -341,8 +377,10 @@ func (g *Gateway) verify(taskID, token string) (capability, bool) {
 		return capability{}, false
 	}
 	c := capability{grant: grant, object: string(object)}
-	if (grant == grantTask) != (c.object == "") ||
-		(grant == grantReadPrefix || grant == grantWritePrefix) != strings.HasSuffix(c.object, "/") {
+	prefix := grant == grantReadPrefix || grant == grantWritePrefix
+	namePrefix := grant == grantReadNamePrefix || grant == grantWriteNamePrefix
+	if (grant == grantTask) != (c.object == "") || (prefix && !strings.HasSuffix(c.object, "/")) ||
+		(namePrefix && strings.HasSuffix(c.object, "/")) {
 		return capability{}, false // never issued
 	}
 	return c, true
@@ -388,13 +426,16 @@ func (c capability) allows(method, bucket, key string) bool {
 	if c.grant == grantTask {
 		return true // the task's request decides
 	}
-	write := c.grant == grantWrite || c.grant == grantWritePrefix
-	if write != (method == http.MethodPut) {
+	if strings.HasPrefix(c.grant, "w") != (method == http.MethodPut) {
 		return false
 	}
 	obj := bucket + "/" + key
-	if c.grant == grantRead || c.grant == grantWrite {
+	switch c.grant {
+	case grantRead, grantWrite:
 		return obj == c.object
+	case grantReadNamePrefix, grantWriteNamePrefix:
+		rest, ok := strings.CutPrefix(obj, c.object)
+		return ok && rest != "" && !strings.Contains(rest, "/")
 	}
 	return len(obj) > len(c.object) && strings.HasPrefix(obj, c.object)
 }

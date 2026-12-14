@@ -560,6 +560,18 @@ type gatewayStorage struct {
 	bound storagegw.Bound
 }
 
+// EntryURL issues a gateway capability URL for one remote task entry.
+func (g gatewayStorage) EntryURL(taskID, bucket, key string, grant remote.Grant) string {
+	scope := storagegw.Object
+	switch grant.Scope {
+	case remote.ScopePrefix:
+		scope = storagegw.Prefix
+	case remote.ScopeNamePrefix:
+		scope = storagegw.NamePrefix
+	}
+	return g.Gateway.EntryURL(taskID, bucket, key, storagegw.Grant{Write: grant.Write, Scope: scope, Key: grant.Key})
+}
+
 func (g gatewayStorage) ListPrefix(ctx context.Context, bucket, prefix string) ([]string, error) {
 	return g.lister.ListPrefix(ctx, bucket, prefix)
 }

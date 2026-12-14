@@ -19,11 +19,32 @@ var serverFields = []string{"id", "state", "logs", "creation_time"}
 // credentials: capability URLs of the storage gateway, and listings to
 // expand directory inputs, which HTTP can't list.
 type Storage interface {
-	// EntryURL returns the capability URL of one input (write false) or
-	// output (write true) of a task, for one object or, with prefix, the
-	// keys below key; it allows that entry, in that direction, only.
-	EntryURL(taskID, bucket, key string, write, prefix bool) string
+	// EntryURL returns the URL of key for one input or output of a task,
+	// carrying a capability that allows grant only.
+	EntryURL(taskID, bucket, key string, grant Grant) string
 	ListPrefix(ctx context.Context, bucket, prefix string) ([]string, error)
+}
+
+// Scope is what an entry's capability covers.
+type Scope int
+
+const (
+	// ScopeObject is one object (FILE entries).
+	ScopeObject Scope = iota
+	// ScopePrefix is the keys below a prefix (DIRECTORY and wildcard
+	// entries).
+	ScopePrefix
+	// ScopeNamePrefix is the keys in one directory whose names start with
+	// a prefix (Key "<directory>/<name prefix>").
+	ScopeNamePrefix
+)
+
+// Grant is what an entry's capability allows: PUT (Write) or GET and HEAD,
+// of Key (default: the entry URL's key) within Scope.
+type Grant struct {
+	Write bool
+	Scope Scope
+	Key   string
 }
 
 // TaskLister is a Storage that lists with the credentials of the task's run
@@ -76,7 +97,7 @@ func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig
 	tags[TaskIDTag] = taskID
 	task["tags"] = tags
 
-	rewriteOutputs(task, cfg)
+	grants := rewriteOutputs(task, cfg)
 	if cfg.S3URLStyle == S3StyleGateway {
 		if st == nil {
 			return nil, fmt.Errorf("s3_url_style %q needs the storage gateway", S3StyleGateway)
@@ -88,7 +109,7 @@ func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig
 
 	for _, field := range []string{"inputs", "outputs"} {
 		items, _ := task[field].([]any)
-		for _, item := range items {
+		for i, item := range items {
 			obj, ok := item.(map[string]any)
 			if !ok {
 				continue
@@ -97,7 +118,11 @@ func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig
 			if !ok || raw == "" {
 				continue
 			}
-			rewritten, err := s3URLFor(raw, cfg, taskID, st, field == "outputs", isPrefixEntry(obj, field == "outputs"))
+			grant, ok := grants[i]
+			if field != "outputs" || !ok {
+				grant = entryGrant(obj, field == "outputs")
+			}
+			rewritten, err := s3URLFor(raw, cfg, taskID, st, grant)
 			if err != nil {
 				return nil, fmt.Errorf("%s url %q: %w", field, raw, err)
 			}
@@ -166,7 +191,7 @@ func expandDirectoryInputs(ctx context.Context, task map[string]any, taskID stri
 	return nil
 }
 
-func s3URLFor(raw string, cfg *EndpointConfig, taskID string, st Storage, write, prefix bool) (string, error) {
+func s3URLFor(raw string, cfg *EndpointConfig, taskID string, st Storage, grant Grant) (string, error) {
 	if cfg.S3URLStyle != S3StyleGateway || !strings.HasPrefix(raw, "s3://") {
 		return s3URL(raw, cfg.S3URLStyle, cfg.S3Host)
 	}
@@ -174,17 +199,18 @@ func s3URLFor(raw string, cfg *EndpointConfig, taskID string, st Storage, write,
 	if err != nil || u.Host == "" {
 		return "", fmt.Errorf("not an s3://<bucket>/<key> URL")
 	}
-	return st.EntryURL(taskID, u.Host, strings.TrimPrefix(u.Path, "/"), write, prefix), nil
+	return st.EntryURL(taskID, u.Host, strings.TrimPrefix(u.Path, "/"), grant), nil
 }
 
-// isPrefixEntry reports whether an input or output names the keys below its
-// URL rather than one object: DIRECTORY entries and wildcard outputs.
-func isPrefixEntry(entry map[string]any, output bool) bool {
-	if output {
-		return outputType(entry) == "DIRECTORY" || isWildcard(entry)
-	}
+// entryGrant is the grant of an input or output for its own URL: its
+// object, or the keys below it for DIRECTORY entries and wildcard outputs.
+func entryGrant(entry map[string]any, output bool) Grant {
+	g := Grant{Write: output, Scope: ScopeObject}
 	t, _ := entry["type"].(string)
-	return t == "DIRECTORY"
+	if t == "DIRECTORY" || (output && isWildcard(entry)) {
+		g.Scope = ScopePrefix
+	}
+	return g
 }
 
 func isConquestTag(key string) bool {

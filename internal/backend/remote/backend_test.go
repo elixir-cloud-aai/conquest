@@ -495,15 +495,16 @@ type fakeStorage struct{ objects map[string][]string }
 
 // EntryURL names the grant in the fake capability, so tests see which
 // entry got which.
-func (f fakeStorage) EntryURL(taskID, bucket, key string, write, prefix bool) string {
-	grant := "r"
-	if write {
-		grant = "w"
+func (f fakeStorage) EntryURL(taskID, bucket, key string, grant Grant) string {
+	name := "r"
+	if grant.Write {
+		name = "w"
 	}
-	if prefix {
-		grant += "p"
+	name += map[Scope]string{ScopeObject: "", ScopePrefix: "p", ScopeNamePrefix: "n"}[grant.Scope]
+	if grant.Key != "" {
+		name += ":" + grant.Key
 	}
-	return "https://gw.example.org/storage/v1/t/" + taskID + "/" + bucket + "/" + key + "?cap=" + grant
+	return "https://gw.example.org/storage/v1/t/" + taskID + "/" + bucket + "/" + key + "?cap=" + name
 }
 
 func (f fakeStorage) ListPrefix(_ context.Context, bucket, prefix string) ([]string, error) {
@@ -567,18 +568,18 @@ func TestGatewayStyle(t *testing.T) {
 		urls = append(urls, out.(map[string]any)["url"].(string))
 	}
 	wantURLs = []string{
-		"https://gw.example.org/storage/v1/t/t1/conquest/run/work?cap=wp",          // wildcard
-		"https://gw.example.org/storage/v1/t/t1/conquest/run/work/.exitcode?cap=w", // FILE
-		"https://gw.example.org/storage/v1/t/t1/conquest/run/results/dir?cap=wp",   // DIRECTORY
-		"https://gw.example.org/storage/v1/t/t1/conquest/run/work?cap=wp",          // .command.* added for Nextflow
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/work?cap=wp",                    // wildcard
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/work/.exitcode?cap=w",           // FILE
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/results/dir?cap=wp",             // DIRECTORY
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/work?cap=wn:run/work/.command.", // .command.* added for Nextflow
 	}
 	if strings.Join(urls, ",") != strings.Join(wantURLs, ",") {
 		t.Errorf("output urls = %v", urls)
 	}
 }
 
-// FILE outputs sent as single-file wildcards get a prefix capability for
-// their directory, where the remote server uploads them.
+// FILE outputs sent as single-file wildcards on their directory's URL get
+// an exact capability for their object.
 func TestGatewayStyleOptionalFileOutputs(t *testing.T) {
 	fake := &fakeTES{}
 	srv := httptest.NewServer(fake)
@@ -598,7 +599,7 @@ func TestGatewayStyleOptionalFileOutputs(t *testing.T) {
 		t.Fatalf("submit: %v", err)
 	}
 	out := fake.created[0]["outputs"].([]any)[0].(map[string]any)
-	if out["url"] != "https://gw.example.org/storage/v1/t/t1/conquest/run/out/?cap=wp" {
+	if out["url"] != "https://gw.example.org/storage/v1/t/t1/conquest/run/out/?cap=w:run/out/report.txt" {
 		t.Errorf("output = %v", out)
 	}
 }

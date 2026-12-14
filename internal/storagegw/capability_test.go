@@ -14,8 +14,8 @@ func TestCapabilityInQuery(t *testing.T) {
 	gw, _, _ := newGateway(t, activeTask())
 
 	for name, raw := range map[string]string{
-		"entry":     gw.EntryURL("t1", "conquest", "run/work/ab/.command.sh", false, false),
-		"prefix":    gw.EntryURL("t1", "conquest", "run/results/dir", true, true),
+		"entry":     gw.EntryURL("t1", "conquest", "run/work/ab/.command.sh", Grant{}),
+		"prefix":    gw.EntryURL("t1", "conquest", "run/results/dir", Grant{Write: true, Scope: Prefix}),
 		"task root": gw.TaskRoot("http://conquest.ns.svc", "t1"),
 	} {
 		u, err := url.Parse(raw)
@@ -32,7 +32,7 @@ func TestCapabilityInQuery(t *testing.T) {
 			t.Errorf("%s: secret material in the path of %s", name, raw)
 		}
 	}
-	if got := gw.EntryURL("t1", "conquest", "run/a b/c", false, false); !strings.HasPrefix(got,
+	if got := gw.EntryURL("t1", "conquest", "run/a b/c", Grant{}); !strings.HasPrefix(got,
 		"http://conquest.example.org:30794/storage/v1/t/t1/conquest/run/a%20b/c?cap=") {
 		t.Errorf("entry URL = %s", got)
 	}
@@ -41,11 +41,11 @@ func TestCapabilityInQuery(t *testing.T) {
 // Each entry's capability reaches that entry, in its direction, only.
 func TestEntryCapabilities(t *testing.T) {
 	gw, _, h := newGateway(t, activeTask())
-	fileIn := gw.EntryURL("t1", "conquest", "run/work/ab/.command.sh", false, false)
-	dirIn := gw.EntryURL("t1", "conquest", "run/bundle", false, true)
-	fileOut := gw.EntryURL("t1", "conquest", "run/work/ab/.exitcode", true, false)
-	globOut := gw.EntryURL("t1", "conquest", "run/work/ab", true, true)
-	dirOut := gw.EntryURL("t1", "conquest", "run/results/dir", true, true)
+	fileIn := gw.EntryURL("t1", "conquest", "run/work/ab/.command.sh", Grant{})
+	dirIn := gw.EntryURL("t1", "conquest", "run/bundle", Grant{Scope: Prefix})
+	fileOut := gw.EntryURL("t1", "conquest", "run/work/ab/.exitcode", Grant{Write: true})
+	globOut := gw.EntryURL("t1", "conquest", "run/work/ab", Grant{Write: true, Scope: Prefix})
+	dirOut := gw.EntryURL("t1", "conquest", "run/results/dir", Grant{Write: true, Scope: Prefix})
 
 	for _, tc := range []struct {
 		name, method, url string
@@ -92,10 +92,10 @@ func TestEntryCapabilities(t *testing.T) {
 func TestEntryCapabilityWithinRequest(t *testing.T) {
 	gw, p, h := newGateway(t, activeTask())
 
-	if rec := do(t, h, http.MethodGet, gw.EntryURL("t1", "conquest", "run/elsewhere/x", false, false)); rec.Code != http.StatusForbidden {
+	if rec := do(t, h, http.MethodGet, gw.EntryURL("t1", "conquest", "run/elsewhere/x", Grant{})); rec.Code != http.StatusForbidden {
 		t.Errorf("read outside the request: status = %d, want 403", rec.Code)
 	}
-	if rec := do(t, h, http.MethodPut, objectBelow(gw.EntryURL("t1", "conquest", "run/elsewhere", true, true), "y")); rec.Code != http.StatusForbidden {
+	if rec := do(t, h, http.MethodPut, objectBelow(gw.EntryURL("t1", "conquest", "run/elsewhere", Grant{Write: true, Scope: Prefix}), "y")); rec.Code != http.StatusForbidden {
 		t.Errorf("write outside the request: status = %d, want 403", rec.Code)
 	}
 	if len(p.calls) != 0 {
@@ -107,7 +107,7 @@ func TestEntryCapabilityWithinRequest(t *testing.T) {
 // are (404).
 func TestTamperedCapabilities(t *testing.T) {
 	gw, p, h := newGateway(t, activeTask())
-	good := gw.EntryURL("t1", "conquest", "run/work/ab/.command.sh", false, false)
+	good := gw.EntryURL("t1", "conquest", "run/work/ab/.command.sh", Grant{})
 	base, query, _ := strings.Cut(good, "?")
 	token := strings.TrimPrefix(query, "cap=")
 	parts := strings.Split(token, ".")
@@ -178,7 +178,7 @@ func TestLegacyPathCapabilities(t *testing.T) {
 		t.Errorf("forged legacy signature: status = %d", rec.Code)
 	}
 	// new URLs keep working next to the old ones
-	if rec := do(t, h, http.MethodGet, gw.EntryURL("t1", "conquest", "run/work/ab/.command.sh", false, false)); rec.Code != http.StatusTemporaryRedirect {
+	if rec := do(t, h, http.MethodGet, gw.EntryURL("t1", "conquest", "run/work/ab/.command.sh", Grant{})); rec.Code != http.StatusTemporaryRedirect {
 		t.Errorf("new URL with the transition setting: status = %d", rec.Code)
 	}
 }
@@ -188,7 +188,7 @@ func TestLegacyPathCapabilities(t *testing.T) {
 func TestKeyRotation(t *testing.T) {
 	oldSecret := []byte(strings.Repeat("o", 32))
 	oldGW, _, _ := newGatewayWith(t, activeTask(), Config{Secret: oldSecret, KeyID: "k1", LegacyURLs: true})
-	issued := oldGW.EntryURL("t1", "conquest", "run/work/ab/.command.sh", false, false)
+	issued := oldGW.EntryURL("t1", "conquest", "run/work/ab/.command.sh", Grant{})
 	if !strings.Contains(issued, "?cap=k1.") {
 		t.Fatalf("capability without its key ID: %s", issued)
 	}
@@ -199,7 +199,7 @@ func TestKeyRotation(t *testing.T) {
 		Secret: secret, KeyID: "k2", LegacyURLs: true,
 		PreviousSecret: oldSecret, PreviousKeyID: "k1", PreviousUntil: now.Add(time.Hour),
 	})
-	if got := gw.EntryURL("t1", "conquest", "run/x", false, false); !strings.Contains(got, "?cap=k2.") {
+	if got := gw.EntryURL("t1", "conquest", "run/x", Grant{}); !strings.Contains(got, "?cap=k2.") {
 		t.Errorf("new capabilities must use the current key: %s", got)
 	}
 
@@ -239,5 +239,58 @@ func TestDerivedKeyID(t *testing.T) {
 	}
 	if strings.Contains(string(secret), a.keys[0].id) {
 		t.Errorf("key ID %q reveals the secret", a.keys[0].id)
+	}
+}
+
+// A FILE output that a remote server uploads below its directory's URL (a
+// single-file wildcard) gets an exact capability for its object.
+func TestEntryCapabilityForObjectBelowTheURL(t *testing.T) {
+	gw, _, h := newGateway(t, activeTask())
+	dirURL := gw.EntryURL("t1", "conquest", "run/work/ab", Grant{Write: true, Key: "run/work/ab/.exitcode"})
+
+	if !strings.HasPrefix(dirURL, "http://conquest.example.org:30794/storage/v1/t/t1/conquest/run/work/ab?cap=") {
+		t.Fatalf("URL = %s", dirURL)
+	}
+	if rec := do(t, h, http.MethodPut, objectBelow(dirURL, ".exitcode")); rec.Code != http.StatusTemporaryRedirect {
+		t.Errorf("the object: status = %d", rec.Code)
+	}
+	for _, rel := range []string{"report.html", ".exitcode2", "sub/.exitcode"} {
+		if rec := do(t, h, http.MethodPut, objectBelow(dirURL, rel)); rec.Code != http.StatusForbidden {
+			t.Errorf("%s: status = %d, want 403", rel, rec.Code)
+		}
+	}
+}
+
+// Nextflow's control files output (.command.*) reaches keys in its
+// directory whose names start with ".command.", nothing else.
+func TestEntryCapabilityNamePrefix(t *testing.T) {
+	gw, _, h := newGateway(t, activeTask())
+	dirURL := gw.EntryURL("t1", "conquest", "run/work/ab", Grant{Write: true, Scope: NamePrefix, Key: "run/work/ab/.command."})
+
+	for rel, want := range map[string]int{
+		".command.env":   http.StatusTemporaryRedirect,
+		".command.trace": http.StatusTemporaryRedirect,
+		".command.":      http.StatusForbidden, // the prefix itself
+		".exitcode":      http.StatusForbidden,
+		"report.html":    http.StatusForbidden,
+		".command.x/y":   http.StatusForbidden, // below, not in, the directory
+	} {
+		if rec := do(t, h, http.MethodPut, objectBelow(dirURL, rel)); rec.Code != want {
+			t.Errorf("PUT %s: status = %d, want %d", rel, rec.Code, want)
+		}
+	}
+	if rec := do(t, h, http.MethodGet, objectBelow(dirURL, ".command.env")); rec.Code != http.StatusForbidden {
+		t.Errorf("GET: status = %d, want 403", rec.Code)
+	}
+}
+
+// A FILE entry whose key ends in "/" gets a capability that works.
+func TestEntryCapabilityKeyWithTrailingSlash(t *testing.T) {
+	task := activeTask()
+	task.TaskRequestPayload = []byte(`{"outputs": [{"url": "s3://conquest/run/out/", "path": "/work/out", "type": "FILE"}]}`)
+	gw, _, h := newGateway(t, task)
+
+	if rec := do(t, h, http.MethodPut, gw.EntryURL("t1", "conquest", "run/out/", Grant{Write: true})); rec.Code != http.StatusTemporaryRedirect {
+		t.Errorf("status = %d", rec.Code)
 	}
 }
