@@ -552,4 +552,9 @@ func TestChart_StorageGatewayKeys(t *testing.T) {
 	if _, err := render(t, append(gateway, "storageGateway.previousSecret.existingSecret=gateway-old")...); err == nil {
 		t.Error("previous secret without until: want a render error")
 	}
+	for _, set := range []string{"storageGateway.previousSecret.until=2026-12-15T12:00:00Z", "storageGateway.previousSecret.keyID=k1"} {
+		if _, err := render(t, append(gateway, set)...); err == nil {
+			t.Errorf("%s without the previous secret: want a render error", set)
+		}
+	}
 }

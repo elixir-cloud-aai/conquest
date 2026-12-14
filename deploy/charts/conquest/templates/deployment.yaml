@@ -366,6 +366,9 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- with .Values.storageGateway.previousSecret }}
+            {{- if and (not .existingSecret) (or .until .keyID) }}
+            {{- fail "storageGateway.previousSecret.until and .keyID need storageGateway.previousSecret.existingSecret" }}
+            {{- end }}
             {{- if .existingSecret }}
             - name: CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET
               valueFrom:
