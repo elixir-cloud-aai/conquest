@@ -286,11 +286,13 @@ URL of the [storage gateway](#federation-remote-tes-endpoints), on Conquest's
 in-cluster address, in `CONQUEST_TASK_STORAGE_URL`:
 
 ```
-<CONQUEST_INTERNAL_BASE_URL>/storage/v1/t/<task ID>/<HMAC>
+<CONQUEST_INTERNAL_BASE_URL>/storage/v1/t/<task ID>?cap=<token>
 ```
 
 The executor (the user's code) can read this URL too; it reaches only what
-the task itself may. The filer reads `<that URL>/<bucket>/<key>` and follows the `307` to an S3 URL
+the task itself may. The token is task-wide (see the format under
+[Storage gateway](#federation-remote-tes-endpoints)). The filer reads
+`/storage/v1/t/<task ID>/<bucket>/<key>?cap=<token>` and follows the `307` to an S3 URL
 presigned for that object and method; a `GET` of a prefix URL (ending in `/`)
 below a `DIRECTORY` input lists the keys there. What a task may reach is
 decided from its stored TES request as for remote endpoints, and is bounded to
@@ -305,6 +307,9 @@ after the task ends.
   `storageGateway.existingSecret` or generates one) and the server's own S3
   credentials; `CONQUEST_STORAGE_GATEWAY_URL` is needed only for remote
   endpoints.
+- Task pods run the filer of `CONQUEST_IMAGE` (the chart sets it to the
+  server's image): it must be a release that reads the capability from the
+  URL's query, as the server issues it.
 - Task pods must reach Conquest's Service at `CONQUEST_INTERNAL_BASE_URL`
   (the chart sets it; its built-in default fits only the `services`
   namespace) and the presign endpoint: `CONQUEST_S3_PUBLIC_ENDPOINT` if set,
@@ -1082,21 +1087,75 @@ client's tags.
 URLs become capability URLs on Conquest itself:
 
 ```
-<storageGateway.publicURL>/storage/v1/t/<task ID>/<HMAC>/<bucket>/<key>
+<storageGateway.publicURL>/storage/v1/t/<task ID>/<bucket>/<key>?cap=<token>
 ```
+
+The capability is in the query, never in the path: TES filers (tesk-core,
+Poiesis) already leave the query out of their log lines, and keep it when
+they derive the URLs of files below `DIRECTORY` and wildcard outputs. Each
+input and output entry of a task gets a token of its own, bound to that
+entry and one direction:
+
+- an input's token allows `GET` and `HEAD` of its object (`FILE`) or of the
+  keys below its URL (`DIRECTORY`; directory inputs are expanded into one
+  `FILE` input per object, since HTTP can't list, so each object gets its
+  own token);
+- an output's token allows `PUT` of its object (`FILE`) or of the keys below
+  its URL (`DIRECTORY` and wildcard outputs).
+
+A token used for another entry or in the other direction gets `403`; a
+tampered or forged one, or one of an unknown or expired key, gets `404`, as
+an unknown task does. On top of its token, a request must stay within the
+task's stored request. The token is
+
+```
+<key ID>.<grant>.<base64url(object)>.<base64url(HMAC-SHA256)>
+```
+
+where the grant is `r` (read) or `w` (write), followed by `p` for a prefix,
+the object is `<bucket>/<key>` (a prefix ends in `/`), and the HMAC covers
+the task ID, the grant and the object (`t` with no object is the task-wide
+grant of Conquest's own task pods). Tokens carry nothing secret but the
+HMAC; anyone who holds one can use it until it stops working.
 
 A request to one is answered with `307` to an S3 URL presigned at that
 moment for that object and method, so URLs can't expire while a task waits
-in a remote queue. What a task may touch comes from its stored request:
-GET/HEAD for its inputs, PUT for its outputs (including any file below
-wildcard and directory outputs). URLs stop working shortly after the task
-ends. Directory inputs are expanded into one input per object, since HTTP
-can't list. Remote sites then need only to reach the gateway and the
-presigned S3 endpoint (`storageGateway.s3PublicEndpoint`), and must follow
-`307` on PUT: Funnel (since #1472), tesk-core (since #61) and Poiesis (since
-#103) do. The gateway works over plain HTTP, but the URLs are bearer
-capabilities: use HTTPS outside trusted networks. Conquest's own task pods
-can use the gateway too (see [Storage Isolation](#storage-isolation)).
+in a remote queue. URLs stop working shortly after the task ends. Remote
+sites then need only to reach the gateway and the presigned S3 endpoint
+(`storageGateway.s3PublicEndpoint`), and must follow `307` on PUT: Funnel
+(since #1472), tesk-core (since #61) and Poiesis (since #103) do. The
+gateway works over plain HTTP, but the URLs are bearer capabilities: use
+HTTPS outside trusted networks. Conquest's own task pods can use the gateway
+too (see [Storage Isolation](#storage-isolation)).
+
+*Access logs.* Ingress controllers and reverse proxies record the query
+string in their access logs by default (for example ingress-nginx's
+`$request` and Apache's `%r` include it). Anyone who can read
+those logs can use the capabilities in them while their tasks run. Leave the
+query out of the log format for `/storage/v1/t/` (for example log `$uri`
+instead of `$request` in nginx), or restrict who reads those logs. Conquest's
+own log lines name the task, method, bucket and key, never the capability.
+
+*Key rotation.* The key ID names the secret that signed a token
+(`CONQUEST_STORAGE_GATEWAY_KEY_ID`, chart `storageGateway.keyID`; by default
+derived from the secret, so a new secret gets a new ID). To rotate the
+secret without failing tasks in flight, set the new secret, and the old one
+as `CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET` with the end of the overlap in
+`CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL` (RFC 3339; chart
+`storageGateway.previousSecret.existingSecret` and `.until`). New tokens use
+the new secret; tokens of the old one work until the overlap ends, then get
+`404`. Choose an overlap longer than your longest task plus its time in
+remote queues, then remove the previous secret.
+
+*Upgrading from the path format.* Before this format, URLs carried a
+task-wide HMAC of the task ID in the path
+(`/storage/v1/t/<task ID>/<HMAC>/<bucket>/<key>`). Tasks created before the
+upgrade keep those URLs; `CONQUEST_STORAGE_GATEWAY_LEGACY_URLS` (chart
+`storageGateway.legacyURLs`, default `true` for now) keeps accepting them,
+signed with the current or, during the overlap, the previous secret. Set it
+to `false` once those tasks have ended; a later release turns it off by
+default. During a rolling upgrade, a replica of the earlier release answers
+the new URLs with `404`.
 
 **Naming the user a task is for.** Remote endpoints see Conquest's
 credentials, not the user who started the run. A gateway that lets a trusted
@@ -1455,6 +1514,11 @@ No config files.
 | `CONQUEST_RUN_RETENTION`            | — (off)              | Delete a run's data this long after it ended, e.g. `720h` (see Run retention) |
 | `CONQUEST_SERVICE_ACCOUNT`          | `conquest`           | ServiceAccount of runner and task pods; never the server's, so override the default (the chart does; see Pod Security) |
 | `CONQUEST_STORAGE_GATEWAY_SECRET`   | —                    | Signs storage gateway URLs (>= 32 bytes) |
+| `CONQUEST_STORAGE_GATEWAY_KEY_ID`   | derived from the secret | Names the secret in the capabilities it signs (see Storage gateway) |
+| `CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET` | —             | The replaced secret, accepted until the end of the overlap (see Storage gateway) |
+| `CONQUEST_STORAGE_GATEWAY_PREVIOUS_KEY_ID` | derived from the previous secret | Names the previous secret |
+| `CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL` | —       | End of the overlap, RFC 3339 (required with the previous secret) |
+| `CONQUEST_STORAGE_GATEWAY_LEGACY_URLS` | `true`            | Also accept gateway URLs of the path format of earlier releases (see Storage gateway) |
 | `CONQUEST_RUNNER_SECRET`            | —                    | Derives runner tokens (>= 32 bytes; see Runner callbacks) |
 | `CONQUEST_CORS_ALLOWED_ORIGINS`     | —                    | Exact origins of browser front ends (see CORS) |
 | `CONQUEST_RUN_FILES`                | `true`               | Serve run logs and outputs (see Run files) |
