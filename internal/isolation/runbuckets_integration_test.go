@@ -207,8 +207,9 @@ func TestRunBuckets(t *testing.T) {
 	defer srv.Close()
 
 	// the redirect is presigned with run a's key
+	root, query, _ := strings.Cut(gw.TaskRoot(srv.URL, "t1"), "?")
 	resp, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).
-		Get(gw.TaskRoot(srv.URL, "t1") + "/isolation-run-a/" + rootA + "in.txt")
+		Get(root + "/isolation-run-a/" + rootA + "in.txt?" + query)
 	if err != nil {
 		t.Fatal(err)
 	}
