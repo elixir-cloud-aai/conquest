@@ -359,6 +359,27 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.storageGateway.existingSecret | default (printf "%s-storage-gateway" (include "conquest.fullname" .)) }}
                   key: secret
+            - name: CONQUEST_STORAGE_GATEWAY_LEGACY_URLS
+              value: {{ ternary "true" "false" (ne (toString .Values.storageGateway.legacyURLs) "false") | quote }}
+            {{- with .Values.storageGateway.keyID }}
+            - name: CONQUEST_STORAGE_GATEWAY_KEY_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.storageGateway.previousSecret }}
+            {{- if .existingSecret }}
+            - name: CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret }}
+                  key: secret
+            - name: CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL
+              value: {{ required "storageGateway.previousSecret.until is required with storageGateway.previousSecret.existingSecret" .until | quote }}
+            {{- with .keyID }}
+            - name: CONQUEST_STORAGE_GATEWAY_PREVIOUS_KEY_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.storageGateway.s3PublicEndpoint }}
             - name: CONQUEST_S3_PUBLIC_ENDPOINT
               value: {{ . | quote }}

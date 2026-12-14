@@ -232,6 +232,25 @@ storageGateway:
   s3PublicEndpoint: ""
   # Existing Secret with key "secret" (>= 32 bytes); generated if empty.
   existingSecret: ""
+  # Names the secret in the capabilities it signs
+  # (CONQUEST_STORAGE_GATEWAY_KEY_ID). Default: derived from the secret.
+  keyID: ""
+  # Key rotation: the secret the current one replaced. Capabilities it
+  # signed keep working until "until" (RFC 3339), so tasks in flight survive
+  # the rotation (README: Storage gateway).
+  previousSecret:
+    # Existing Secret with key "secret" (>= 32 bytes); empty: none.
+    existingSecret: ""
+    # Default: derived from the secret.
+    keyID: ""
+    # End of the overlap, e.g. 2026-12-15T12:00:00Z; required with
+    # existingSecret.
+    until: ""
+  # Also accept URLs of the format before capabilities moved to the query
+  # (task-wide capability in the path), for tasks created before the
+  # upgrade (CONQUEST_STORAGE_GATEWAY_LEGACY_URLS). Set to false once those
+  # tasks have ended; a later release turns it off by default.
+  legacyURLs: true
 
 # Storage isolation: task pods get no S3 credentials. Their stage-in and
 # stage-out go through the storage gateway on Conquest's in-cluster address

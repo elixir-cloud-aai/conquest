@@ -633,9 +633,14 @@ func newStorageGateway(cfg *config.Config, layout storage.Layout, tasks storageg
 		return nil, nil, fmt.Errorf("storage gateway S3 client: %w", err)
 	}
 	gw, err := storagegw.New(storagegw.Config{
-		PublicURL: publicURL,
-		Secret:    []byte(cfg.StorageGatewaySecret),
-		Buckets:   []string{cfg.S3Bucket},
+		PublicURL:      publicURL,
+		Secret:         []byte(cfg.StorageGatewaySecret),
+		KeyID:          cfg.StorageGatewayKeyID,
+		PreviousSecret: []byte(cfg.StorageGatewayPreviousSecret),
+		PreviousKeyID:  cfg.StorageGatewayPreviousKeyID,
+		PreviousUntil:  cfg.StorageGatewayPreviousUntil,
+		LegacyURLs:     cfg.StorageGatewayLegacyURLs,
+		Buckets:        []string{cfg.S3Bucket},
 	}, tasks, presigner, log)
 	if err != nil {
 		return nil, nil, err
