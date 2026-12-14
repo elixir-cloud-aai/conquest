@@ -493,8 +493,17 @@ func TestTES10DowngradesCompatibleTasksAndRefusesOthers(t *testing.T) {
 
 type fakeStorage struct{ objects map[string][]string }
 
-func (f fakeStorage) URL(taskID, bucket, key string) string {
-	return "https://gw.example.org/storage/v1/t/" + taskID + "/sig/" + bucket + "/" + key
+// EntryURL names the grant in the fake capability, so tests see which
+// entry got which.
+func (f fakeStorage) EntryURL(taskID, bucket, key string, write, prefix bool) string {
+	grant := "r"
+	if write {
+		grant = "w"
+	}
+	if prefix {
+		grant += "p"
+	}
+	return "https://gw.example.org/storage/v1/t/" + taskID + "/" + bucket + "/" + key + "?cap=" + grant
 }
 
 func (f fakeStorage) ListPrefix(_ context.Context, bucket, prefix string) ([]string, error) {
@@ -523,7 +532,8 @@ func TestGatewayStyle(t *testing.T) {
 		],
 		"outputs": [
 			{"url": "s3://conquest/run/work", "path": "/work/*.txt", "path_prefix": "/work"},
-			{"url": "s3://conquest/run/work/.exitcode", "path": "/work/.exitcode"}
+			{"url": "s3://conquest/run/work/.exitcode", "path": "/work/.exitcode"},
+			{"url": "s3://conquest/run/results/dir", "path": "/work/dir", "type": "DIRECTORY"}
 		]
 	}`)
 
@@ -540,16 +550,56 @@ func TestGatewayStyle(t *testing.T) {
 	if strings.Join(paths, ",") != strings.Join(wantPaths, ",") {
 		t.Errorf("input paths = %v", paths)
 	}
-	if urls[0] != "https://gw.example.org/storage/v1/t/t1/sig/conquest/run/bundle/Snakefile" || urls[3] != "https://example.org/ref.fa" {
+	// each input, also each file of an expanded DIRECTORY input, gets a
+	// read capability for its own object
+	wantURLs := []string{
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/bundle/Snakefile?cap=r",
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/bundle/scripts/a.py?cap=r",
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/work/.command.sh?cap=r",
+		"https://example.org/ref.fa",
+	}
+	if strings.Join(urls, ",") != strings.Join(wantURLs, ",") {
 		t.Errorf("input urls = %v", urls)
 	}
-	outs := fake.created[0]["outputs"].([]any)
-	if u := outs[0].(map[string]any)["url"]; u != "https://gw.example.org/storage/v1/t/t1/sig/conquest/run/work" {
-		t.Errorf("wildcard output url = %v", u)
+	// each output gets a write capability for its own object or prefix
+	urls = nil
+	for _, out := range fake.created[0]["outputs"].([]any) {
+		urls = append(urls, out.(map[string]any)["url"].(string))
 	}
-	// the .command.* wildcard added for Nextflow tasks points at the gateway too
-	if u := outs[len(outs)-1].(map[string]any)["url"]; u != "https://gw.example.org/storage/v1/t/t1/sig/conquest/run/work" {
-		t.Errorf("control files url = %v", u)
+	wantURLs = []string{
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/work?cap=wp",          // wildcard
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/work/.exitcode?cap=w", // FILE
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/results/dir?cap=wp",   // DIRECTORY
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/work?cap=wp",          // .command.* added for Nextflow
+	}
+	if strings.Join(urls, ",") != strings.Join(wantURLs, ",") {
+		t.Errorf("output urls = %v", urls)
+	}
+}
+
+// FILE outputs sent as single-file wildcards get a prefix capability for
+// their directory, where the remote server uploads them.
+func TestGatewayStyleOptionalFileOutputs(t *testing.T) {
+	fake := &fakeTES{}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	cfg := EndpointConfig{Name: "gw", URL: srv.URL + "/ga4gh/tes/v1", S3URLStyle: S3StyleGateway, OptionalFileOutputs: true}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	b := New(cfg, "c", fakeStorage{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	task := newTask()
+	task.TaskRequestPayload = json.RawMessage(`{
+		"executors": [{"image": "busybox", "command": ["true"]}],
+		"outputs": [{"url": "s3://conquest/run/out/report.txt", "path": "/work/report.txt"}]
+	}`)
+
+	if err := b.Submit(context.Background(), task); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	out := fake.created[0]["outputs"].([]any)[0].(map[string]any)
+	if out["url"] != "https://gw.example.org/storage/v1/t/t1/conquest/run/out/?cap=wp" {
+		t.Errorf("output = %v", out)
 	}
 }
 

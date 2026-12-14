@@ -19,7 +19,10 @@ var serverFields = []string{"id", "state", "logs", "creation_time"}
 // credentials: capability URLs of the storage gateway, and listings to
 // expand directory inputs, which HTTP can't list.
 type Storage interface {
-	URL(taskID, bucket, key string) string
+	// EntryURL returns the capability URL of one input (write false) or
+	// output (write true) of a task, for one object or, with prefix, the
+	// keys below key; it allows that entry, in that direction, only.
+	EntryURL(taskID, bucket, key string, write, prefix bool) string
 	ListPrefix(ctx context.Context, bucket, prefix string) ([]string, error)
 }
 
@@ -40,7 +43,8 @@ type TaskLister interface {
 //   - Outputs are adapted to what TES servers support (rewriteOutputs).
 //   - With the gateway style, DIRECTORY inputs become one FILE input per
 //     object.
-//   - s3:// URLs of inputs and outputs are written in the endpoint's style.
+//   - s3:// URLs of inputs and outputs are written in the endpoint's style;
+//     with the gateway style, each gets a capability for its own entry.
 func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig, taskID string, st Storage) ([]byte, error) {
 	var task map[string]any
 	if err := json.Unmarshal(payload, &task); err != nil {
@@ -93,7 +97,7 @@ func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig
 			if !ok || raw == "" {
 				continue
 			}
-			rewritten, err := s3URLFor(raw, cfg, taskID, st)
+			rewritten, err := s3URLFor(raw, cfg, taskID, st, field == "outputs", isPrefixEntry(obj, field == "outputs"))
 			if err != nil {
 				return nil, fmt.Errorf("%s url %q: %w", field, raw, err)
 			}
@@ -162,7 +166,7 @@ func expandDirectoryInputs(ctx context.Context, task map[string]any, taskID stri
 	return nil
 }
 
-func s3URLFor(raw string, cfg *EndpointConfig, taskID string, st Storage) (string, error) {
+func s3URLFor(raw string, cfg *EndpointConfig, taskID string, st Storage, write, prefix bool) (string, error) {
 	if cfg.S3URLStyle != S3StyleGateway || !strings.HasPrefix(raw, "s3://") {
 		return s3URL(raw, cfg.S3URLStyle, cfg.S3Host)
 	}
@@ -170,7 +174,17 @@ func s3URLFor(raw string, cfg *EndpointConfig, taskID string, st Storage) (strin
 	if err != nil || u.Host == "" {
 		return "", fmt.Errorf("not an s3://<bucket>/<key> URL")
 	}
-	return st.URL(taskID, u.Host, strings.TrimPrefix(u.Path, "/")), nil
+	return st.EntryURL(taskID, u.Host, strings.TrimPrefix(u.Path, "/"), write, prefix), nil
+}
+
+// isPrefixEntry reports whether an input or output names the keys below its
+// URL rather than one object: DIRECTORY entries and wildcard outputs.
+func isPrefixEntry(entry map[string]any, output bool) bool {
+	if output {
+		return outputType(entry) == "DIRECTORY" || isWildcard(entry)
+	}
+	t, _ := entry["type"].(string)
+	return t == "DIRECTORY"
 }
 
 func isConquestTag(key string) bool {
