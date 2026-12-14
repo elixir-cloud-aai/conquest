@@ -200,7 +200,8 @@ func gatewayTest(t *testing.T) (*config.Config, http.Handler, func(taskID, bucke
 	router := chi.NewRouter()
 	gw.Routes(router)
 	path := func(taskID, bucket, key string) string {
-		return strings.TrimPrefix(gw.URL(taskID, bucket, key), cfg.InternalBaseURL)
+		root, query, _ := strings.Cut(gw.TaskRoot("", taskID), "?")
+		return root + "/" + bucket + "/" + key + "?" + query
 	}
 	return cfg, router, path, st
 }

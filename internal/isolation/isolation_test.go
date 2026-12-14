@@ -222,13 +222,13 @@ func TestOtherRunsAreRefused(t *testing.T) {
 
 func TestErrorsHideCapabilities(t *testing.T) {
 	c, _ := setup(t)
-	_, sig, _ := strings.Cut(strings.TrimPrefix(c.root, "http://"), "/storage/v1/t/t1/")
+	sig := c.query
 
 	_, err := c.Get(context.Background(), "conquest", "v1/workflow-runs/r2/outputs/secret.txt")
 	if err == nil || strings.Contains(err.Error(), sig) {
 		t.Errorf("error = %v", err)
 	}
-	unreachable := fastClient("http://127.0.0.1:1/storage/v1/t/t1/" + sig)
+	unreachable := fastClient("http://127.0.0.1:1/storage/v1/t/t1?" + sig)
 	_, err = unreachable.Get(context.Background(), "conquest", "k")
 	if err == nil || strings.Contains(err.Error(), sig) {
 		t.Errorf("connection error = %v", err)
@@ -248,9 +248,18 @@ func TestClientFromEnv(t *testing.T) {
 	if _, ok := ClientFromEnv(); ok {
 		t.Error("unset: want no client")
 	}
-	t.Setenv(EnvTaskStorageURL, "http://conquest.ns.svc/storage/v1/t/t1/sig/")
+	t.Setenv(EnvTaskStorageURL, "http://conquest.ns.svc/storage/v1/t/t1?cap=k.t..sig")
 	c, ok := ClientFromEnv()
-	if !ok || c.root != "http://conquest.ns.svc/storage/v1/t/t1/sig" {
+	if !ok || c.root != "http://conquest.ns.svc/storage/v1/t/t1" || c.query != "cap=k.t..sig" {
+		t.Errorf("client = %+v, %v", c, ok)
+	}
+	if got := c.objectURL("b", "a b/c"); got != "http://conquest.ns.svc/storage/v1/t/t1/b/a%20b/c?cap=k.t..sig" {
+		t.Errorf("object URL = %s", got)
+	}
+	// a capability in the path (before the query format) still works
+	t.Setenv(EnvTaskStorageURL, "http://conquest.ns.svc/storage/v1/t/t1/sig/")
+	c, ok = ClientFromEnv()
+	if !ok || c.objectURL("b", "k") != "http://conquest.ns.svc/storage/v1/t/t1/sig/b/k" {
 		t.Errorf("client = %+v, %v", c, ok)
 	}
 }
