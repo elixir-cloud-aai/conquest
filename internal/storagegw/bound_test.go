@@ -34,12 +34,13 @@ func TestTaskRoot(t *testing.T) {
 
 	root := gw.TaskRoot("http://conquest.ns.svc:8080/", "t1")
 
-	if !strings.HasPrefix(root, "http://conquest.ns.svc:8080/storage/v1/t/t1/") || strings.HasSuffix(root, "/") {
+	base, query, _ := strings.Cut(root, "?")
+	if base != "http://conquest.ns.svc:8080/storage/v1/t/t1" || !strings.HasPrefix(query, "cap=") {
 		t.Fatalf("root = %s", root)
 	}
-	public := gw.URL("t1", "conquest", "run/x")
-	if want := strings.TrimPrefix(root, "http://conquest.ns.svc:8080"); !strings.Contains(public, want+"/conquest/run/x") {
-		t.Errorf("URL %s isn't below the task root %s", public, want)
+	public := taskURL(gw, "t1", "conquest", "run/x")
+	if want := "/storage/v1/t/t1/conquest/run/x?" + query; !strings.HasSuffix(public, want) {
+		t.Errorf("URL %s isn't below the task root %s", public, root)
 	}
 }
 
@@ -72,7 +73,7 @@ func TestBound(t *testing.T) {
 		{http.MethodPut, "runs/r2/work/out.txt", http.StatusForbidden},
 		{http.MethodGet, "runs/r10/x.txt", http.StatusForbidden}, // run ID with r1 as prefix
 	} {
-		rec := do(t, h, tc.method, gw.URL("t1", "conquest", tc.key))
+		rec := do(t, h, tc.method, taskURL(gw, "t1", "conquest", tc.key))
 		if rec.Code != tc.want {
 			t.Errorf("%s %s: status = %d, want %d", tc.method, tc.key, rec.Code, tc.want)
 		}
@@ -89,7 +90,7 @@ func TestBoundRefusesAll(t *testing.T) {
 	} {
 		gw, p, h := newGateway(t, activeTask())
 		gw.SetBound(bound)
-		rec := do(t, h, http.MethodGet, gw.URL("t1", "conquest", "run/work/ab/.command.sh"))
+		rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "conquest", "run/work/ab/.command.sh"))
 		if rec.Code < 400 || len(p.calls) != 0 {
 			t.Errorf("%s: status = %d, presigned = %v", name, rec.Code, p.calls)
 		}
@@ -104,7 +105,7 @@ func TestList(t *testing.T) {
 	gw.SetLister(l)
 	gw.SetBound(func(context.Context, *domain.Task) (string, error) { return "conquest/run/", nil })
 
-	rec := do(t, h, http.MethodGet, gw.URL("t1", "conquest", "run/bundle/"))
+	rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "conquest", "run/bundle/"))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
@@ -125,7 +126,7 @@ func TestList(t *testing.T) {
 	for _, key := range []string{
 		"run/bundle/rules/", // below a DIRECTORY input: allowed
 	} {
-		if rec := do(t, h, http.MethodGet, gw.URL("t1", "conquest", key)); rec.Code != http.StatusOK {
+		if rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "conquest", key)); rec.Code != http.StatusOK {
 			t.Errorf("list %s: status = %d", key, rec.Code)
 		}
 	}
@@ -136,7 +137,7 @@ func TestList(t *testing.T) {
 		"run/bundle-other/", // sibling
 		"other-run/bundle/", // outside the bound
 	} {
-		if rec := do(t, h, http.MethodGet, gw.URL("t1", "conquest", key)); rec.Code != http.StatusForbidden {
+		if rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "conquest", key)); rec.Code != http.StatusForbidden {
 			t.Errorf("list %s: status = %d, want 403", key, rec.Code)
 		}
 	}
@@ -146,7 +147,7 @@ func TestListNeedsLister(t *testing.T) {
 	gw, p, h := newGateway(t, activeTask())
 
 	// Without a lister a prefix is presigned like any key (upstream behaviour).
-	rec := do(t, h, http.MethodGet, gw.URL("t1", "conquest", "run/bundle/"))
+	rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "conquest", "run/bundle/"))
 
 	if rec.Code != http.StatusTemporaryRedirect || len(p.calls) != 1 {
 		t.Errorf("status = %d, presigned = %v", rec.Code, p.calls)
@@ -160,7 +161,7 @@ func TestEncodedTraversal(t *testing.T) {
 	task.TaskRequestPayload = json.RawMessage(`{"inputs": [{"url": "s3://conquest/runs/r1/../r2/secret.txt", "path": "/x"}]}`)
 	gw, p, h := newGateway(t, task)
 	gw.SetBound(func(context.Context, *domain.Task) (string, error) { return "conquest/runs/r1/", nil })
-	good := gw.URL("t1", "conquest", "runs/r1/x")
+	good := taskURL(gw, "t1", "conquest", "runs/r1/x")
 
 	for _, key := range []string{"runs/r1/..%2Fr2/secret.txt", "runs/r1%2F..%2Fr2/secret.txt", "runs/r1/.%2F..%2F..%2Fr2/secret.txt"} {
 		u := strings.Replace(good, "runs/r1/x", key, 1)
@@ -181,7 +182,7 @@ func TestListTooLong(t *testing.T) {
 	}
 	gw.SetLister(l)
 
-	if rec := do(t, h, http.MethodGet, gw.URL("t1", "conquest", "run/bundle/")); rec.Code != http.StatusRequestEntityTooLarge {
+	if rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "conquest", "run/bundle/")); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("status = %d, want 413", rec.Code)
 	}
 }
@@ -190,7 +191,7 @@ func TestListSkipsDotSegments(t *testing.T) {
 	gw, _, h := newGateway(t, activeTask())
 	gw.SetLister(&lister{keys: []string{"run/bundle/a", "run/bundle/../../../tools/conquest", "run/bundle/./b"}})
 
-	rec := do(t, h, http.MethodGet, gw.URL("t1", "conquest", "run/bundle/"))
+	rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "conquest", "run/bundle/"))
 
 	var got struct {
 		Keys []string `json:"keys"`

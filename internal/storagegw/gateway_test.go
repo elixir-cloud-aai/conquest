@@ -48,20 +48,60 @@ const request = `{
 	]
 }`
 
+var secret = []byte(strings.Repeat("s", 32))
+
 func newGateway(t *testing.T, task *domain.Task) (*Gateway, *presigner, http.Handler) {
 	t.Helper()
+	return newGatewayWith(t, task, Config{Secret: secret})
+}
+
+// newGatewayWith creates a gateway for task t1 with cfg's keys and legacy
+// setting.
+func newGatewayWith(t *testing.T, task *domain.Task, cfg Config) (*Gateway, *presigner, http.Handler) {
+	t.Helper()
 	p := &presigner{}
-	gw, err := New(Config{
-		PublicURL: "http://conquest.example.org:30794/",
-		Secret:    []byte(strings.Repeat("s", 32)),
-		Buckets:   []string{"conquest"},
-	}, tasks{"t1": task}, p, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	cfg.PublicURL = "http://conquest.example.org:30794/"
+	cfg.Buckets = []string{"conquest"}
+	gw, err := New(cfg, tasks{"t1": task}, p, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := chi.NewRouter()
 	gw.Routes(r)
 	return gw, p, r
+}
+
+// taskURL is the object URL below a task-wide capability (TaskRoot on the
+// public URL), as Conquest's own task pods build it.
+func taskURL(gw *Gateway, taskID, bucket, key string) string {
+	return objectBelow(gw.TaskRoot(gw.cfg.PublicURL, taskID), bucket+"/"+key)
+}
+
+// objectBelow appends a path to a capability URL, keeping its query, as
+// remote filers do for files below DIRECTORY and wildcard outputs.
+func objectBelow(capURL, rel string) string {
+	base, query, _ := strings.Cut(capURL, "?")
+	segments := strings.Split(rel, "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	out := strings.TrimRight(base, "/") + "/" + strings.Join(segments, "/")
+	if query != "" {
+		out += "?" + query
+	}
+	return out
+}
+
+// withKey replaces the bucket and key of a capability URL, keeping its
+// task and query: a capability used for another object.
+func withKey(t *testing.T, capURL, bucket, key string) string {
+	t.Helper()
+	u, err := url.Parse(capURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.SplitN(strings.TrimPrefix(u.EscapedPath(), RoutePrefix+"/"), "/", 2)
+	return objectBelow(u.Scheme+"://"+u.Host+RoutePrefix+"/"+parts[0]+"?"+u.RawQuery, bucket+"/"+key)
 }
 
 func activeTask() *domain.Task {
@@ -82,8 +122,8 @@ func do(t *testing.T, h http.Handler, method, rawURL string) *httptest.ResponseR
 func TestURLRoundTrip(t *testing.T) {
 	gw, p, h := newGateway(t, activeTask())
 
-	u := gw.URL("t1", "conquest", "run/work/ab/.command.sh")
-	if !strings.HasPrefix(u, "http://conquest.example.org:30794/storage/v1/t/t1/") {
+	u := taskURL(gw, "t1", "conquest", "run/work/ab/.command.sh")
+	if !strings.HasPrefix(u, "http://conquest.example.org:30794/storage/v1/t/t1/conquest/run/work/ab/.command.sh?cap=") {
 		t.Fatalf("url = %s", u)
 	}
 	rec := do(t, h, http.MethodGet, u)
@@ -118,7 +158,7 @@ func TestScope(t *testing.T) {
 		{http.MethodPut, "run/bundle/Snakefile", http.StatusForbidden},             // an input
 		{http.MethodPut, "other-run/work/ab/.exitcode", http.StatusForbidden},      // another run
 	} {
-		rec := do(t, h, tc.method, gw.URL("t1", "conquest", tc.key))
+		rec := do(t, h, tc.method, taskURL(gw, "t1", "conquest", tc.key))
 		if rec.Code != tc.want {
 			t.Errorf("%s %s: status = %d, want %d", tc.method, tc.key, rec.Code, tc.want)
 		}
@@ -127,9 +167,9 @@ func TestScope(t *testing.T) {
 
 func TestRefusals(t *testing.T) {
 	gw, p, h := newGateway(t, activeTask())
-	good := gw.URL("t1", "conquest", "run/work/ab/.command.sh")
+	good := taskURL(gw, "t1", "conquest", "run/work/ab/.command.sh")
 
-	forged := strings.Replace(good, "/t/t1/", "/t/t1/x", 1)
+	forged := good[:len(good)-2] + "xx"
 	if rec := do(t, h, http.MethodGet, forged); rec.Code != http.StatusNotFound {
 		t.Errorf("forged signature: status = %d", rec.Code)
 	}
@@ -137,7 +177,7 @@ func TestRefusals(t *testing.T) {
 	if rec := do(t, h, http.MethodGet, otherTask); rec.Code != http.StatusNotFound {
 		t.Errorf("signature of another task: status = %d", rec.Code)
 	}
-	if rec := do(t, h, http.MethodGet, gw.URL("t1", "elsewhere", "run/work/ab/.command.sh")); rec.Code != http.StatusForbidden {
+	if rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "elsewhere", "run/work/ab/.command.sh")); rec.Code != http.StatusForbidden {
 		t.Errorf("unserved bucket: status = %d", rec.Code)
 	}
 	traversal := strings.Replace(good, "run/work/ab/.command.sh", "run/work/ab/../../secrets", 1)
@@ -157,7 +197,7 @@ func TestEndedTasks(t *testing.T) {
 	gw, _, h := newGateway(t, task)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	gw.now = func() time.Time { return now }
-	u := gw.URL("t1", "conquest", "run/work/ab/.exitcode")
+	u := taskURL(gw, "t1", "conquest", "run/work/ab/.exitcode")
 
 	task.State = domain.StateComplete
 	finished := now.Add(-5 * time.Minute)
@@ -176,7 +216,7 @@ func TestKeysWithSpecialCharacters(t *testing.T) {
 	task.TaskRequestPayload = json.RawMessage(`{"inputs": [{"url": "s3://conquest/run/a%20b/c%25d%23e.txt", "path": "/x"}]}`)
 	gw, p, h := newGateway(t, task)
 
-	rec := do(t, h, http.MethodGet, gw.URL("t1", "conquest", "run/a b/c%d#e.txt"))
+	rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "conquest", "run/a b/c%d#e.txt"))
 
 	if rec.Code != http.StatusTemporaryRedirect || p.calls[0] != "GET conquest/run/a b/c%d#e.txt" {
 		t.Fatalf("status = %d, presigned = %v", rec.Code, p.calls)
@@ -185,11 +225,20 @@ func TestKeysWithSpecialCharacters(t *testing.T) {
 
 func TestNewValidates(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	secret := []byte(strings.Repeat("s", 32))
 	for name, cfg := range map[string]Config{
 		"relative url": {PublicURL: "/storage", Secret: secret, Buckets: []string{"b"}},
 		"short secret": {PublicURL: "https://x", Secret: []byte("short"), Buckets: []string{"b"}},
 		"no bucket":    {PublicURL: "https://x", Secret: secret},
+		"bad key ID":   {PublicURL: "https://x", Secret: secret, Buckets: []string{"b"}, KeyID: "a.b"},
+		"long key ID":  {PublicURL: "https://x", Secret: secret, Buckets: []string{"b"}, KeyID: strings.Repeat("k", 33)},
+		"short previous secret": {PublicURL: "https://x", Secret: secret, Buckets: []string{"b"},
+			PreviousSecret: []byte("short"), PreviousUntil: time.Now().Add(time.Hour)},
+		"previous secret without end": {PublicURL: "https://x", Secret: secret, Buckets: []string{"b"},
+			PreviousSecret: []byte(strings.Repeat("p", 32))},
+		"previous key ID as current": {PublicURL: "https://x", Secret: secret, Buckets: []string{"b"}, KeyID: "k1",
+			PreviousSecret: []byte(strings.Repeat("p", 32)), PreviousKeyID: "k1", PreviousUntil: time.Now().Add(time.Hour)},
+		"previous secret as current": {PublicURL: "https://x", Secret: secret, Buckets: []string{"b"},
+			PreviousSecret: secret, PreviousKeyID: "old", PreviousUntil: time.Now().Add(time.Hour)},
 	} {
 		if _, err := New(cfg, tasks{}, &presigner{}, log); err == nil {
 			t.Errorf("%s: want an error", name)

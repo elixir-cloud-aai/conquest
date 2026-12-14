@@ -59,7 +59,7 @@ func (failingLister) ListPrefix(context.Context, string, string) ([]string, erro
 func TestRunStorage_ServesOnlyTheRunsBucketWithItsStore(t *testing.T) {
 	gw, shared, store, h := runStorageGateway(t, nil)
 
-	rec := do(t, h, http.MethodGet, gw.URL("t1", "run-a", "run/in.txt"))
+	rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "run-a", "run/in.txt"))
 	if rec.Code != http.StatusTemporaryRedirect {
 		t.Fatalf("own bucket: %d %s", rec.Code, rec.Body)
 	}
@@ -69,7 +69,7 @@ func TestRunStorage_ServesOnlyTheRunsBucketWithItsStore(t *testing.T) {
 
 	for _, bucket := range []string{"run-b", "conquest"} {
 		key := "run/in.txt"
-		if rec := do(t, h, http.MethodGet, gw.URL("t1", bucket, key)); rec.Code != http.StatusForbidden {
+		if rec := do(t, h, http.MethodGet, taskURL(gw, "t1", bucket, key)); rec.Code != http.StatusForbidden {
 			t.Errorf("bucket %s: %d, want 403", bucket, rec.Code)
 		}
 	}
@@ -81,7 +81,7 @@ func TestRunStorage_ServesOnlyTheRunsBucketWithItsStore(t *testing.T) {
 // Listings use the run's store.
 func TestRunStorage_ListsWithTheRunsStore(t *testing.T) {
 	gw, _, store, h := runStorageGateway(t, nil)
-	rec := do(t, h, http.MethodGet, gw.URL("t1", "run-a", "run/dir/"))
+	rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "run-a", "run/dir/"))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "run/dir/a.txt") {
 		t.Fatalf("listing: %d %s", rec.Code, rec.Body)
 	}
@@ -96,7 +96,7 @@ func TestRunStorage_NoListingsWithoutSetLister(t *testing.T) {
 	gw, _, h := newGateway(t, task)
 	store := &runStore{}
 	gw.SetRunStorage(func(context.Context, *domain.Task) (string, RunStore, error) { return "run-a", store, nil })
-	do(t, h, http.MethodGet, gw.URL("t1", "run-a", "run/dir/"))
+	do(t, h, http.MethodGet, taskURL(gw, "t1", "run-a", "run/dir/"))
 	if len(store.listed) != 0 {
 		t.Fatalf("listed %v without SetLister", store.listed)
 	}
@@ -105,10 +105,10 @@ func TestRunStorage_NoListingsWithoutSetLister(t *testing.T) {
 // If the run's storage can't be found, nothing is served.
 func TestRunStorage_FailsClosed(t *testing.T) {
 	gw, shared, store, h := runStorageGateway(t, errors.New("no run"))
-	if rec := do(t, h, http.MethodGet, gw.URL("t1", "run-a", "run/in.txt")); rec.Code != http.StatusBadGateway {
+	if rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "run-a", "run/in.txt")); rec.Code != http.StatusBadGateway {
 		t.Fatalf("got %d, want 502", rec.Code)
 	}
-	if rec := do(t, h, http.MethodGet, gw.URL("t1", "conquest", "run/in.txt")); rec.Code != http.StatusBadGateway {
+	if rec := do(t, h, http.MethodGet, taskURL(gw, "t1", "conquest", "run/in.txt")); rec.Code != http.StatusBadGateway {
 		t.Fatalf("configured bucket: got %d, want 502", rec.Code)
 	}
 	if len(store.calls)+len(shared.calls) != 0 {
