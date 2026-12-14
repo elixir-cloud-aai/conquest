@@ -152,3 +152,32 @@ func TestRewriteOutputsGrantIndices(t *testing.T) {
 		t.Errorf("control files output = %v", outs[4])
 	}
 }
+
+// Rewritten outputs whose URL isn't their object's directory, and control
+// files of unusual work directories, keep grants that match the uploads.
+func TestRewriteOutputsGrantEdgeCases(t *testing.T) {
+	task := map[string]any{"outputs": []any{
+		map[string]any{"url": "s3://b/run/d/x/", "path": "/w/x"},
+		map[string]any{"url": "s3://b/run/w{a,b}/.exitcode", "path": "/w{a,b}/.exitcode"},
+	}}
+
+	grants := rewriteOutputs(task, &EndpointConfig{TESVersion: TES11, OptionalFileOutputs: true})
+
+	outs := task["outputs"].([]any)
+	if p := outs[0].(map[string]any)["path"]; p != "/w/x" {
+		t.Errorf("output with a key ending in / was rewritten: %v", outs[0])
+	}
+	if _, ok := grants[0]; ok {
+		t.Errorf("grant for an output sent as it is: %v", grants[0])
+	}
+	last := len(outs) - 1
+	if g := grants[last]; g.Scope != ScopeNamePrefix || g.Key != "run/w{a,b}/.command." {
+		t.Errorf("control files grant = %+v (outputs %v)", g, outs)
+	}
+
+	root := map[string]any{"outputs": []any{map[string]any{"url": "s3://b/.exitcode", "path": "/w/.exitcode"}}}
+	grants = rewriteOutputs(root, &EndpointConfig{TESVersion: TES11})
+	if g := grants[1]; g.Scope != ScopeNamePrefix || g.Key != ".command." {
+		t.Errorf("control files grant at the bucket root = %+v", g)
+	}
+}

@@ -40,6 +40,16 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 		}
 		p, _ := obj["path"].(string)
 		switch {
+		case i == control:
+			// its path is <dir>/.command.*: nothing to expand
+			if key, ok := s3Key(obj["url"]); ok {
+				g := Grant{Write: true, Scope: ScopeNamePrefix, Key: controlFilesPrefix}
+				if key != "" {
+					g.Key = path.Join(key, controlFilesPrefix)
+				}
+				grants[len(out)] = g
+			}
+			out = append(out, obj)
 		case isWildcard(obj) && strings.ContainsRune(p, '{'):
 			for _, alt := range expandBraces(p) {
 				clone := cloneMap(obj)
@@ -48,14 +58,19 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 			}
 		case cfg.OptionalFileOutputs && !isWildcard(obj) && outputType(obj) == "FILE":
 			rewritten := optionalFileOutput(obj)
-			if key, ok := s3Key(obj["url"]); ok && rewritten["path"] != obj["path"] {
+			if rewritten["path"] != obj["path"] {
+				key, ok := s3Key(obj["url"])
+				dir, dirOK := s3Key(rewritten["url"])
+				if !ok || !dirOK || key == "" || strings.HasSuffix(key, "/") || dir != strings.TrimSuffix(key, path.Base(key)) {
+					// the URL isn't the object's directory: the filer
+					// would upload elsewhere, so send the output as it is
+					out = append(out, obj)
+					continue
+				}
 				grants[len(out)] = Grant{Write: true, Scope: ScopeObject, Key: key}
 			}
 			out = append(out, rewritten)
 		default:
-			if key, ok := s3Key(obj["url"]); ok && i == control {
-				grants[len(out)] = Grant{Write: true, Scope: ScopeNamePrefix, Key: strings.TrimSuffix(key, "/") + "/" + controlFilesPrefix}
-			}
 			out = append(out, obj)
 		}
 	}
