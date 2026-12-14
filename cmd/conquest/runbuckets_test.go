@@ -24,6 +24,7 @@ import (
 	"github.com/anuragxxd/conquest/internal/domain"
 	"github.com/anuragxxd/conquest/internal/runbucket"
 	"github.com/anuragxxd/conquest/internal/storage"
+	"github.com/anuragxxd/conquest/internal/storagegw"
 )
 
 var testCreds = runbucket.Credentials{AccessKeyID: "server-key", SecretAccessKey: "server-secret"}
@@ -266,5 +267,20 @@ func TestStorageGateway_ListsOnlyTheRunsBucket(t *testing.T) {
 	}
 	if _, err := tl.ListTaskPrefix(context.Background(), "t1", "run-a", "v1/"); err == nil || !strings.Contains(err.Error(), "outside the bound") {
 		t.Errorf("listing above the run root: %v, want outside the bound", err)
+	}
+}
+
+// Every remote scope maps to a distinct gateway scope.
+func TestGatewayScopes(t *testing.T) {
+	seen := map[storagegw.Scope]bool{}
+	for _, s := range []remote.Scope{remote.ScopeObject, remote.ScopePrefix, remote.ScopeNamePrefix} {
+		g := gatewayScope(s)
+		if seen[g] {
+			t.Errorf("remote scope %d maps to a gateway scope already used", s)
+		}
+		seen[g] = true
+	}
+	if len(gatewayScopes) != len(seen) {
+		t.Errorf("%d mappings, %d checked", len(gatewayScopes), len(seen))
 	}
 }

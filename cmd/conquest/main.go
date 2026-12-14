@@ -562,14 +562,24 @@ type gatewayStorage struct {
 
 // EntryURL issues a gateway capability URL for one remote task entry.
 func (g gatewayStorage) EntryURL(taskID, bucket, key string, grant remote.Grant) string {
-	scope := storagegw.Object
-	switch grant.Scope {
-	case remote.ScopePrefix:
-		scope = storagegw.Prefix
-	case remote.ScopeNamePrefix:
-		scope = storagegw.NamePrefix
+	return g.Gateway.EntryURL(taskID, bucket, key, storagegw.Grant{Write: grant.Write, Scope: gatewayScope(grant.Scope), Key: grant.Key})
+}
+
+// gatewayScopes maps each remote scope to the gateway's.
+var gatewayScopes = map[remote.Scope]storagegw.Scope{
+	remote.ScopeObject:     storagegw.Object,
+	remote.ScopePrefix:     storagegw.Prefix,
+	remote.ScopeNamePrefix: storagegw.NamePrefix,
+}
+
+// gatewayScope maps a remote scope; one without a mapping is a programming
+// error and must not widen silently.
+func gatewayScope(s remote.Scope) storagegw.Scope {
+	scope, ok := gatewayScopes[s]
+	if !ok {
+		panic(fmt.Sprintf("no storage gateway scope for remote scope %d", s))
 	}
-	return g.Gateway.EntryURL(taskID, bucket, key, storagegw.Grant{Write: grant.Write, Scope: scope, Key: grant.Key})
+	return scope
 }
 
 func (g gatewayStorage) ListPrefix(ctx context.Context, bucket, prefix string) ([]string, error) {

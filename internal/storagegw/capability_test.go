@@ -294,3 +294,30 @@ func TestEntryCapabilityKeyWithTrailingSlash(t *testing.T) {
 		t.Errorf("status = %d", rec.Code)
 	}
 }
+
+// Correctly signed tokens of shapes Conquest never issues are refused as
+// forged ones are; name-prefix grants also work for reads.
+func TestUnissuedTokenShapes(t *testing.T) {
+	gw, p, h := newGateway(t, activeTask())
+	base := "http://conquest.example.org:30794" + RoutePrefix + "/t1/conquest/run/bundle/Snakefile?cap="
+	for name, tok := range map[string]string{
+		"name prefix ending in /": gw.token("t1", grantReadNamePrefix, "conquest/run/bundle/"),
+		"prefix without /":        gw.token("t1", grantReadPrefix, "conquest/run/bundle"),
+		"task grant with object":  gw.token("t1", grantTask, "conquest/run/"),
+	} {
+		if rec := do(t, h, http.MethodGet, base+tok); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", name, rec.Code)
+		}
+	}
+	if len(p.calls) != 0 {
+		t.Errorf("presigned = %v", p.calls)
+	}
+
+	read := gw.EntryURL("t1", "conquest", "run/bundle", Grant{Scope: NamePrefix, Key: "run/bundle/Snake"})
+	if rec := do(t, h, http.MethodGet, objectBelow(read, "Snakefile")); rec.Code != http.StatusTemporaryRedirect {
+		t.Errorf("read name prefix: status = %d", rec.Code)
+	}
+	if rec := do(t, h, http.MethodPut, objectBelow(read, "Snakefile")); rec.Code != http.StatusForbidden {
+		t.Errorf("PUT with a read name prefix: status = %d, want 403", rec.Code)
+	}
+}
