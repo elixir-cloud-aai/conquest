@@ -49,8 +49,9 @@ func TestLoad_StorageGatewayKeyRotationRefusals(t *testing.T) {
 			"CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL": "tomorrow"},
 		"short previous secret": {"CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET": "short",
 			"CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL": "2026-12-15T12:00:00Z"},
-		"end without previous secret": {"CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL": "2026-12-15T12:00:00Z"},
-		"legacy not a bool":           {"CONQUEST_STORAGE_GATEWAY_LEGACY_URLS": "maybe"},
+		"end without previous secret":    {"CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL": "2026-12-15T12:00:00Z"},
+		"key ID without previous secret": {"CONQUEST_STORAGE_GATEWAY_PREVIOUS_KEY_ID": "k1"},
+		"legacy not a bool":              {"CONQUEST_STORAGE_GATEWAY_LEGACY_URLS": "maybe"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")

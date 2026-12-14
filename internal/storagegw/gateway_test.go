@@ -237,6 +237,8 @@ func TestNewValidates(t *testing.T) {
 			PreviousSecret: []byte(strings.Repeat("p", 32))},
 		"previous key ID as current": {PublicURL: "https://x", Secret: secret, Buckets: []string{"b"}, KeyID: "k1",
 			PreviousSecret: []byte(strings.Repeat("p", 32)), PreviousKeyID: "k1", PreviousUntil: time.Now().Add(time.Hour)},
+		"previous key ID without secret": {PublicURL: "https://x", Secret: secret, Buckets: []string{"b"}, PreviousKeyID: "k1"},
+		"previous end without secret":    {PublicURL: "https://x", Secret: secret, Buckets: []string{"b"}, PreviousUntil: time.Now()},
 		"previous secret as current": {PublicURL: "https://x", Secret: secret, Buckets: []string{"b"},
 			PreviousSecret: secret, PreviousKeyID: "old", PreviousUntil: time.Now().Add(time.Hour)},
 	} {

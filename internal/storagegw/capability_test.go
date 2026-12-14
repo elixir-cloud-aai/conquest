@@ -209,6 +209,12 @@ func TestKeyRotation(t *testing.T) {
 			t.Errorf("%s within the overlap: status = %d", name, rec.Code)
 		}
 	}
+	gw.now = func() time.Time { return now.Add(time.Hour) } // the end itself
+	for name, u := range map[string]string{"previous key": issued, "previous key, legacy": legacy} {
+		if rec := do(t, h, http.MethodGet, u); rec.Code != http.StatusNotFound {
+			t.Errorf("%s at the end of the overlap: status = %d, want 404", name, rec.Code)
+		}
+	}
 	gw.now = func() time.Time { return now.Add(61 * time.Minute) }
 	for name, u := range map[string]string{"previous key": issued, "previous key, legacy": legacy} {
 		if rec := do(t, h, http.MethodGet, u); rec.Code != http.StatusNotFound {
@@ -320,4 +326,15 @@ func TestUnissuedTokenShapes(t *testing.T) {
 	if rec := do(t, h, http.MethodPut, objectBelow(read, "Snakefile")); rec.Code != http.StatusForbidden {
 		t.Errorf("PUT with a read name prefix: status = %d, want 403", rec.Code)
 	}
+}
+
+// An unknown scope is a programming error, never a narrower or wider grant.
+func TestEntryURLUnknownScope(t *testing.T) {
+	gw, _, _ := newGateway(t, activeTask())
+	defer func() {
+		if recover() == nil {
+			t.Error("want a panic")
+		}
+	}()
+	gw.EntryURL("t1", "conquest", "run/x", Grant{Scope: Scope(99)})
 }

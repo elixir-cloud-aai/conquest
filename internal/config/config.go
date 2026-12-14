@@ -405,6 +405,9 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL needs CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET")
 		}
 	}
+	if c.StorageGatewayPreviousKeyID != "" && c.StorageGatewayPreviousSecret == "" {
+		return nil, fmt.Errorf("CONQUEST_STORAGE_GATEWAY_PREVIOUS_KEY_ID needs CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET")
+	}
 	if c.StorageGatewayPreviousSecret != "" {
 		if len(c.StorageGatewayPreviousSecret) < 32 {
 			return nil, fmt.Errorf("CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET must be at least 32 bytes")

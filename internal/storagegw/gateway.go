@@ -151,6 +151,12 @@ type signingKey struct {
 	until  time.Time
 }
 
+// expired reports whether the key's validity has ended at now; it ends at
+// until itself.
+func (k signingKey) expired(now time.Time) bool {
+	return !k.until.IsZero() && !now.Before(k.until)
+}
+
 // Gateway signs capability URLs and serves them.
 type Gateway struct {
 	cfg     Config
@@ -208,6 +214,9 @@ func signingKeys(cfg Config) ([]signingKey, error) {
 		return nil, fmt.Errorf("storage gateway key ID %q must be 1 to 32 of A-Z, a-z, 0-9, _ and -", current.id)
 	}
 	if len(cfg.PreviousSecret) == 0 {
+		if cfg.PreviousKeyID != "" || !cfg.PreviousUntil.IsZero() {
+			return nil, errors.New("storage gateway previous key ID and end of overlap need the previous secret")
+		}
 		return []signingKey{current}, nil
 	}
 	previous := signingKey{id: cfg.PreviousKeyID, secret: cfg.PreviousSecret, until: cfg.PreviousUntil}
@@ -298,12 +307,15 @@ func (g *Gateway) EntryURL(taskID, bucket, key string, grant Grant) string {
 	object = bucket + "/" + object
 	var name string
 	switch grant.Scope {
+	case Object:
+		name = grantRead
 	case Prefix:
 		name, object = grantReadPrefix, dirPrefix(object)
 	case NamePrefix:
 		name = grantReadNamePrefix
 	default:
-		name = grantRead
+		// a programming error: never fall back to another scope
+		panic(fmt.Sprintf("storage gateway: unknown scope %d", grant.Scope))
 	}
 	if grant.Write {
 		name = "w" + name[1:]
@@ -390,7 +402,7 @@ func (g *Gateway) verify(taskID, token string) (capability, bool) {
 func (g *Gateway) key(id string) (signingKey, bool) {
 	for _, k := range g.keys {
 		if k.id == id {
-			if !k.until.IsZero() && g.now().After(k.until) {
+			if k.expired(g.now()) {
 				return signingKey{}, false
 			}
 			return k, true
@@ -411,7 +423,7 @@ func (g *Gateway) legacySign(k signingKey, taskID string) string {
 // keys valid now; a match is a task-wide capability.
 func (g *Gateway) verifyLegacy(taskID, sig string) (capability, bool) {
 	for _, k := range g.keys {
-		if !k.until.IsZero() && g.now().After(k.until) {
+		if k.expired(g.now()) {
 			continue
 		}
 		if hmac.Equal([]byte(sig), []byte(g.legacySign(k, taskID))) {

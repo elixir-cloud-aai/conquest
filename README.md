@@ -1150,7 +1150,10 @@ as `CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET` with the end of the overlap in
 you set `storageGateway.keyID`). New tokens use the new secret; tokens of the
 old one work until the overlap ends, then get `404`. Choose an overlap longer
 than your longest task plus its time in remote queues, then remove the
-previous secret. With the chart's generated secret, copy its Secret
+previous secret. While the rotation rolls out, replicas that don't have the
+new secret yet answer its tokens with `404`, and remote uploads routed to
+them fail: replace the replicas at once (for example, the `Recreate`
+strategy or a single replica) or rotate when no tasks are staging. With the chart's generated secret, copy its Secret
 (`<chart fullname>-storage-gateway`) to a new name for `previousSecret.existingSecret`,
 then delete the generated one so the next upgrade generates a new secret.
 

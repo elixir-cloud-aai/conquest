@@ -270,17 +270,25 @@ func TestStorageGateway_ListsOnlyTheRunsBucket(t *testing.T) {
 	}
 }
 
-// Every remote scope maps to a distinct gateway scope.
+// Every remote scope maps to its gateway scope.
 func TestGatewayScopes(t *testing.T) {
-	seen := map[storagegw.Scope]bool{}
-	for _, s := range []remote.Scope{remote.ScopeObject, remote.ScopePrefix, remote.ScopeNamePrefix} {
-		g := gatewayScope(s)
-		if seen[g] {
-			t.Errorf("remote scope %d maps to a gateway scope already used", s)
+	want := map[remote.Scope]storagegw.Scope{
+		remote.ScopeObject:     storagegw.Object,
+		remote.ScopePrefix:     storagegw.Prefix,
+		remote.ScopeNamePrefix: storagegw.NamePrefix,
+	}
+	for s, g := range want {
+		if got := gatewayScope(s); got != g {
+			t.Errorf("remote scope %d maps to %d, want %d", s, got, g)
 		}
-		seen[g] = true
 	}
-	if len(gatewayScopes) != len(seen) {
-		t.Errorf("%d mappings, %d checked", len(gatewayScopes), len(seen))
+	if len(gatewayScopes) != len(want) {
+		t.Errorf("%d mappings, want %d", len(gatewayScopes), len(want))
 	}
+	defer func() {
+		if recover() == nil {
+			t.Error("unknown remote scope: want a panic")
+		}
+	}()
+	gatewayScope(remote.Scope(99))
 }
