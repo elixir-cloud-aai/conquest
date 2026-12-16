@@ -22,6 +22,9 @@ import (
 type endpoint struct {
 	answers []answer
 	asked   []string
+	// usage answers usage requests; zero: 404
+	usage      answer
+	askedUsage []string
 }
 
 type answer struct {
@@ -37,6 +40,14 @@ func (e *endpoint) Provenance(_ context.Context, id string) ([]byte, int, error)
 		e.answers = e.answers[1:]
 	}
 	return []byte(a.body), a.status, a.err
+}
+
+func (e *endpoint) Usage(_ context.Context, id string) ([]byte, int, error) {
+	e.askedUsage = append(e.askedUsage, id)
+	if e.usage == (answer{}) {
+		return nil, http.StatusNotFound, nil
+	}
+	return []byte(e.usage.body), e.usage.status, e.usage.err
 }
 
 func (e *endpoint) TaskURL(id string) string {
@@ -133,8 +144,8 @@ func TestKey(t *testing.T) {
 		{TaskID: "../x/y z", Attempt: 1}: "outputs/provenance/.._x_y_z/attempt-001.json",
 		{TaskID: "..", Attempt: 0}:       "outputs/provenance/_/attempt-000.json",
 	} {
-		if got := Key(task); got != want {
-			t.Errorf("Key(%q) = %q, want %q", task.TaskID, got, want)
+		if got := provenanceRecord.key(task); got != want {
+			t.Errorf("key(%q) = %q, want %q", task.TaskID, got, want)
 		}
 	}
 }
@@ -248,13 +259,13 @@ func TestAttachSkipsLocalUnsubmittedAndUnknownTasks(t *testing.T) {
 func TestAttachOffDoesNothing(t *testing.T) {
 	ep := &endpoint{answers: []answer{{status: http.StatusOK, body: record}}}
 	a, objs := setup(t, ep)
-	a.cfg.Off = true
+	a.cfg.Off, a.cfg.UsageOff = true, true
 	st := &backend.BackendStatus{Phase: domain.StateComplete}
 	a.TaskEnded(context.Background(), remoteTask(), st)
-	if len(ep.asked) != 0 || len(objs.put) != 0 || st.Details != nil {
+	if len(ep.asked)+len(ep.askedUsage) != 0 || len(objs.put) != 0 || st.Details != nil {
 		t.Errorf("asked %v, stored %v, details %v", ep.asked, objs.put, st.Details)
 	}
-	if a := New(Config{}, nil, runs{}, nil, nil); !a.cfg.Off {
+	if a := New(Config{}, nil, runs{}, nil, nil); !a.Off() || !a.UsageOff() {
 		t.Error("without run storage: want off")
 	}
 }
@@ -284,7 +295,7 @@ func TestDescribeTask(t *testing.T) {
 
 	attached := remoteTask()
 	attached.BackendState = state(t, map[string]any{"endpoint": "protes", DetailKey: "outputs/provenance/task-1/attempt-002.json"})
-	uri, logs, key := a.DescribeTask(attached)
+	uri, logs, key, _ := a.DescribeTask(attached)
 	if uri != "https://gw.example.org/ga4gh/tes/v1/tasks/JT1" || key != "outputs/provenance/task-1/attempt-002.json" ||
 		strings.Join(logs, "|") != "state: COMPLETE|endpoint: protes|remote task: JT1" {
 		t.Errorf("attached: %q %q %q", uri, logs, key)
@@ -293,7 +304,7 @@ func TestDescribeTask(t *testing.T) {
 	failed := remoteTask()
 	failed.State = domain.StateSystemError
 	failed.BackendState = state(t, map[string]any{DetailError: "endpoint unreachable"})
-	uri, logs, key = a.DescribeTask(failed)
+	uri, logs, key, _ = a.DescribeTask(failed)
 	if uri == "" || key != "" ||
 		strings.Join(logs, "|") != "state: SYSTEM_ERROR|endpoint: protes|remote task: JT1|provenance not attached: endpoint unreachable" {
 		t.Errorf("failed: %q %q %q", uri, logs, key)
@@ -301,12 +312,12 @@ func TestDescribeTask(t *testing.T) {
 
 	running := remoteTask()
 	running.State = domain.StateRunning
-	if _, logs, _ := a.DescribeTask(running); strings.Join(logs, "|") != "state: RUNNING|endpoint: protes|remote task: JT1" {
+	if _, logs, _, _ := a.DescribeTask(running); strings.Join(logs, "|") != "state: RUNNING|endpoint: protes|remote task: JT1" {
 		t.Errorf("running: %q", logs)
 	}
 
 	local := &domain.Task{TaskID: "t", BackendRef: "job-t", State: domain.StateComplete, BackendState: json.RawMessage(`{"pod_name":"p"}`)}
-	uri, logs, key = a.DescribeTask(local)
+	uri, logs, key, _ = a.DescribeTask(local)
 	if uri != "" || key != "" || strings.Join(logs, "|") != "state: COMPLETE|endpoint: local" {
 		t.Errorf("local: %q %q %q", uri, logs, key)
 	}
@@ -314,14 +325,14 @@ func TestDescribeTask(t *testing.T) {
 	gone := remoteTask()
 	gone.BackendName = "gone"
 	gone.BackendState = json.RawMessage(`not json`)
-	if uri, logs, key := a.DescribeTask(gone); uri != "" || key != "" || strings.Join(logs, "|") != "state: COMPLETE|endpoint: gone|remote task: JT1" {
+	if uri, logs, key, _ := a.DescribeTask(gone); uri != "" || key != "" || strings.Join(logs, "|") != "state: COMPLETE|endpoint: gone|remote task: JT1" {
 		t.Errorf("unknown endpoint: %q %q %q", uri, logs, key)
 	}
 
 	// a stored key outside the provenance prefix is never handed out
 	forged := remoteTask()
 	forged.BackendState = state(t, map[string]any{DetailKey: "work/secret"})
-	if _, _, key := a.DescribeTask(forged); key != "" {
+	if _, _, key, _ := a.DescribeTask(forged); key != "" {
 		t.Errorf("forged key %q handed out", key)
 	}
 }

@@ -11,12 +11,14 @@ import (
 )
 
 // Against a stub TES over HTTP, through the remote backend: a record is
-// stored, a 404 and a server error are noted.
+// stored, a 404 and a server error are noted; usage is stored too.
 func TestAttachWithAStubTES(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/ga4gh/tes/v1/tasks/JT1/provenance":
 			_, _ = io.WriteString(w, record)
+		case "/ga4gh/tes/v1/tasks/JT1/usage":
+			_, _ = io.WriteString(w, usage)
 		case "/ga4gh/tes/v1/tasks/BAD/provenance":
 			w.WriteHeader(http.StatusInternalServerError)
 		default:
@@ -46,7 +48,8 @@ func TestAttachWithAStubTES(t *testing.T) {
 			t.Errorf("%s: error %q, want %q", ref, got, want)
 		}
 	}
-	if objs.put["run-bucket/v1/workflow-runs/run-1/outputs/provenance/task-1/attempt-002.json"] != record || len(objs.put) != 1 {
+	if objs.put["run-bucket/v1/workflow-runs/run-1/outputs/provenance/task-1/attempt-002.json"] != record ||
+		objs.put["run-bucket/v1/workflow-runs/run-1/"+usageKey] != usage || len(objs.put) != 2 {
 		t.Errorf("stored %v", objs.put)
 	}
 }

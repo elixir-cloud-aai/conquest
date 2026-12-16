@@ -329,6 +329,15 @@ runFiles:
 taskProvenance:
   enabled: true
 
+# Task usage (federation only): as task provenance, for the endpoint's
+# record of the resources that the task used (GET
+# <endpoint>/tasks/<id>/usage, a proTES extension: run time, core-, RAM- and
+# disk-seconds, estimated energy and emissions), stored at
+# outputs/usage/<task id>/attempt-<NNN>.json (CONQUEST_TASK_USAGE).
+# Endpoints without it answer 404, 405 or 501: nothing is stored or noted.
+taskUsage:
+  enabled: true
+
 # Run log: runners upload the run log (logs/run.log) at this interval while
 # the workflow engine runs, so that run_log.stdout serves the log so far,
 # and once more at the end (CONQUEST_RUN_LOG_INTERVAL), a Go duration of at

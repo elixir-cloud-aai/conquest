@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -23,6 +24,11 @@ const listOutputsTimeout = 10 * time.Second
 // aren't workflow outputs: remote tasks' provenance records, which task
 // logs name.
 var skippedOutputPrefixes = []string{"provenance/"}
+
+// usageRecord matches remote tasks' usage records, which task logs name
+// too. Only these, not all of usage/: workflows may well write outputs to a
+// directory of that name.
+var usageRecord = regexp.MustCompile(`^usage/[^/]+/attempt-[0-9]{3,}\.json$`)
 
 // maxLister lists at most limit keys below a prefix, in key order, and says
 // whether there were more (objstore.S3Client); stores without it are
@@ -105,12 +111,12 @@ func (c *RunController) listOutputs(ctx context.Context, run *domain.Run) (json.
 }
 
 // skippedOutput reports whether rel, relative to the outputs prefix, lies
-// below one of skippedOutputPrefixes.
+// below one of skippedOutputPrefixes or is a usage record.
 func skippedOutput(rel string) bool {
 	for _, p := range skippedOutputPrefixes {
 		if strings.HasPrefix(rel, p) {
 			return true
 		}
 	}
-	return false
+	return usageRecord.MatchString(rel)
 }

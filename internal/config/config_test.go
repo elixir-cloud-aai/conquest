@@ -475,6 +475,23 @@ func TestLoad_TaskProvenance(t *testing.T) {
 	}
 }
 
+func TestLoad_TaskUsage(t *testing.T) {
+	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+	t.Setenv("CONQUEST_TASK_USAGE", "")
+	cfg, err := Load()
+	if err != nil || !cfg.TaskUsage {
+		t.Fatalf("task usage %v, err %v; want on by default", cfg != nil && cfg.TaskUsage, err)
+	}
+	t.Setenv("CONQUEST_TASK_USAGE", "false")
+	if cfg, err = Load(); err != nil || cfg.TaskUsage {
+		t.Fatalf("task usage %v, err %v; want off", cfg.TaskUsage, err)
+	}
+	t.Setenv("CONQUEST_TASK_USAGE", "nope")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_TASK_USAGE") {
+		t.Fatalf("err %v, want one naming CONQUEST_TASK_USAGE", err)
+	}
+}
+
 func TestLoad_RunLogInterval(t *testing.T) {
 	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
 	t.Setenv("CONQUEST_RUN_LOG_INTERVAL", "")

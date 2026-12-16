@@ -39,6 +39,32 @@ func TestProvenanceReadsTheRemoteRecord(t *testing.T) {
 	}
 }
 
+func TestUsageReadsTheRemoteRecord(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/ga4gh/tes/v1/tasks/JT%2FX/usage":
+			_, _ = w.Write([]byte(`{"task_id":"JT/X"}`))
+		case "/ga4gh/tes/v1/tasks/MOVED/usage":
+			http.Redirect(w, r, "/ga4gh/tes/v1/tasks/JT%2FX/usage", http.StatusFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg := EndpointConfig{Name: "gw", URL: srv.URL + "/ga4gh/tes/v1", Auth: AuthConfig{Type: AuthNone}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	b := New(cfg, "conquest-test", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if body, status, err := b.Usage(context.Background(), "JT/X"); err != nil || status != http.StatusOK || string(body) != `{"task_id":"JT/X"}` {
+		t.Errorf("Usage: %q, %d, %v", body, status, err)
+	}
+	// redirects are not followed
+	if _, status, err := b.Usage(context.Background(), "MOVED"); err != nil || status != http.StatusFound {
+		t.Errorf("redirect: %d, %v; want 302, nil", status, err)
+	}
+}
+
 func TestTaskURLIsTheEndpointsPublicTaskURL(t *testing.T) {
 	for raw, want := range map[string]string{
 		"https://tes.example.org/ga4gh/tes/v1":         "https://tes.example.org/ga4gh/tes/v1/tasks/A%2FB",

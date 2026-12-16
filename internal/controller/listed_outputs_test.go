@@ -67,6 +67,8 @@ func TestGetRun_ListsOutputsOfNextflowAndSnakemakeRuns(t *testing.T) {
 			outputsOfA + "bonjour/world.txt",
 			outputsOfA + "empty-dir/", // a directory marker
 			outputsOfA + "provenance/t1/attempt-001.json",
+			outputsOfA + "usage/t1/attempt-001.json",
+			outputsOfA + "usage/report.json", // a workflow's own usage/
 			"v1/workflow-runs/a/logs/run.log",
 		}}
 		result, err := listingController(finishedRun(engine), client).GetRun(context.Background(), "a")
@@ -74,7 +76,8 @@ func TestGetRun_ListsOutputsOfNextflowAndSnakemakeRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := `{"bonjour/world.txt":"s3://run-a/` + outputsOfA + `bonjour/world.txt",` +
-			`"hello/world.txt":"s3://run-a/` + outputsOfA + `hello/world.txt"}`
+			`"hello/world.txt":"s3://run-a/` + outputsOfA + `hello/world.txt",` +
+			`"usage/report.json":"s3://run-a/` + outputsOfA + `usage/report.json"}`
 		if string(result.Outputs) != want {
 			t.Errorf("%s: outputs %s, want %s", engine, result.Outputs, want)
 		}
