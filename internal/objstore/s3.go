@@ -130,14 +130,20 @@ func (c *S3Client) ListPrefix(ctx context.Context, bucket, prefix string) ([]str
 // maxPageKeys is the largest page S3 lists (max-keys).
 const maxPageKeys = 1000
 
+// scanFactor bounds how many keys ListPrefixMax reads, skipped ones
+// included: this many times the limit.
+const scanFactor = 10
+
 // ListPrefixMax returns at most limit keys matching a prefix, in key order
 // (as S3 lists them), and stops listing there; more reports whether keys
-// were left out.
-func (c *S3Client) ListPrefixMax(ctx context.Context, bucket, prefix string, limit int) (keys []string, more bool, err error) {
+// were left out. Keys that skip accepts (nil: none) are neither returned
+// nor counted, but listing also stops after scanFactor*limit keys in all.
+func (c *S3Client) ListPrefixMax(ctx context.Context, bucket, prefix string, limit int, skip func(key string) bool) (keys []string, more bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// pages of limit+1 keys, but never above S3's maximum page size
 	pageSize := min(limit+1, maxPageKeys)
+	scanned := 0
 	for obj := range c.mc.ListObjects(ctx, bucket, minio.ListObjectsOptions{
 		Prefix:    prefix,
 		Recursive: true,
@@ -145,6 +151,13 @@ func (c *S3Client) ListPrefixMax(ctx context.Context, bucket, prefix string, lim
 	}) {
 		if obj.Err != nil {
 			return nil, false, obj.Err
+		}
+		if scanned == scanFactor*limit {
+			return keys, true, nil
+		}
+		scanned++
+		if skip != nil && skip(obj.Key) {
+			continue
 		}
 		if len(keys) == limit {
 			return keys, true, nil

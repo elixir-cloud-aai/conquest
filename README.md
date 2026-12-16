@@ -850,8 +850,8 @@ needed.
   an invalid token: `401`), ownership (another caller's run: `404`, see Run
   owners) and CORS as the run.
 - **What:** only objects below `logs/` (run log, task logs) and `outputs/`
-  (with federation also remote tasks' provenance records, see Remote tasks
-  in WES task logs and their provenance).
+  (with federation also remote tasks' provenance and usage records, see
+  Remote tasks in WES task logs and their provenance).
   Other keys (the run's request, its work tree), keys with empty, `.` or
   `..` segments, encoded slashes or backslashes, control characters
   (Unicode's included) or invalid UTF-8, prefixes (`.../`), objects that
@@ -959,10 +959,13 @@ the engine, and only string values that name run objects become URLs):
   `{"hello/world.txt": "https://.../files/outputs/hello/world.txt"}`.
   - The list is read from the bucket at each request, and the listing
     stops after the first 1000 objects below the prefix in path order
-    (with the S3 store: before the exclusions below) (the response gives no sign of more; the
-    server log does). It takes at most 10 s.
+    (the response gives no sign of more; the server log does). Remote
+    tasks' records don't count, but with them it reads at most 10000
+    objects; the other exclusions below do count with the S3 store. It takes at most 10 s.
   - Left out: directory markers, remote tasks' provenance records under
-    `provenance/`, and, with run files, keys the route can't serve (e.g.
+    `provenance/`, their usage records
+    (`usage/<task ID>/attempt-<NNN>.json`; other files below `usage/` are
+    listed), and, with run files, keys the route can't serve (for example
     empty or `..` segments).
   - `outputs` stays empty while the run is running, without such objects,
     and after a failed listing (logged). While run retention deletes the
@@ -1178,7 +1181,7 @@ field for a task's state or endpoint, so they go into `system_logs`:
 - `system_logs`: `state: <TES state>`, `endpoint: <name>` (`local` for the
   local backend, `none` while no backend has taken the task),
   `remote task: <ID>`, `reason: <reason>` and `endpoint log: <line>` (see
-  Why a task failed below), the provenance line below, and
+  Why a task failed below), the provenance and usage lines below, and
   `executor logs not stored: <reason>` (see Task output below).
 - `stdout`, `stderr`: the task's output, where it was stored (see Task
   output below); empty otherwise, so they never name a missing object.
@@ -1256,7 +1259,8 @@ serve as well.
   `executor logs not stored: <reason>` (a reason only; the cause goes to
   the server log) and names what was stored before the failure. Storing
   takes at most 10 s, which the reconciler waits for, before it fetches
-  the provenance record (so up to 20 s per ended task together).
+  the provenance and usage records (so up to 20 s per ended task
+  together).
 - **When:** the output is stored right after the reconciler stores the
   task's final state, so a task can show its final state up to about
   10 s before its `stdout` and `stderr` are named (as with provenance).
@@ -1308,6 +1312,33 @@ endpoint, where only Conquest owns the task, nor here.
   authentication) owners couldn't read the records, so it is off too.
 - Tasks that ended before the upgrade to a version with provenance have no
   record and no note.
+
+**Usage** (on by default, `CONQUEST_TASK_USAGE`, chart
+`taskUsage.enabled`): in the same way, Conquest reads the endpoint's record
+of the resources that a remote task used
+(`GET <endpoint url>/tasks/<remote task ID>/usage`, a proTES extension that
+is expected in proTES 0.11.0; 0.10.0 doesn't have it) and stores it at
+`outputs/usage/<task ID>/attempt-<NNN>.json`; the task log says
+`usage: <files URL>`. The record is stored as the endpoint gives it. With
+proTES that is the task's run time, the requested CPU cores, RAM and disk
+times the run time, and, where the gateway is set up for it, an estimate of
+the energy and emissions: allocations, not measurements.
+
+What is said of provenance above applies, except:
+
+- **Endpoints without usage** (`404`, `405`, `501`) leave no note in the
+  task log, only a debug message in the server log. proTES also answers
+  `404` while its accounting is off. Other failures are noted as
+  `usage not attached: <reason>`.
+- A record must name the remote task (`task_id`), so that no other JSON
+  answer is stored as its usage.
+- Provenance is fetched first, then usage; the 10 s limit covers both, so
+  usage doesn't make a task's end take longer than that. If provenance
+  uses it up, usage is not attached (`endpoint unreachable`).
+- **Personal data:** proTES' record names the task's owner there
+  (`user_id`: Conquest's client) and the user that Conquest ran the task
+  for (`acting_for`), if Conquest names users to the endpoint. Only the
+  run's owner can read the stored record; mind it when passing it on.
 
 ## Adapter Architecture
 
@@ -1463,6 +1494,7 @@ No config files.
 | `CONQUEST_RUN_LOG_INTERVAL`         | `30s`                | How often runners upload the run log while the engine runs, at least `1s`; `0`: only at the end (see Run files) |
 | `CONQUEST_RUN_FILES_INLINE_MAX_BYTES` | `2097152` (2 MiB)  | Largest run file or byte range served inline, at most `16777216` (see Run files) |
 | `CONQUEST_TASK_PROVENANCE`          | `true`               | Store remote tasks' provenance under their runs' outputs (see Remote tasks in WES task logs and their provenance) |
+| `CONQUEST_TASK_USAGE`               | `true`               | Store remote tasks' usage under their runs' outputs (see Remote tasks in WES task logs and their provenance) |
 | `CONQUEST_TASK_LOGS`                | `true`               | Store tasks' executor stdout and stderr under their runs' logs (see Remote tasks in WES task logs and their provenance) |
 | `CONQUEST_SERVICE_INFO_*`           | —                    | GA4GH service-info base fields (see Service info) |
 | `CONQUEST_RECONCILER_INTERVAL`      | `5s`                 | How often reconcilers poll K8s    |
@@ -1561,6 +1593,8 @@ authenticated.
   logs and their provenance): on by default (`taskProvenance.enabled`);
   remote tasks' provenance records go to their run owners through run
   files only.
+- **Task usage** (with federation; see there too): on by default
+  (`taskUsage.enabled`); the same for remote tasks' usage records.
 - **Task output** (with federation; see Remote tasks in WES task logs
   and their provenance): on by default (`taskLogs.enabled`); remote
   tasks' executor stdout and stderr go to their run owners through run
@@ -1653,6 +1687,10 @@ endpoint (`tes_uri`) and carry their state, endpoint and provenance in
 were). Runs get `outputs/provenance/` for their remote tasks (see Remote
 tasks in WES task logs and their provenance; `taskProvenance.enabled:
 false` turns the records off). No database migration either.
+After the upgrade to a version with task usage, runs also get
+`outputs/usage/` for remote tasks whose endpoint records it, with one more
+request per ended remote task to every endpoint (`taskUsage.enabled: false`
+turns it off).
 After the upgrade to a version with task output, task logs name a task's
 `stdout` and `stderr` only where they were stored (remote tasks that end
 after the upgrade); before, `stdout` named a key nothing wrote

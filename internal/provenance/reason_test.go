@@ -19,7 +19,7 @@ func TestDescribeTaskSaysWhyATaskFailed(t *testing.T) {
 	unsubmitted.BackendState = state(t, map[string]any{
 		backend.DetailFailureReason: "submission failed: endpoint protes outcome unknown: HTTP 502",
 	})
-	uri, logs, _ := a.DescribeTask(unsubmitted)
+	uri, logs, _, _ := a.DescribeTask(unsubmitted)
 	want := "state: SYSTEM_ERROR|endpoint: protes|reason: submission failed: endpoint protes outcome unknown: HTTP 502"
 	if uri != "" || strings.Join(logs, "|") != want {
 		t.Errorf("unsubmitted: %q %q, want no URI and %q", uri, logs, want)
@@ -37,7 +37,7 @@ func TestDescribeTaskSaysWhyATaskFailed(t *testing.T) {
 		"pod_name":      "unused",
 		"executor_logs": nil,
 	})
-	_, logs, _ = a.DescribeTask(failed)
+	_, logs, _, _ = a.DescribeTask(failed)
 	want = "state: EXECUTOR_ERROR|endpoint: protes|remote task: JT1|endpoint log: pod tes-1 failed|endpoint log: ImagePullBackOff|provenance not attached: endpoint unreachable"
 	if strings.Join(logs, "|") != want {
 		t.Errorf("failed: %q, want %q", logs, want)
@@ -47,7 +47,7 @@ func TestDescribeTaskSaysWhyATaskFailed(t *testing.T) {
 	unrouted := &domain.Task{TaskID: "t", State: domain.StateSystemError, BackendState: state(t, map[string]any{
 		backend.DetailFailureReason: "submission failed after 20 attempts: no backend accepted the task: endpoint protes refused: HTTP 403",
 	})}
-	uri, logs, _ = a.DescribeTask(unrouted)
+	uri, logs, _, _ = a.DescribeTask(unrouted)
 	want = "state: SYSTEM_ERROR|endpoint: none|reason: submission failed after 20 attempts: no backend accepted the task: endpoint protes refused: HTTP 403"
 	if uri != "" || strings.Join(logs, "|") != want {
 		t.Errorf("unrouted: %q %q, want %q", uri, logs, want)
@@ -56,7 +56,7 @@ func TestDescribeTaskSaysWhyATaskFailed(t *testing.T) {
 	// a stored line that isn't a string is skipped, not shown as garbage
 	odd := remoteTask()
 	odd.BackendState = state(t, map[string]any{"system_logs": []any{"ok", 3, map[string]any{"x": 1}}, backend.DetailFailureReason: 7})
-	if _, logs, _ := a.DescribeTask(odd); strings.Join(logs, "|") != "state: COMPLETE|endpoint: protes|remote task: JT1|endpoint log: ok" {
+	if _, logs, _, _ := a.DescribeTask(odd); strings.Join(logs, "|") != "state: COMPLETE|endpoint: protes|remote task: JT1|endpoint log: ok" {
 		t.Errorf("odd details: %q", logs)
 	}
 }

@@ -10,11 +10,11 @@ import (
 // uriOnlyFor describes tasks with a remote URI for remote task R only.
 type uriOnlyFor struct{}
 
-func (uriOnlyFor) DescribeTask(t *domain.Task) (string, []string, string) {
+func (uriOnlyFor) DescribeTask(t *domain.Task) (string, []string, string, string) {
 	if t.BackendRef == "R" {
-		return "https://gw.example.org/ga4gh/tes/v1/tasks/R", nil, ""
+		return "https://gw.example.org/ga4gh/tes/v1/tasks/R", nil, "", ""
 	}
-	return "", nil, ""
+	return "", nil, "", ""
 }
 
 // With task info, tes_uri names Conquest's own TES path only for local

@@ -314,6 +314,9 @@ spec:
             {{- $taskProvenance := .Values.taskProvenance | default dict }}
             - name: CONQUEST_TASK_PROVENANCE
               value: {{ ternary "false" "true" (eq (toString $taskProvenance.enabled) "false") | quote }}
+            {{- $taskUsage := .Values.taskUsage | default dict }}
+            - name: CONQUEST_TASK_USAGE
+              value: {{ ternary "false" "true" (eq (toString $taskUsage.enabled) "false") | quote }}
             {{- /* toString: an unquoted 0 (off) is a value too */}}
             {{- $runLogInterval := (.Values.runLog | default dict).interval }}
             {{- if and (not (kindIs "invalid" $runLogInterval)) (ne (toString $runLogInterval) "") }}

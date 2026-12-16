@@ -419,15 +419,21 @@ func TestChart_SnakemakeTasksUseTheTaskImage(t *testing.T) {
 	}
 }
 
-// taskProvenance.enabled sets CONQUEST_TASK_PROVENANCE; on by default, off
-// also when given as the string "false".
-func TestChart_TaskProvenance(t *testing.T) {
-	if v, ok := serverEnv(t, mustRender(t))["CONQUEST_TASK_PROVENANCE"]; ok && v != "true" {
-		t.Errorf("default CONQUEST_TASK_PROVENANCE = %q, want unset or true", v)
-	}
-	for _, set := range []string{"taskProvenance.enabled=false", "string:taskProvenance.enabled=false"} {
-		if v := serverEnv(t, mustRender(t, set))["CONQUEST_TASK_PROVENANCE"]; v != "false" {
-			t.Errorf("%s: CONQUEST_TASK_PROVENANCE = %q, want false", set, v)
+// taskProvenance.enabled sets CONQUEST_TASK_PROVENANCE, taskUsage.enabled
+// CONQUEST_TASK_USAGE; on by default, off also when given as the string
+// "false".
+func TestChart_TaskRecords(t *testing.T) {
+	for value, env := range map[string]string{
+		"taskProvenance.enabled": "CONQUEST_TASK_PROVENANCE",
+		"taskUsage.enabled":      "CONQUEST_TASK_USAGE",
+	} {
+		if v := serverEnv(t, mustRender(t))[env]; v != "true" {
+			t.Errorf("default %s = %q, want true", env, v)
+		}
+		for _, set := range []string{value + "=false", "string:" + value + "=false"} {
+			if v := serverEnv(t, mustRender(t, set))[env]; v != "false" {
+				t.Errorf("%s: %s = %q, want false", set, env, v)
+			}
 		}
 	}
 }

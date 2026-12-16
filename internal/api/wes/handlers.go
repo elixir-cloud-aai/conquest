@@ -54,9 +54,9 @@ type Files interface {
 type TaskInfo interface {
 	// DescribeTask returns the task's remote tes_uri ("" if none: the
 	// handler then names Conquest's own TES path for a submitted local
-	// task, nothing for others), its system log lines and the key of its
-	// provenance record relative to the run's root ("": none).
-	DescribeTask(t *domain.Task) (tesURI string, systemLogs []string, provenanceKey string)
+	// task, nothing for others), its system log lines and the keys of its
+	// provenance and usage records relative to the run's root ("": none).
+	DescribeTask(t *domain.Task) (tesURI string, systemLogs []string, provenanceKey, usageKey string)
 }
 
 // ExecutorLogs names the stored output of tasks' executors;
@@ -355,7 +355,7 @@ func (h *Handler) taskLog(t *domain.Task, run *domain.Run, layout storage.Layout
 	}
 	deleted := run != nil && run.DataDeletedAt != nil
 	if h.taskInfo != nil {
-		uri, logs, key := h.taskInfo.DescribeTask(t)
+		uri, logs, provenanceKey, usageKey := h.taskInfo.DescribeTask(t)
 		if uri != "" || t.BackendName != "" || t.BackendRef == "" {
 			// Conquest's own TES path only for a local task that was
 			// submitted: not where a remote task ran, nor any place for a
@@ -363,10 +363,14 @@ func (h *Handler) taskLog(t *domain.Task, run *domain.Run, layout storage.Layout
 			l.TesURI = uri
 		}
 		l.SystemLogs = logs
-		// the provenance record only through run files, which check the
-		// run's owner
-		if key != "" && run != nil && !deleted && h.files != nil {
-			l.SystemLogs = append(l.SystemLogs, "provenance: "+h.fileURL(run, layout, layout.RunRootURI(t.RunID)+key))
+		// the records only through run files, which check the run's owner
+		if run != nil && !deleted && h.files != nil {
+			if provenanceKey != "" {
+				l.SystemLogs = append(l.SystemLogs, "provenance: "+h.fileURL(run, layout, layout.RunRootURI(t.RunID)+provenanceKey))
+			}
+			if usageKey != "" {
+				l.SystemLogs = append(l.SystemLogs, "usage: "+h.fileURL(run, layout, layout.RunRootURI(t.RunID)+usageKey))
+			}
 		}
 	}
 	// stdout and stderr only where they were stored: never a URL to a

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,8 @@ func TestGetRun_ListsOutputsOfNextflowAndSnakemakeRuns(t *testing.T) {
 			outputsOfA + "bonjour/world.txt",
 			outputsOfA + "empty-dir/", // a directory marker
 			outputsOfA + "provenance/t1/attempt-001.json",
+			outputsOfA + "usage/t1/attempt-001.json",
+			outputsOfA + "usage/report.json", // a workflow's own usage/
 			"v1/workflow-runs/a/logs/run.log",
 		}}
 		result, err := listingController(finishedRun(engine), client).GetRun(context.Background(), "a")
@@ -74,7 +77,8 @@ func TestGetRun_ListsOutputsOfNextflowAndSnakemakeRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := `{"bonjour/world.txt":"s3://run-a/` + outputsOfA + `bonjour/world.txt",` +
-			`"hello/world.txt":"s3://run-a/` + outputsOfA + `hello/world.txt"}`
+			`"hello/world.txt":"s3://run-a/` + outputsOfA + `hello/world.txt",` +
+			`"usage/report.json":"s3://run-a/` + outputsOfA + `usage/report.json"}`
 		if string(result.Outputs) != want {
 			t.Errorf("%s: outputs %s, want %s", engine, result.Outputs, want)
 		}
@@ -135,9 +139,10 @@ type maxListingClient struct {
 	max []int
 }
 
-func (c *maxListingClient) ListPrefixMax(ctx context.Context, bucket, prefix string, max int) ([]string, bool, error) {
+func (c *maxListingClient) ListPrefixMax(ctx context.Context, bucket, prefix string, max int, skip func(string) bool) ([]string, bool, error) {
 	c.max = append(c.max, max)
 	keys, err := c.listingClient.ListPrefix(ctx, bucket, prefix)
+	keys = slices.DeleteFunc(keys, skip)
 	if len(keys) > max {
 		return keys[:max], true, err
 	}
@@ -154,12 +159,16 @@ func (o maxListingObjects) Client(context.Context, string) (string, runbucket.Cl
 	return "run-a", o.client, nil
 }
 
-// A store that can stop listing is asked for no more than the cap.
+// A store that can stop listing is asked for no more than the cap, which
+// task records don't use up.
 func TestGetRun_ListsNoMoreThanTheCap(t *testing.T) {
 	old := maxListedOutputs
 	maxListedOutputs = 2
 	t.Cleanup(func() { maxListedOutputs = old })
-	client := &maxListingClient{listingClient: listingClient{keys: []string{outputsOfA + "a", outputsOfA + "b", outputsOfA + "c"}}}
+	client := &maxListingClient{listingClient: listingClient{keys: []string{
+		outputsOfA + "a", outputsOfA + "provenance/t1/attempt-001.json", outputsOfA + "usage/t1/attempt-001.json",
+		outputsOfA + "vcf", outputsOfA + "z",
+	}}}
 	ctrl := runObjectsController(&runStoreStub{getRun: finishedRun("snakemake")})
 	ctrl.SetRunObjects(maxListingObjects{client})
 	result, err := ctrl.GetRun(context.Background(), "a")
@@ -169,7 +178,7 @@ func TestGetRun_ListsNoMoreThanTheCap(t *testing.T) {
 	if len(client.max) != 1 || client.max[0] != 2 || len(client.listed) != 1 {
 		t.Errorf("asked max %v, listed %v", client.max, client.listed)
 	}
-	if want := `{"a":"s3://run-a/` + outputsOfA + `a","b":"s3://run-a/` + outputsOfA + `b"}`; string(result.Outputs) != want {
+	if want := `{"a":"s3://run-a/` + outputsOfA + `a","vcf":"s3://run-a/` + outputsOfA + `vcf"}`; string(result.Outputs) != want {
 		t.Errorf("outputs %s, want %s", result.Outputs, want)
 	}
 }

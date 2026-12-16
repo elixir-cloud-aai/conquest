@@ -128,6 +128,9 @@ type Config struct {
 	// its endpoint when it ends, under its run's outputs
 	// (CONQUEST_TASK_PROVENANCE, default true; see internal/provenance).
 	TaskProvenance bool
+	// TaskUsage does the same with each remote task's usage record
+	// (CONQUEST_TASK_USAGE, default true).
+	TaskUsage bool
 	// TaskLogs stores the executors' stdout and stderr of each task that
 	// ends, where its backend reports them (remote TES endpoints), under
 	// its run's logs (CONQUEST_TASK_LOGS, default true; see
@@ -233,6 +236,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	taskUsage, err := envBoolStrict("CONQUEST_TASK_USAGE", true)
+	if err != nil {
+		return nil, err
+	}
 	taskLogs, err := envBoolStrict("CONQUEST_TASK_LOGS", true)
 	if err != nil {
 		return nil, err
@@ -278,6 +285,7 @@ func Load() (*Config, error) {
 		StorageGatewayURL:             strings.TrimSpace(os.Getenv("CONQUEST_STORAGE_GATEWAY_URL")),
 		RunFiles:                      runFiles,
 		TaskProvenance:                taskProvenance,
+		TaskUsage:                     taskUsage,
 		TaskLogs:                      taskLogs,
 		PublicURL:                     strings.TrimSpace(os.Getenv("CONQUEST_PUBLIC_URL")),
 		StorageGatewaySecret:          os.Getenv("CONQUEST_STORAGE_GATEWAY_SECRET"),

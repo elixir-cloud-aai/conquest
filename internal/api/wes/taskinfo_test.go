@@ -17,22 +17,23 @@ import (
 	"github.com/anuragxxd/conquest/internal/storage"
 )
 
-// taskInfo describes every task as remote task R at gw, with a provenance
-// record under the run's outputs.
-type taskInfo struct{ key string }
+// taskInfo describes every task as remote task R at gw, with provenance
+// and usage records under the run's outputs.
+type taskInfo struct{ key, usage string }
 
-func (ti taskInfo) DescribeTask(t *domain.Task) (string, []string, string) {
-	return "https://gw.example.org/ga4gh/tes/v1/tasks/R", []string{"state: " + string(t.State), "endpoint: gw"}, ti.key
+func (ti taskInfo) DescribeTask(t *domain.Task) (string, []string, string, string) {
+	return "https://gw.example.org/ga4gh/tes/v1/tasks/R", []string{"state: " + string(t.State), "endpoint: gw"}, ti.key, ti.usage
 }
 
-// With task info, task logs point to the remote task and its provenance;
+// With task info, task logs point to the remote task and its records;
 // without, they stay as they were.
 func TestTaskLogsDescribeRemoteTasks(t *testing.T) {
 	files := &fakeFiles{}
-	r := newFilesRouterWith(t, files, taskInfo{key: "outputs/provenance/t1/attempt-001.json"})
+	r := newFilesRouterWith(t, files, taskInfo{"outputs/provenance/t1/attempt-001.json", "outputs/usage/t1/attempt-001.json"})
 	var task TaskLog
 	getJSON(t, r, "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
-	want := "state: |endpoint: gw|provenance: https://files/outputs/provenance/t1/attempt-001.json"
+	want := "state: |endpoint: gw|provenance: https://files/outputs/provenance/t1/attempt-001.json" +
+		"|usage: https://files/outputs/usage/t1/attempt-001.json"
 	if task.TesURI != "https://gw.example.org/ga4gh/tes/v1/tasks/R" || strings.Join(task.SystemLogs, "|") != want {
 		t.Errorf("task log %+v, want tes_uri at gw and system logs %q", task, want)
 	}
@@ -42,15 +43,15 @@ func TestTaskLogsDescribeRemoteTasks(t *testing.T) {
 		t.Errorf("task list %+v", tasks.TaskLogs)
 	}
 
-	// no record: no provenance line
+	// no record: no line for it
 	r = newFilesRouterWith(t, files, taskInfo{})
 	getJSON(t, r, "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
 	if strings.Join(task.SystemLogs, "|") != "state: |endpoint: gw" {
 		t.Errorf("without a record: %q", task.SystemLogs)
 	}
 
-	// without run files: no provenance line (only run files check owners)
-	r = newFilesRouterWith(t, nil, taskInfo{key: "outputs/provenance/t1/attempt-001.json"})
+	// without run files: no line for it (only run files check owners)
+	r = newFilesRouterWith(t, nil, taskInfo{"outputs/provenance/t1/attempt-001.json", "outputs/usage/t1/attempt-001.json"})
 	getJSON(t, r, "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
 	if strings.Join(task.SystemLogs, "|") != "state: |endpoint: gw" {
 		t.Errorf("without run files: %q", task.SystemLogs)
@@ -76,20 +77,20 @@ func (deletedRun) Get(ctx context.Context, runID string) (*domain.Run, error) {
 }
 
 // After the run's data was deleted, task logs still describe the task but
-// name no provenance record, and say that the data is gone.
+// name no records, and say that the data is gone.
 func TestTaskLogsOfDeletedRunData(t *testing.T) {
 	ctrl := controller.NewRunController(&deletedRun{}, &tasksOfRun{}, &wesEventStoreStub{},
 		storage.Layout{Bucket: "conquest", Version: "v1"}, adapter.NewRegistry(),
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	h := NewHandler(ctrl)
 	h.SetFiles(&fakeFiles{})
-	h.SetTaskInfo(taskInfo{key: "outputs/provenance/t1/attempt-001.json"})
+	h.SetTaskInfo(taskInfo{"outputs/provenance/t1/attempt-001.json", "outputs/usage/t1/attempt-001.json"})
 	r := chi.NewRouter()
 	h.Routes(r)
 	var task TaskLog
 	getJSON(t, r, "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
 	logs := strings.Join(task.SystemLogs, "|")
-	if !strings.HasPrefix(logs, "state: |endpoint: gw|") || strings.Contains(logs, "provenance:") ||
+	if !strings.HasPrefix(logs, "state: |endpoint: gw|") || strings.Contains(logs, "provenance:") || strings.Contains(logs, "usage:") ||
 		!strings.Contains(logs, "deleted") || task.Stdout != "" {
 		t.Errorf("task log %+v", task)
 	}
