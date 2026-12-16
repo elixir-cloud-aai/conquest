@@ -173,7 +173,7 @@ func TestListPrefixMax_StopsAtMax(t *testing.T) {
 		keys  string
 		more  bool
 	}{{2, "p/a,p/b", true}, {3, "p/a,p/b,p/c", false}, {5, "p/a,p/b,p/c", false}, {1000, "p/a,p/b,p/c", false}} {
-		keys, more, err := c.ListPrefixMax(context.Background(), "bkt", "p/", tc.limit)
+		keys, more, err := c.ListPrefixMax(context.Background(), "bkt", "p/", tc.limit, nil)
 		if err != nil || strings.Join(keys, ",") != tc.keys || more != tc.more {
 			t.Errorf("limit %d: %v %v %v, want %s %v", tc.limit, keys, more, err, tc.keys, tc.more)
 		}
@@ -183,8 +183,27 @@ func TestListPrefixMax_StopsAtMax(t *testing.T) {
 		t.Errorf("max-keys asked %v, want max+1 each", f.maxKeys)
 	}
 	f.listFails = true
-	if _, _, err := c.ListPrefixMax(context.Background(), "bkt", "p/", 2); err == nil {
+	if _, _, err := c.ListPrefixMax(context.Background(), "bkt", "p/", 2, nil); err == nil {
 		t.Error("list fails: no error")
+	}
+}
+
+// Skipped keys don't use up the limit, but the listing stays bounded.
+func TestListPrefixMax_Skips(t *testing.T) {
+	skip := func(key string) bool { return strings.HasPrefix(key, "p/r/") }
+	f := &fakeS3{keys: []string{"p/a", "p/r/1", "p/r/2", "p/r/3", "p/z"}}
+	keys, more, err := fakeClient(t, f).ListPrefixMax(context.Background(), "bkt", "p/", 2, skip)
+	if err != nil || more || strings.Join(keys, ",") != "p/a,p/z" {
+		t.Errorf("%v %v %v, want p/a,p/z", keys, more, err)
+	}
+	f = &fakeS3{keys: []string{"p/a"}}
+	for i := range 2 * scanFactor {
+		f.keys = append(f.keys, fmt.Sprintf("p/r/%03d", i))
+	}
+	f.keys = append(f.keys, "p/z")
+	keys, more, err = fakeClient(t, f).ListPrefixMax(context.Background(), "bkt", "p/", 2, skip)
+	if err != nil || !more || strings.Join(keys, ",") != "p/a" {
+		t.Errorf("too many skipped keys: %v %v %v, want p/a and more", keys, more, err)
 	}
 }
 

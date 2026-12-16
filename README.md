@@ -959,12 +959,13 @@ the engine, and only string values that name run objects become URLs):
   `{"hello/world.txt": "https://.../files/outputs/hello/world.txt"}`.
   - The list is read from the bucket at each request, and the listing
     stops after the first 1000 objects below the prefix in path order
-    (with the S3 store: before the exclusions below) (the response gives no sign of more; the
-    server log does). It takes at most 10 s.
+    (the response gives no sign of more; the server log does). Remote
+    tasks' records don't count, but with them it reads at most 10000
+    objects; the other exclusions below do count with the S3 store. It takes at most 10 s.
   - Left out: directory markers, remote tasks' provenance records under
     `provenance/`, their usage records
     (`usage/<task ID>/attempt-<NNN>.json`; other files below `usage/` are
-    listed), and, with run files, keys the route can't serve (e.g.
+    listed), and, with run files, keys the route can't serve (for example
     empty or `..` segments).
   - `outputs` stays empty while the run is running, without such objects,
     and after a failed listing (logged). While run retention deletes the
@@ -1315,8 +1316,8 @@ endpoint, where only Conquest owns the task, nor here.
 **Usage** (on by default, `CONQUEST_TASK_USAGE`, chart
 `taskUsage.enabled`): in the same way, Conquest reads the endpoint's record
 of the resources that a remote task used
-(`GET <endpoint url>/tasks/<remote task ID>/usage`, an extension of proTES
-0.11.0 and later) and stores it at
+(`GET <endpoint url>/tasks/<remote task ID>/usage`, a proTES extension that
+is expected in proTES 0.11.0; 0.10.0 doesn't have it) and stores it at
 `outputs/usage/<task ID>/attempt-<NNN>.json`; the task log says
 `usage: <files URL>`. The record is stored as the endpoint gives it. With
 proTES that is the task's run time, the requested CPU cores, RAM and disk
@@ -1332,7 +1333,8 @@ What is said of provenance above applies, except:
 - A record must name the remote task (`task_id`), so that no other JSON
   answer is stored as its usage.
 - Provenance is fetched first, then usage; the 10 s limit covers both, so
-  usage doesn't make a task's end take longer than that.
+  usage doesn't make a task's end take longer than that. If provenance
+  uses it up, usage is not attached (`endpoint unreachable`).
 - **Personal data:** proTES' record names the task's owner there
   (`user_id`: Conquest's client) and the user that Conquest ran the task
   for (`acting_for`), if Conquest names users to the endpoint. Only the

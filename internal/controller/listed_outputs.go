@@ -30,11 +30,11 @@ var skippedOutputPrefixes = []string{"provenance/"}
 // directory of that name.
 var usageRecord = regexp.MustCompile(`^usage/[^/]+/attempt-[0-9]{3,}\.json$`)
 
-// maxLister lists at most limit keys below a prefix, in key order, and says
-// whether there were more (objstore.S3Client); stores without it are
-// listed in full.
+// maxLister lists at most limit keys below a prefix that skip doesn't
+// accept, in key order, and says whether there were more
+// (objstore.S3Client); stores without it are listed in full.
 type maxLister interface {
-	ListPrefixMax(ctx context.Context, bucket, prefix string, limit int) ([]string, bool, error)
+	ListPrefixMax(ctx context.Context, bucket, prefix string, limit int, skip func(key string) bool) ([]string, bool, error)
 }
 
 // SetServableOutputs makes listed outputs only the keys (relative to the
@@ -73,13 +73,15 @@ func (c *RunController) listOutputs(ctx context.Context, run *domain.Run) (json.
 		layout.Bucket, store = bucket, client
 	}
 	prefix := layout.OutputsDir(run.RunID)
-	// with ListPrefixMax, keys left out by the filters below can make the
-	// list a little shorter than the cap
+	// with ListPrefixMax, task records (one or more per remote task) don't
+	// count against the cap; other keys left out by the filters below can
+	// make the list a little shorter than it
 	var keys []string
 	var more bool
 	var err error
 	if l, ok := store.(maxLister); ok {
-		keys, more, err = l.ListPrefixMax(ctx, layout.Bucket, prefix, maxListedOutputs)
+		keys, more, err = l.ListPrefixMax(ctx, layout.Bucket, prefix, maxListedOutputs,
+			func(key string) bool { return skippedOutput(strings.TrimPrefix(key, prefix)) })
 	} else {
 		keys, err = store.ListPrefix(ctx, layout.Bucket, prefix)
 	}
