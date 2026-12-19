@@ -146,3 +146,55 @@ func TestNextflowRunAdapter_PrepareRun_RejectsInvalidWorkflowParams(t *testing.T
 		t.Fatal("expected workflow params validation error")
 	}
 }
+
+func TestNextflowRunAdapter_PrepareRun_MainScript(t *testing.T) {
+	adapter := NewNextflowRunAdapter(NextflowRunAdapterConfig{
+		DefaultRunnerImage: "example.com/conquest-nf-24.10.4-runner:latest",
+		InternalBaseURL:    "http://conquest.services.svc.cluster.local",
+		S3Endpoint:         "http://minio.platform.svc.cluster.local:9000",
+		S3Region:           "us-east-1",
+	})
+	submit := func(mainScript string) (*PreparedRun, error) {
+		return adapter.PrepareRun("run-123", SubmissionRequest{
+			WorkflowType:             "NFL",
+			WorkflowTypeVersion:      "DSL2",
+			WorkflowURL:              "https://github.com/org/repo",
+			WorkflowEngineParameters: json.RawMessage(`{"revision":"13328f73915ceda9bb794caee2f662230c5a33b6","main_script":` + mustJSON(t, mainScript) + `}`),
+		}, storage.Layout{Bucket: "conquest", Version: "v1"})
+	}
+
+	prepared, err := submit("steers_fastqc/main.nf")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	args := prepared.RunnerSpec.Args
+	found := false
+	for i, arg := range args {
+		if arg == "--main-script" && i+1 < len(args) && args[i+1] == "steers_fastqc/main.nf" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("runner args missing --main-script: %q", args)
+	}
+
+	for _, bad := range []string{"../main.nf", "/main.nf", "main.groovy"} {
+		_, err := submit(bad)
+		ve, ok := err.(*ValidationError)
+		if !ok {
+			t.Fatalf("main_script %q: expected validation error, got %v", bad, err)
+		}
+		if ve.Field != "workflow_engine_parameters" {
+			t.Fatalf("main_script %q: field = %q", bad, ve.Field)
+		}
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	return string(b)
+}

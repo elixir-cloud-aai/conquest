@@ -79,6 +79,19 @@ compute layer.
 Nextflow versions use the upstream [`nf-ga4gh`][nf-ga4gh] plugin to submit
 tasks to Conquest's TES API.
 
+A Nextflow run's `workflow_engine_parameters` take a `revision` (a full
+commit SHA, required) and optionally `entry`, `profiles` and
+`main_script`. `main_script` is the path of the workflow's main script in
+the repository, for example `steers_fastqc/main.nf` for a repository with
+one workflow per folder: a relative path of letters, digits, `.`, `_` and
+`-` segments, without `.` or `..` segments, ending in `.nf` (anything else
+is refused with `400`). Nextflow then reads `nextflow.config` from the main
+script's folder. Conquest passes the script as part of the project name
+(`nextflow run <org>/<repo>/<path> -hub github`) rather than with
+`-main-script`: Nextflow before 26.04 checks that the repository's default
+main script exists before it clones it and ignores `-main-script` for that
+check ([nextflow-io/nextflow#4465](https://github.com/nextflow-io/nextflow/issues/4465)).
+
 WDL uses a custom [`miniwdl`][miniwdl] container backend plugin (`python/miniwdl_conquest_tes`)
 which dispatches every WDL task to Conquest's internal TES API. The WDL engine
 name is `wdl`, and the current supported WDL language versions are `1.0` and
