@@ -15,6 +15,9 @@ var mainScriptSegment = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 // NormalizeMainScript drops leading "./" from a Nextflow main script path
 // and validates the rest with ValidateMainScript.
 func NormalizeMainScript(p string) (string, error) {
+	if len(p) > maxMainScriptLen {
+		return "", fmt.Errorf("main_script must be at most %d characters", maxMainScriptLen)
+	}
 	for strings.HasPrefix(p, "./") {
 		p = strings.TrimPrefix(p, "./")
 	}
