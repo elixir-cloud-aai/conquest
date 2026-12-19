@@ -155,6 +155,25 @@ type Config struct {
 	RunFilesInlineMaxBytes int64
 	// StorageGatewaySecret signs gateway URLs (at least 32 bytes).
 	StorageGatewaySecret string
+	// StorageGatewayKeyID names StorageGatewaySecret in the capabilities it
+	// signs (CONQUEST_STORAGE_GATEWAY_KEY_ID); empty: derived from it.
+	StorageGatewayKeyID string
+	// StorageGatewayPreviousSecret is the secret StorageGatewaySecret
+	// replaced (CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET): capabilities it
+	// signed keep working until StorageGatewayPreviousUntil. Empty: none.
+	StorageGatewayPreviousSecret string
+	// StorageGatewayPreviousKeyID names StorageGatewayPreviousSecret
+	// (CONQUEST_STORAGE_GATEWAY_PREVIOUS_KEY_ID); empty: derived from it.
+	StorageGatewayPreviousKeyID string
+	// StorageGatewayPreviousUntil ends the overlap of the two secrets
+	// (CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL, RFC 3339); required
+	// with StorageGatewayPreviousSecret.
+	StorageGatewayPreviousUntil time.Time
+	// StorageGatewayLegacyURLs also accepts gateway URLs of the earlier
+	// format, with a task-wide capability in the path, for tasks created
+	// before the upgrade (CONQUEST_STORAGE_GATEWAY_LEGACY_URLS, default
+	// true for now; a later release turns it off by default).
+	StorageGatewayLegacyURLs bool
 	// S3PublicEndpoint is the S3 endpoint as remote endpoints reach it, used
 	// in the gateway's presigned URLs. Default: S3Endpoint.
 	S3PublicEndpoint string
@@ -232,6 +251,11 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	// strict: turning it off is meant to refuse the old URLs
+	gatewayLegacyURLs, err := envBoolStrict("CONQUEST_STORAGE_GATEWAY_LEGACY_URLS", true)
+	if err != nil {
+		return nil, err
+	}
 	taskProvenance, err := envBoolStrict("CONQUEST_TASK_PROVENANCE", true)
 	if err != nil {
 		return nil, err
@@ -289,6 +313,10 @@ func Load() (*Config, error) {
 		TaskLogs:                      taskLogs,
 		PublicURL:                     strings.TrimSpace(os.Getenv("CONQUEST_PUBLIC_URL")),
 		StorageGatewaySecret:          os.Getenv("CONQUEST_STORAGE_GATEWAY_SECRET"),
+		StorageGatewayKeyID:           strings.TrimSpace(os.Getenv("CONQUEST_STORAGE_GATEWAY_KEY_ID")),
+		StorageGatewayPreviousSecret:  os.Getenv("CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET"),
+		StorageGatewayPreviousKeyID:   strings.TrimSpace(os.Getenv("CONQUEST_STORAGE_GATEWAY_PREVIOUS_KEY_ID")),
+		StorageGatewayLegacyURLs:      gatewayLegacyURLs,
 		RunnerSecret:                  os.Getenv("CONQUEST_RUNNER_SECRET"),
 		S3PublicEndpoint:              strings.TrimSpace(os.Getenv("CONQUEST_S3_PUBLIC_ENDPOINT")),
 		StorageIsolation:              envBoolOr("CONQUEST_STORAGE_ISOLATION", false),
@@ -375,6 +403,26 @@ func Load() (*Config, error) {
 	}
 	if c.RunnerEphemeralStorageLimit == "" {
 		return nil, fmt.Errorf("CONQUEST_RUNNER_EPHEMERAL_STORAGE_LIMIT is required")
+	}
+
+	if v := strings.TrimSpace(os.Getenv("CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL")); v != "" {
+		if c.StorageGatewayPreviousUntil, err = time.Parse(time.RFC3339, v); err != nil {
+			return nil, fmt.Errorf("CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL must be an RFC 3339 time, got %q", v)
+		}
+		if c.StorageGatewayPreviousSecret == "" {
+			return nil, fmt.Errorf("CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL needs CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET")
+		}
+	}
+	if c.StorageGatewayPreviousKeyID != "" && c.StorageGatewayPreviousSecret == "" {
+		return nil, fmt.Errorf("CONQUEST_STORAGE_GATEWAY_PREVIOUS_KEY_ID needs CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET")
+	}
+	if c.StorageGatewayPreviousSecret != "" {
+		if len(c.StorageGatewayPreviousSecret) < 32 {
+			return nil, fmt.Errorf("CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET must be at least 32 bytes")
+		}
+		if c.StorageGatewayPreviousUntil.IsZero() {
+			return nil, fmt.Errorf("CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET needs CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL")
+		}
 	}
 
 	if v := strings.TrimSpace(os.Getenv("CONQUEST_STORAGE_ISOLATION")); v != "" {

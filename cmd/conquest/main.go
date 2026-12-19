@@ -560,6 +560,28 @@ type gatewayStorage struct {
 	bound storagegw.Bound
 }
 
+// EntryURL issues a gateway capability URL for one remote task entry.
+func (g gatewayStorage) EntryURL(taskID, bucket, key string, grant remote.Grant) string {
+	return g.Gateway.EntryURL(taskID, bucket, key, storagegw.Grant{Write: grant.Write, Scope: gatewayScope(grant.Scope), Key: grant.Key})
+}
+
+// gatewayScopes maps each remote scope to the gateway's.
+var gatewayScopes = map[remote.Scope]storagegw.Scope{
+	remote.ScopeObject:     storagegw.Object,
+	remote.ScopePrefix:     storagegw.Prefix,
+	remote.ScopeNamePrefix: storagegw.NamePrefix,
+}
+
+// gatewayScope maps a remote scope; one without a mapping is a programming
+// error and must not widen silently.
+func gatewayScope(s remote.Scope) storagegw.Scope {
+	scope, ok := gatewayScopes[s]
+	if !ok {
+		panic(fmt.Sprintf("no storage gateway scope for remote scope %d", s))
+	}
+	return scope
+}
+
 func (g gatewayStorage) ListPrefix(ctx context.Context, bucket, prefix string) ([]string, error) {
 	return g.lister.ListPrefix(ctx, bucket, prefix)
 }
@@ -633,9 +655,14 @@ func newStorageGateway(cfg *config.Config, layout storage.Layout, tasks storageg
 		return nil, nil, fmt.Errorf("storage gateway S3 client: %w", err)
 	}
 	gw, err := storagegw.New(storagegw.Config{
-		PublicURL: publicURL,
-		Secret:    []byte(cfg.StorageGatewaySecret),
-		Buckets:   []string{cfg.S3Bucket},
+		PublicURL:      publicURL,
+		Secret:         []byte(cfg.StorageGatewaySecret),
+		KeyID:          cfg.StorageGatewayKeyID,
+		PreviousSecret: []byte(cfg.StorageGatewayPreviousSecret),
+		PreviousKeyID:  cfg.StorageGatewayPreviousKeyID,
+		PreviousUntil:  cfg.StorageGatewayPreviousUntil,
+		LegacyURLs:     cfg.StorageGatewayLegacyURLs,
+		Buckets:        []string{cfg.S3Bucket},
 	}, tasks, presigner, log)
 	if err != nil {
 		return nil, nil, err

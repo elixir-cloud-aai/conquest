@@ -8,10 +8,11 @@
 // no S3 endpoint. Each gets one capability URL of the storage gateway
 // (internal/storagegw) instead, on Conquest's in-cluster address:
 //
-//	<internal base URL>/storage/v1/t/<task ID>/<HMAC>
+//	<internal base URL>/storage/v1/t/<task ID>?cap=<task-wide token>
 //
 // Its filer reads inputs, lists DIRECTORY inputs and writes outputs below
-// that URL (Client), and the gateway answers with redirects to S3 URLs
+// that URL's path, with its query (Client; URLs of the earlier format, with
+// the capability in the path, work too), and the gateway answers with redirects to S3 URLs
 // presigned for one object and method. What a task may reach is decided by
 // the gateway from its stored request, as for remote endpoints, and is
 // bounded to the task's run root (RunBound): a task request that names

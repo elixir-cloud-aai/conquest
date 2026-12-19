@@ -24,6 +24,7 @@ import (
 	"github.com/anuragxxd/conquest/internal/domain"
 	"github.com/anuragxxd/conquest/internal/runbucket"
 	"github.com/anuragxxd/conquest/internal/storage"
+	"github.com/anuragxxd/conquest/internal/storagegw"
 )
 
 var testCreds = runbucket.Credentials{AccessKeyID: "server-key", SecretAccessKey: "server-secret"}
@@ -200,7 +201,8 @@ func gatewayTest(t *testing.T) (*config.Config, http.Handler, func(taskID, bucke
 	router := chi.NewRouter()
 	gw.Routes(router)
 	path := func(taskID, bucket, key string) string {
-		return strings.TrimPrefix(gw.URL(taskID, bucket, key), cfg.InternalBaseURL)
+		root, query, _ := strings.Cut(gw.TaskRoot("", taskID), "?")
+		return root + "/" + bucket + "/" + key + "?" + query
 	}
 	return cfg, router, path, st
 }
@@ -266,4 +268,27 @@ func TestStorageGateway_ListsOnlyTheRunsBucket(t *testing.T) {
 	if _, err := tl.ListTaskPrefix(context.Background(), "t1", "run-a", "v1/"); err == nil || !strings.Contains(err.Error(), "outside the bound") {
 		t.Errorf("listing above the run root: %v, want outside the bound", err)
 	}
+}
+
+// Every remote scope maps to its gateway scope.
+func TestGatewayScopes(t *testing.T) {
+	want := map[remote.Scope]storagegw.Scope{
+		remote.ScopeObject:     storagegw.Object,
+		remote.ScopePrefix:     storagegw.Prefix,
+		remote.ScopeNamePrefix: storagegw.NamePrefix,
+	}
+	for s, g := range want {
+		if got := gatewayScope(s); got != g {
+			t.Errorf("remote scope %d maps to %d, want %d", s, got, g)
+		}
+	}
+	if len(gatewayScopes) != len(want) {
+		t.Errorf("%d mappings, want %d", len(gatewayScopes), len(want))
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("unknown remote scope: want a panic")
+		}
+	}()
+	gatewayScope(remote.Scope(99))
 }

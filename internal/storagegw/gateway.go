@@ -3,13 +3,30 @@
 //
 // Every task forwarded to a remote endpoint gets capability URLs of the form
 //
-//	<public URL>/storage/v1/t/<task ID>/<signature>/<bucket>/<key>
+//	<public URL>/storage/v1/t/<task ID>/<bucket>/<key>?cap=<token>
 //
-// where the signature is an HMAC of the task ID. A request to such a URL is
-// answered with a 307 redirect to an S3 URL presigned at that moment for that
-// one object and method, so nothing long-lived leaves Conquest and an URL
-// can't expire while a task waits in a remote queue. What a task may read or
-// write is decided from its stored TES request, not from the URL:
+// with the capability in the query, which TES filers already redact from
+// their logs and keep when they derive the URLs of files below DIRECTORY and
+// wildcard outputs. Each token is bound to one TES input or output entry and
+// one direction: an input's token allows GET and HEAD of its object (FILE)
+// or of keys below its prefix (DIRECTORY), an output's token allows PUT of
+// its object (FILE) or of keys below its prefix (DIRECTORY and wildcard
+// outputs), or of keys in one directory with a name prefix (Nextflow's
+// control files). A token is
+//
+//	<key ID>.<grant>.<base64url(object)>.<base64url(HMAC)>
+//
+// where the grant is "r" or "w", followed by "p" for a prefix or "n" for a
+// name prefix, the object is "<bucket>/<key>" (a prefix ends in "/"), and
+// the HMAC covers the task ID,
+// grant and object. The key ID names the secret that signed it, so the
+// secret can rotate while tasks are in flight (Config.PreviousSecret).
+//
+// A request to such a URL is answered with a 307 redirect to an S3 URL
+// presigned at that moment for that one object and method, so nothing
+// long-lived leaves Conquest and an URL can't expire while a task waits in a
+// remote queue. On top of its token, a request must stay within the task's
+// stored TES request:
 //
 //   - GET and HEAD: the task's inputs (exact keys, and keys below DIRECTORY
 //     inputs);
@@ -17,7 +34,14 @@
 //     outputs, and keys in the directory of a FILE output, which is where
 //     remote servers upload wildcard renderings of FILE outputs).
 //
-// URLs work while the task is active and for a grace period after it ends.
+// Conquest's own task pods get one task-wide token (grant "t", TaskRoot)
+// that allows what the stored request allows. URLs work while the task is
+// active and for a grace period after it ends.
+//
+// URLs of the earlier format, with an HMAC of the task ID in the path
+// (<public URL>/storage/v1/t/<task ID>/<HMAC>/<bucket>/<key>, task-wide),
+// are accepted only with Config.LegacyURLs, for tasks created before the
+// format changed.
 //
 // Two optional extensions serve Conquest's own task pods when they get no S3
 // credentials (internal/isolation): SetBound confines every task to a
@@ -34,6 +58,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +66,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -90,6 +116,23 @@ type Config struct {
 	PublicURL string
 	// Secret signs capability URLs; at least 32 bytes.
 	Secret []byte
+	// KeyID names Secret in the tokens it signs (1 to 32 of A-Z, a-z, 0-9,
+	// "_" and "-"). Default: derived from Secret, so a new secret gets a new
+	// ID.
+	KeyID string
+	// PreviousSecret, if set, is the secret Secret replaced: tokens it
+	// signed (PreviousKeyID) are accepted until PreviousUntil, so tasks in
+	// flight keep working while the secret rotates. New tokens always use
+	// Secret.
+	PreviousSecret []byte
+	// PreviousKeyID names PreviousSecret; default derived from it, as for
+	// KeyID.
+	PreviousKeyID string
+	// PreviousUntil ends the overlap; required with PreviousSecret.
+	PreviousUntil time.Time
+	// LegacyURLs also accepts URLs of the earlier format, with a task-wide
+	// HMAC in the path, for tasks created before the format changed.
+	LegacyURLs bool
 	// Buckets the gateway serves; requests for others are refused. With
 	// SetRunStorage, each task's run's bucket replaces them.
 	Buckets []string
@@ -100,9 +143,24 @@ type Config struct {
 	Grace time.Duration
 }
 
+// signingKey is a secret and the ID tokens name it by; until, if set, ends
+// its validity.
+type signingKey struct {
+	id     string
+	secret []byte
+	until  time.Time
+}
+
+// expired reports whether the key's validity has ended at now; it ends at
+// until itself.
+func (k signingKey) expired(now time.Time) bool {
+	return !k.until.IsZero() && !now.Before(k.until)
+}
+
 // Gateway signs capability URLs and serves them.
 type Gateway struct {
 	cfg     Config
+	keys    []signingKey // the current key first
 	tasks   TaskLookup
 	presign Presigner
 	lister  Lister
@@ -111,6 +169,8 @@ type Gateway struct {
 	log     *slog.Logger
 	now     func() time.Time
 }
+
+var keyIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
 // New creates a gateway.
 func New(cfg Config, tasks TaskLookup, presign Presigner, log *slog.Logger) (*Gateway, error) {
@@ -124,6 +184,10 @@ func New(cfg Config, tasks TaskLookup, presign Presigner, log *slog.Logger) (*Ga
 	if len(cfg.Buckets) == 0 {
 		return nil, errors.New("storage gateway serves no bucket")
 	}
+	keys, err := signingKeys(cfg)
+	if err != nil {
+		return nil, err
+	}
 	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
 	if cfg.PresignExpiry <= 0 {
 		cfg.PresignExpiry = 15 * time.Minute
@@ -134,7 +198,52 @@ func New(cfg Config, tasks TaskLookup, presign Presigner, log *slog.Logger) (*Ga
 	if u.Scheme == "http" {
 		log.Warn("storage gateway URLs use plain HTTP: capability and presigned URLs can be read on the network; use only on trusted networks")
 	}
-	return &Gateway{cfg: cfg, tasks: tasks, presign: presign, log: log, now: time.Now}, nil
+	if cfg.LegacyURLs {
+		log.Warn("storage gateway accepts legacy URLs (capability in the path, task-wide): turn this off once the tasks created before the upgrade have ended")
+	}
+	return &Gateway{cfg: cfg, keys: keys, tasks: tasks, presign: presign, log: log, now: time.Now}, nil
+}
+
+// signingKeys checks the keys of cfg and returns them, the current first.
+func signingKeys(cfg Config) ([]signingKey, error) {
+	current := signingKey{id: cfg.KeyID, secret: cfg.Secret}
+	if current.id == "" {
+		current.id = deriveKeyID(cfg.Secret)
+	}
+	if !keyIDPattern.MatchString(current.id) {
+		return nil, fmt.Errorf("storage gateway key ID %q must be 1 to 32 of A-Z, a-z, 0-9, _ and -", current.id)
+	}
+	if len(cfg.PreviousSecret) == 0 {
+		if cfg.PreviousKeyID != "" || !cfg.PreviousUntil.IsZero() {
+			return nil, errors.New("storage gateway previous key ID and end of overlap need the previous secret")
+		}
+		return []signingKey{current}, nil
+	}
+	previous := signingKey{id: cfg.PreviousKeyID, secret: cfg.PreviousSecret, until: cfg.PreviousUntil}
+	if previous.id == "" {
+		previous.id = deriveKeyID(cfg.PreviousSecret)
+	}
+	switch {
+	case len(cfg.PreviousSecret) < 32:
+		return nil, errors.New("storage gateway previous secret must be at least 32 bytes")
+	case cfg.PreviousUntil.IsZero():
+		return nil, errors.New("storage gateway previous secret needs the end of its overlap")
+	case !keyIDPattern.MatchString(previous.id):
+		return nil, fmt.Errorf("storage gateway previous key ID %q must be 1 to 32 of A-Z, a-z, 0-9, _ and -", previous.id)
+	case previous.id == current.id:
+		return nil, fmt.Errorf("storage gateway previous key ID %q is the current key's", previous.id)
+	case hmac.Equal(cfg.PreviousSecret, cfg.Secret):
+		return nil, errors.New("storage gateway previous secret is the current secret")
+	}
+	return []signingKey{current, previous}, nil
+}
+
+// deriveKeyID names a secret without revealing it: a truncated HMAC of a
+// fixed label.
+func deriveKeyID(secret []byte) string {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("conquest-storage-gateway/key-id"))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))[:8]
 }
 
 // SetBound confines every task to the prefix bound returns.
@@ -150,29 +259,197 @@ func (g *Gateway) SetLister(l Lister) { g.lister = l }
 // SetLister.
 func (g *Gateway) SetRunStorage(rs RunStorage) { g.runs = rs }
 
-// URL returns the capability URL through which a task reaches an object
-// or, with a key ending in "/", a prefix.
-func (g *Gateway) URL(taskID, bucket, key string) string {
+// Grants of capability tokens.
+const (
+	grantRead            = "r"  // GET and HEAD of one object
+	grantReadPrefix      = "rp" // GET and HEAD of keys below a prefix
+	grantReadNamePrefix  = "rn" // GET and HEAD of keys in a directory with a name prefix
+	grantWrite           = "w"  // PUT of one object
+	grantWritePrefix     = "wp" // PUT of keys below a prefix
+	grantWriteNamePrefix = "wn" // PUT of keys in a directory with a name prefix
+	grantTask            = "t"  // whatever the task's request allows
+)
+
+// Scope is what an entry's capability covers.
+type Scope int
+
+const (
+	// Object is one object (FILE entries).
+	Object Scope = iota
+	// Prefix is the keys below a prefix (DIRECTORY and wildcard entries).
+	Prefix
+	// NamePrefix is the keys in one directory whose names start with a
+	// given prefix, e.g. ".command." for Nextflow's control files.
+	NamePrefix
+)
+
+// Grant is what an entry's capability allows.
+type Grant struct {
+	// Write allows PUT (outputs); otherwise GET and HEAD (inputs).
+	Write bool
+	Scope Scope
+	// Key is the object, prefix or "<directory>/<name prefix>" the grant
+	// covers, in the URL's bucket; empty: the URL's key. Set it when the
+	// remote filer reaches the entry below the URL's key, e.g. a FILE
+	// output sent as a single-file wildcard on its directory's URL.
+	Key string
+}
+
+// EntryURL returns the capability URL of one TES input or output of a task:
+// the URL of key, carrying a capability that allows grant only. For Prefix
+// and NamePrefix grants and for grants on a Key below the URL's key, the
+// remote filer appends the rest of the path to the URL's path.
+func (g *Gateway) EntryURL(taskID, bucket, key string, grant Grant) string {
+	object := key
+	if grant.Key != "" {
+		object = grant.Key
+	}
+	object = bucket + "/" + object
+	var name string
+	switch grant.Scope {
+	case Object:
+		name = grantRead
+	case Prefix:
+		name, object = grantReadPrefix, dirPrefix(object)
+	case NamePrefix:
+		name = grantReadNamePrefix
+	default:
+		// a programming error: never fall back to another scope
+		panic(fmt.Sprintf("storage gateway: unknown scope %d", grant.Scope))
+	}
+	if grant.Write {
+		name = "w" + name[1:]
+	}
 	segments := strings.Split(key, "/")
 	for i, s := range segments {
 		segments[i] = url.PathEscape(s)
 	}
-	return fmt.Sprintf("%s/%s/%s", g.TaskRoot(g.cfg.PublicURL, taskID),
-		url.PathEscape(bucket), strings.Join(segments, "/"))
+	return fmt.Sprintf("%s%s/%s/%s/%s?cap=%s", g.cfg.PublicURL, RoutePrefix, url.PathEscape(taskID),
+		url.PathEscape(bucket), strings.Join(segments, "/"), g.token(taskID, name, object))
 }
 
-// TaskRoot returns the capability URL of a task without bucket and key, on
-// the given base URL (e.g. Conquest's in-cluster address); object URLs are
-// <root>/<bucket>/<key>.
+// TaskRoot returns the task-wide capability URL of a task on the given base
+// URL (e.g. Conquest's in-cluster address), for Conquest's own task pods:
+// object URLs are <root path>/<bucket>/<key>?<root query>.
 func (g *Gateway) TaskRoot(baseURL, taskID string) string {
-	return fmt.Sprintf("%s%s/%s/%s", strings.TrimRight(baseURL, "/"), RoutePrefix,
-		url.PathEscape(taskID), g.sign(taskID))
+	return fmt.Sprintf("%s%s/%s?cap=%s", strings.TrimRight(baseURL, "/"), RoutePrefix,
+		url.PathEscape(taskID), g.token(taskID, grantTask, ""))
 }
 
-func (g *Gateway) sign(taskID string) string {
-	mac := hmac.New(sha256.New, g.cfg.Secret)
+// token signs a grant with the current key.
+func (g *Gateway) token(taskID, grant, object string) string {
+	k := g.keys[0]
+	return k.id + "." + grant + "." + base64.RawURLEncoding.EncodeToString([]byte(object)) + "." +
+		base64.RawURLEncoding.EncodeToString(mac(k, taskID, grant, object))
+}
+
+// mac is the HMAC of a grant; each field is length-prefixed, so no two
+// grants share an input.
+func mac(k signingKey, taskID, grant, object string) []byte {
+	m := hmac.New(sha256.New, k.secret)
+	m.Write([]byte("conquest-storage-gateway/v2"))
+	for _, field := range []string{taskID, grant, object} {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(field)))
+		m.Write(n[:])
+		m.Write([]byte(field))
+	}
+	return m.Sum(nil)
+}
+
+// capability is a verified grant.
+type capability struct {
+	grant  string
+	object string // "<bucket>/<key>"; a prefix ends in "/"; "" for grantTask
+}
+
+// verify checks a token for a task; it returns false for malformed,
+// unknown, expired and forged tokens alike.
+func (g *Gateway) verify(taskID, token string) (capability, bool) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 4 {
+		return capability{}, false
+	}
+	kid, grant := parts[0], parts[1]
+	switch grant {
+	case grantRead, grantReadPrefix, grantReadNamePrefix, grantWrite, grantWritePrefix, grantWriteNamePrefix, grantTask:
+	default:
+		return capability{}, false
+	}
+	object, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return capability{}, false
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[3])
+	if err != nil {
+		return capability{}, false
+	}
+	k, ok := g.key(kid)
+	if !ok || !hmac.Equal(sig, mac(k, taskID, grant, string(object))) {
+		return capability{}, false
+	}
+	c := capability{grant: grant, object: string(object)}
+	prefix := grant == grantReadPrefix || grant == grantWritePrefix
+	namePrefix := grant == grantReadNamePrefix || grant == grantWriteNamePrefix
+	if (grant == grantTask) != (c.object == "") || (prefix && !strings.HasSuffix(c.object, "/")) ||
+		(namePrefix && strings.HasSuffix(c.object, "/")) {
+		return capability{}, false // never issued
+	}
+	return c, true
+}
+
+// key returns the key with the given ID if it is valid now.
+func (g *Gateway) key(id string) (signingKey, bool) {
+	for _, k := range g.keys {
+		if k.id == id {
+			if k.expired(g.now()) {
+				return signingKey{}, false
+			}
+			return k, true
+		}
+	}
+	return signingKey{}, false
+}
+
+// legacySign is the path signature of the earlier URL format: an HMAC of
+// the task ID alone.
+func (g *Gateway) legacySign(k signingKey, taskID string) string {
+	mac := hmac.New(sha256.New, k.secret)
 	mac.Write([]byte("conquest-storage-gateway/v1\x00" + taskID))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// verifyLegacy checks a path signature of the earlier format against the
+// keys valid now; a match is a task-wide capability.
+func (g *Gateway) verifyLegacy(taskID, sig string) (capability, bool) {
+	for _, k := range g.keys {
+		if k.expired(g.now()) {
+			continue
+		}
+		if hmac.Equal([]byte(sig), []byte(g.legacySign(k, taskID))) {
+			return capability{grant: grantTask}, true
+		}
+	}
+	return capability{}, false
+}
+
+// allows reports whether the capability covers method on bucket/key.
+func (c capability) allows(method, bucket, key string) bool {
+	if c.grant == grantTask {
+		return true // the task's request decides
+	}
+	if strings.HasPrefix(c.grant, "w") != (method == http.MethodPut) {
+		return false
+	}
+	obj := bucket + "/" + key
+	switch c.grant {
+	case grantRead, grantWrite:
+		return obj == c.object
+	case grantReadNamePrefix, grantWriteNamePrefix:
+		rest, ok := strings.CutPrefix(obj, c.object)
+		return ok && rest != "" && !strings.Contains(rest, "/")
+	}
+	return len(obj) > len(c.object) && strings.HasPrefix(obj, c.object)
 }
 
 // Routes mounts the gateway.
@@ -183,14 +460,14 @@ func (g *Gateway) Routes(r chi.Router) {
 }
 
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
-	taskID, sig, bucket, key, ok := parsePath(r.URL.EscapedPath())
-	if !ok {
-		http.Error(w, "malformed storage URL", http.StatusBadRequest)
-		return
-	}
-	if !hmac.Equal([]byte(sig), []byte(g.sign(taskID))) {
-		// same answer as for a missing task: don't confirm task IDs
-		http.Error(w, "not found", http.StatusNotFound)
+	taskID, bucket, key, capab, status := g.authorize(r)
+	if status != 0 {
+		if status == http.StatusBadRequest {
+			http.Error(w, "malformed storage URL", status)
+		} else {
+			// same answer as for a missing task: don't confirm task IDs
+			http.Error(w, "not found", status)
+		}
 		return
 	}
 	task, err := g.tasks.Get(r.Context(), taskID)
@@ -209,6 +486,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if !g.withinBound(r.Context(), task, bucket, key) {
 		g.log.Warn("storage gateway: out of bound", "task_id", taskID, "method", r.Method, "bucket", bucket, "key", key)
 		http.Error(w, "object outside the task's bound", http.StatusForbidden)
+		return
+	}
+	if !capab.allows(r.Method, bucket, key) {
+		g.log.Warn("storage gateway: outside the capability", "task_id", taskID, "method", r.Method, "bucket", bucket, "key", key)
+		http.Error(w, "object not covered by this capability", http.StatusForbidden)
 		return
 	}
 	scope, err := scopeOf(task)
@@ -334,33 +616,72 @@ func (g *Gateway) active(task *domain.Task) bool {
 	return g.now().Sub(end) <= g.cfg.Grace
 }
 
-// parsePath splits /storage/v1/t/<task>/<sig>/<bucket>/<key...>.
-func parsePath(escaped string) (taskID, sig, bucket, key string, ok bool) {
+// authorize parses the request's URL and checks its capability: the query's
+// cap parameter, or, with LegacyURLs and no cap parameter, a path signature
+// of the earlier format. A non-zero status refuses the request.
+func (g *Gateway) authorize(r *http.Request) (taskID, bucket, key string, c capability, status int) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return "", "", "", capability{}, http.StatusNotFound
+	}
+	caps, hasCap := query["cap"]
+	if !hasCap {
+		if !g.cfg.LegacyURLs {
+			return "", "", "", capability{}, http.StatusNotFound
+		}
+		parts, ok := parsePath(r.URL.EscapedPath(), 3)
+		if !ok {
+			return "", "", "", capability{}, http.StatusBadRequest
+		}
+		c, ok := g.verifyLegacy(parts[0], parts[1])
+		if !ok {
+			return "", "", "", capability{}, http.StatusNotFound
+		}
+		return parts[0], parts[2], parts[3], c, 0
+	}
+	if len(caps) != 1 {
+		return "", "", "", capability{}, http.StatusNotFound
+	}
+	parts, ok := parsePath(r.URL.EscapedPath(), 2)
+	if !ok {
+		return "", "", "", capability{}, http.StatusBadRequest
+	}
+	c, ok = g.verify(parts[0], caps[0])
+	if !ok {
+		return "", "", "", capability{}, http.StatusNotFound
+	}
+	return parts[0], parts[1], parts[2], c, 0
+}
+
+// parsePath splits /storage/v1/t/<n segments>/<key...>, e.g. task and
+// bucket (n = 2), and decodes them; key segments with "." or ".." are
+// refused.
+func parsePath(escaped string, n int) ([]string, bool) {
 	rest, found := strings.CutPrefix(escaped, RoutePrefix+"/")
 	if !found {
-		return "", "", "", "", false
+		return nil, false
 	}
-	parts := strings.SplitN(rest, "/", 4)
-	if len(parts) != 4 || parts[3] == "" {
-		return "", "", "", "", false
+	parts := strings.SplitN(rest, "/", n+1)
+	if len(parts) != n+1 || parts[n] == "" {
+		return nil, false
 	}
-	decoded := make([]string, 0, 4)
-	for _, p := range parts[:3] {
+	decoded := make([]string, 0, n+1)
+	for _, p := range parts[:n] {
 		v, err := url.PathUnescape(p)
 		if err != nil || v == "" {
-			return "", "", "", "", false
+			return nil, false
 		}
 		decoded = append(decoded, v)
 	}
 	var keyParts []string
-	for _, seg := range strings.Split(parts[3], "/") {
+	for _, seg := range strings.Split(parts[n], "/") {
 		v, err := url.PathUnescape(seg)
 		if err != nil || hasDotSegment(v) {
-			return "", "", "", "", false
+			return nil, false
 		}
 		keyParts = append(keyParts, v)
 	}
-	return decoded[0], decoded[1], decoded[2], strings.Join(keyParts, "/"), true
+	return append(decoded, strings.Join(keyParts, "/")), true
 }
 
 // hasDotSegment reports whether a decoded path segment is, or contains as

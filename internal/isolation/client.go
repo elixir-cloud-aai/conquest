@@ -24,7 +24,8 @@ import (
 // backoff (about a minute in all), so a restart of Conquest doesn't fail
 // tasks; uploads only if their reader can seek back.
 type Client struct {
-	root    string
+	root    string // the capability URL without its query
+	query   string // the capability URL's query, which holds the capability
 	http    *http.Client
 	backoff []time.Duration
 }
@@ -35,7 +36,8 @@ var defaultBackoff = []time.Duration{time.Second, 2 * time.Second, 4 * time.Seco
 var _ objstore.Client = (*Client)(nil)
 
 // NewClient returns a client for a task's capability URL (see
-// storagegw.Gateway.TaskRoot). A nil hc uses a default client.
+// storagegw.Gateway.TaskRoot): object URLs are the URL's path followed by
+// /<bucket>/<key>, with the URL's query. A nil hc uses a default client.
 func NewClient(root string, hc *http.Client) *Client {
 	if hc == nil {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -46,7 +48,8 @@ func NewClient(root string, hc *http.Client) *Client {
 	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	return &Client{root: strings.TrimRight(root, "/"), http: &noRedirect, backoff: defaultBackoff}
+	root, query, _ := strings.Cut(root, "?")
+	return &Client{root: strings.TrimRight(root, "/"), query: query, http: &noRedirect, backoff: defaultBackoff}
 }
 
 // ClientFromEnv returns a client for the capability URL in
@@ -250,7 +253,11 @@ func (c *Client) objectURL(bucket, key string) string {
 	for i, s := range segments {
 		segments[i] = url.PathEscape(s)
 	}
-	return c.root + "/" + url.PathEscape(bucket) + "/" + strings.Join(segments, "/")
+	u := c.root + "/" + url.PathEscape(bucket) + "/" + strings.Join(segments, "/")
+	if c.query != "" {
+		u += "?" + c.query
+	}
+	return u
 }
 
 // redact drops the path and query of a URL, which carry capabilities.

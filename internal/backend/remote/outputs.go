@@ -14,19 +14,25 @@ import (
 // rewriteOutputs expands brace alternatives in wildcard outputs, adds
 // Nextflow's undeclared control files (TES 1.1 endpoints), and, if the
 // endpoint is configured for it, sends FILE outputs as single-file
-// wildcards (see EndpointConfig.OptionalFileOutputs).
-func rewriteOutputs(task map[string]any, cfg *EndpointConfig) {
+// wildcards (see EndpointConfig.OptionalFileOutputs). It returns, by index
+// in the new outputs, the grants of outputs whose URL names more than they
+// may write: a FILE output sent as a wildcard on its directory may write
+// only its object, the control files only ".command.*" in their directory.
+func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 	items, ok := task["outputs"].([]any)
 	if !ok {
-		return
+		return nil
 	}
+	control := -1
 	if cfg.TESVersion == TES11 {
 		if extra := controlFilesOutput(items); extra != nil {
+			control = len(items)
 			items = append(items, extra)
 		}
 	}
+	grants := map[int]Grant{}
 	var out []any
-	for _, item := range items {
+	for i, item := range items {
 		obj, ok := item.(map[string]any)
 		if !ok {
 			out = append(out, item)
@@ -34,6 +40,16 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) {
 		}
 		p, _ := obj["path"].(string)
 		switch {
+		case i == control:
+			// its path is <dir>/.command.*: nothing to expand
+			if key, ok := s3Key(obj["url"]); ok {
+				g := Grant{Write: true, Scope: ScopeNamePrefix, Key: controlFilesPrefix}
+				if key != "" {
+					g.Key = path.Join(key, controlFilesPrefix)
+				}
+				grants[len(out)] = g
+			}
+			out = append(out, obj)
 		case isWildcard(obj) && strings.ContainsRune(p, '{'):
 			for _, alt := range expandBraces(p) {
 				clone := cloneMap(obj)
@@ -41,12 +57,35 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) {
 				out = append(out, clone)
 			}
 		case cfg.OptionalFileOutputs && !isWildcard(obj) && outputType(obj) == "FILE":
-			out = append(out, optionalFileOutput(obj))
+			rewritten := optionalFileOutput(obj)
+			if rewritten["path"] != obj["path"] {
+				key, ok := s3Key(obj["url"])
+				dir, dirOK := s3Key(rewritten["url"])
+				if !ok || !dirOK || key == "" || strings.HasSuffix(key, "/") || dir != strings.TrimSuffix(key, path.Base(key)) {
+					// the URL isn't the object's directory: the filer
+					// would upload elsewhere, so send the output as it is
+					out = append(out, obj)
+					continue
+				}
+				grants[len(out)] = Grant{Write: true, Scope: ScopeObject, Key: key}
+			}
+			out = append(out, rewritten)
 		default:
 			out = append(out, obj)
 		}
 	}
 	task["outputs"] = out
+	return grants
+}
+
+// s3Key returns the key of an s3://<bucket>/<key> URL.
+func s3Key(raw any) (string, bool) {
+	s, _ := raw.(string)
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "s3" || u.Host == "" {
+		return "", false
+	}
+	return strings.TrimPrefix(u.Path, "/"), true
 }
 
 func isWildcard(output map[string]any) bool {
@@ -171,6 +210,9 @@ func cloneMap(m map[string]any) map[string]any {
 	return c
 }
 
+// controlFilesPrefix starts the names of Nextflow's control files.
+const controlFilesPrefix = ".command."
+
 // controlFilesOutput returns a wildcard output for all of a Nextflow task's
 // control files (.command.env, .command.trace, ...), or nil if the task
 // isn't one. nf-ga4gh declares only .command.out/.err/.log and .exitcode,
@@ -192,7 +234,7 @@ func controlFilesOutput(outputs []any) map[string]any {
 		}
 		dir = strings.TrimSuffix(dir, "/")
 		return map[string]any{
-			"path":        dir + "/.command.*",
+			"path":        dir + "/" + controlFilesPrefix + "*",
 			"path_prefix": dir,
 			"url":         strings.TrimSuffix(u, "/.exitcode"),
 			"type":        "FILE",

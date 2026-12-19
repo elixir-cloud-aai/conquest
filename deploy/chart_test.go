@@ -501,3 +501,66 @@ func TestChart_FederationForwardRunTags(t *testing.T) {
 		t.Errorf("endpoints = %+v, want gateway forwarding gateway.pipeline", cfg.Endpoints)
 	}
 }
+
+// serverEnvSecret returns the Secret name and key an env var of the server
+// container reads, or "" if it reads none.
+func serverEnvSecret(t *testing.T, objs []object, name string) (string, string) {
+	t.Helper()
+	dep := find(objs, "Deployment", "")
+	containers, _ := get(dep, "spec", "template", "spec", "containers").([]any)
+	for _, c := range containers {
+		if str(get(c, "name")) != "conquest" {
+			continue
+		}
+		list, _ := get(c, "env").([]any)
+		for _, e := range list {
+			if str(get(e, "name")) == name {
+				return str(get(e, "valueFrom", "secretKeyRef", "name")), str(get(e, "valueFrom", "secretKeyRef", "key"))
+			}
+		}
+	}
+	return "", ""
+}
+
+// The storage gateway accepts legacy URLs by default during the transition;
+// key rotation settings are unset unless given.
+func TestChart_StorageGatewayKeys(t *testing.T) {
+	gateway := []string{"storageGateway.enabled=true", "storageGateway.publicURL=https://conquest.example.org"}
+	objs := mustRender(t, gateway...)
+	env := serverEnv(t, objs)
+	if v, ok := env["CONQUEST_STORAGE_GATEWAY_LEGACY_URLS"]; ok && v != "true" {
+		t.Errorf("default CONQUEST_STORAGE_GATEWAY_LEGACY_URLS = %q, want unset or true", v)
+	}
+	for _, k := range []string{"CONQUEST_STORAGE_GATEWAY_KEY_ID", "CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET",
+		"CONQUEST_STORAGE_GATEWAY_PREVIOUS_KEY_ID", "CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL"} {
+		if _, ok := env[k]; ok {
+			t.Errorf("%s set by default", k)
+		}
+	}
+
+	objs = mustRender(t, append(gateway,
+		"storageGateway.legacyURLs=false",
+		"storageGateway.keyID=k2",
+		"storageGateway.previousSecret.existingSecret=gateway-old",
+		"storageGateway.previousSecret.keyID=k1",
+		"storageGateway.previousSecret.until=2026-12-15T12:00:00Z",
+	)...)
+	env = serverEnv(t, objs)
+	if env["CONQUEST_STORAGE_GATEWAY_LEGACY_URLS"] != "false" || env["CONQUEST_STORAGE_GATEWAY_KEY_ID"] != "k2" ||
+		env["CONQUEST_STORAGE_GATEWAY_PREVIOUS_KEY_ID"] != "k1" ||
+		env["CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL"] != "2026-12-15T12:00:00Z" {
+		t.Errorf("env = %v", env)
+	}
+	if name, key := serverEnvSecret(t, objs, "CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET"); name != "gateway-old" || key != "secret" {
+		t.Errorf("previous secret from %q/%q, want gateway-old/secret", name, key)
+	}
+
+	if _, err := render(t, append(gateway, "storageGateway.previousSecret.existingSecret=gateway-old")...); err == nil {
+		t.Error("previous secret without until: want a render error")
+	}
+	for _, set := range []string{"storageGateway.previousSecret.until=2026-12-15T12:00:00Z", "storageGateway.previousSecret.keyID=k1"} {
+		if _, err := render(t, append(gateway, set)...); err == nil {
+			t.Errorf("%s without the previous secret: want a render error", set)
+		}
+	}
+}
