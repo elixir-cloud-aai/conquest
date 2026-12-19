@@ -33,6 +33,12 @@ func TestNextflowPipelineArgs(t *testing.T) {
 			want:       []string{"org/repo/pipeline.nf", "-hub", "github"},
 		},
 		{
+			name:       "leading ./ dropped",
+			repoURL:    "https://github.com/org/repo",
+			mainScript: "./sub/main.nf",
+			want:       []string{"org/repo/sub/main.nf", "-hub", "github"},
+		},
+		{
 			name:       "path traversal",
 			repoURL:    "https://github.com/org/repo",
 			mainScript: "../main.nf",
