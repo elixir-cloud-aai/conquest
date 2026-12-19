@@ -89,6 +89,12 @@ Snakemake executor based on the upstream
 [`snakemake-executor-plugin-tes`](https://github.com/snakemake/snakemake-executor-plugin-tes),
 adapted for Conquest's internal TES API and S3 staging conventions.
 
+The Snakemake runner starts Snakemake with `PYTHONHASHSEED=0`, whatever the
+runner pod's environment says. Snakemake builds some job commands from Python
+sets (for example the values of `--rerun-triggers`), whose order otherwise
+changes with every process; with a fixed seed a repeated job gives the same
+TES request in every run, which a job cache can recognise.
+
 Snakemake 7.x predates the executor plugin system
 ([introduced in 8.0](https://snakemake.readthedocs.io/en/stable/getting_started/migration.html)),
 so the `conquest-tes` plugin cannot be used. The entire workflow runs locally

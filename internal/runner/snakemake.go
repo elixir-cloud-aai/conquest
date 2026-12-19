@@ -94,24 +94,7 @@ func RunSnakemake(ctx context.Context, cfg SnakemakeConfig, log *slog.Logger) er
 
 	cmd := exec.CommandContext(ctx, "snakemake", args...)
 	cmd.Dir = workflowDir
-	cmd.Env = append(os.Environ(),
-		"CONQUEST_RUN_ID="+cfg.RunID,
-		"CONQUEST_TES_URL="+strings.TrimRight(cfg.InternalTESBase, "/")+"/ga4gh/tes",
-		"CONQUEST_WORKFLOW_ROOT="+workflowDir,
-		"CONQUEST_WORKFLOW_WORKDIR="+workDir,
-		"CONQUEST_WORKFLOW_SOURCE_INDEX="+sourceIndexPath,
-		"HOME="+workflowDir,
-		"XDG_CACHE_HOME="+filepath.Join(workflowDir, ".cache"),
-		"CONQUEST_WORKFLOW_BUNDLE_URI="+cfg.WorkflowBundleURI,
-		"CONQUEST_SNAKEMAKE_WORKDIR_URI="+cfg.WorkDirPrefix,
-		"CONQUEST_OUTPUT_DIR_URI="+cfg.OutputDirPrefix,
-		"CONQUEST_S3_ENDPOINT="+cfg.S3Endpoint,
-		"CONQUEST_S3_BUCKET="+cfg.S3Bucket,
-		"CONQUEST_S3_REGION="+cfg.S3Region,
-	)
-	if cfg.TaskImage != "" {
-		cmd.Env = append(cmd.Env, "CONQUEST_SNAKEMAKE_TASK_IMAGE="+cfg.TaskImage)
-	}
+	cmd.Env = snakemakeEnv(os.Environ(), cfg, workflowDir, workDir, sourceIndexPath)
 
 	multiOut := io.MultiWriter(os.Stdout, logFile)
 	multiErr := io.MultiWriter(os.Stderr, logFile)
@@ -130,6 +113,37 @@ func RunSnakemake(ctx context.Context, cfg SnakemakeConfig, log *slog.Logger) er
 
 	log.Info("snakemake runner completed successfully", "run_id", cfg.RunID)
 	return nil
+}
+
+// snakemakeEnv returns the environment of the Snakemake process: the
+// runner's own environment plus Conquest's settings for the run.
+//
+// PYTHONHASHSEED=0 fixes Python's string hashing, which is otherwise
+// random per process. Snakemake builds some job commands from sets (e.g.
+// the values of --rerun-triggers), so without it a repeated job gives
+// another TES request in every run and a job cache can't recognise it.
+// It comes after the runner's environment, so it wins over any value there.
+func snakemakeEnv(base []string, cfg SnakemakeConfig, workflowDir, workDir, sourceIndexPath string) []string {
+	env := append(append([]string{}, base...),
+		"CONQUEST_RUN_ID="+cfg.RunID,
+		"CONQUEST_TES_URL="+strings.TrimRight(cfg.InternalTESBase, "/")+"/ga4gh/tes",
+		"CONQUEST_WORKFLOW_ROOT="+workflowDir,
+		"CONQUEST_WORKFLOW_WORKDIR="+workDir,
+		"CONQUEST_WORKFLOW_SOURCE_INDEX="+sourceIndexPath,
+		"HOME="+workflowDir,
+		"XDG_CACHE_HOME="+filepath.Join(workflowDir, ".cache"),
+		"CONQUEST_WORKFLOW_BUNDLE_URI="+cfg.WorkflowBundleURI,
+		"CONQUEST_SNAKEMAKE_WORKDIR_URI="+cfg.WorkDirPrefix,
+		"CONQUEST_OUTPUT_DIR_URI="+cfg.OutputDirPrefix,
+		"CONQUEST_S3_ENDPOINT="+cfg.S3Endpoint,
+		"CONQUEST_S3_BUCKET="+cfg.S3Bucket,
+		"CONQUEST_S3_REGION="+cfg.S3Region,
+		"PYTHONHASHSEED=0",
+	)
+	if cfg.TaskImage != "" {
+		env = append(env, "CONQUEST_SNAKEMAKE_TASK_IMAGE="+cfg.TaskImage)
+	}
+	return env
 }
 
 // isLocalExecution returns true for Snakemake versions that run all tasks
