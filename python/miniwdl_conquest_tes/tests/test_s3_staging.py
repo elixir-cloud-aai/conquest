@@ -240,3 +240,104 @@ def test_s3_task_keeps_the_command_exit_code_and_dereferences(container, tmp_pat
     assert (work / "real.txt").read_text() == "out\n"
     assert not os.path.lexists(work / "dangling")
     assert (root / "streams" / "stdout.txt").exists()
+
+
+# A job cache recognises a repeated task only if it gives the same TES request
+# in every run: neither the order of miniwdl's path sets nor the random names
+# of files written by write_* may show in the request.
+
+
+def make_container(host_dir, monkeypatch):
+    """An S3-staging container for a task directory, with its own fake S3."""
+    monkeypatch.setattr(plugin.ConquestTESContainer, "_s3_work_uri", "s3://conquest/v1/workflow-runs/r1/work/wdl")
+    monkeypatch.setattr(plugin.ConquestTESContainer, "_s3_client", FakeS3())
+    monkeypatch.setattr(plugin.ConquestTESContainer, "_s3_index", s3stage.Index())
+    os.makedirs(host_dir, exist_ok=True)
+    c = plugin.ConquestTESContainer(config.Loader(LOG), "call-x", str(host_dir))
+    c.runtime_values = {"docker": "ubuntu:22.04"}
+    return c
+
+
+def relative_map(container, root):
+    """The container's input map, with host paths relative to root."""
+    return {os.path.relpath(h.rstrip("/"), root): c for h, c in container.input_path_map.items()}
+
+
+def relative_inputs(container, task):
+    """A task's inputs as (path, URL below the attempt prefix, type, content)."""
+    base = container._s3_attempt_uri()
+    out = []
+    for i in task.inputs:
+        content = i.content
+        if i.url and i.type == "FILE":
+            content = container._s3_client.objects[s3stage.split_s3(i.url)]
+        out.append((i.path, (i.url or "").removeprefix(base), i.type, content))
+    return out
+
+
+def test_inputs_with_the_same_name_map_alike_in_any_order(tmp_path, monkeypatch):
+    shards = [str(tmp_path / "data" / f"shard-{n}" / "out.txt") for n in range(3)]
+    for n, path in enumerate(shards):
+        write(path, f"shard {n}\n")
+    other = str(tmp_path / "data" / "ref.fa")
+    write(other, ">r\n")
+
+    first = make_container(tmp_path / "run1" / "call-x", monkeypatch)
+    first.add_paths(shards + [other])
+    second = make_container(tmp_path / "run2" / "call-x", monkeypatch)
+    second.add_paths([shards[2], other, shards[0], shards[1]])
+
+    assert relative_map(first, tmp_path) == relative_map(second, tmp_path)
+    # collisions still get distinct paths
+    assert len(set(first.input_path_map.values())) == 4
+
+
+def test_written_files_are_named_after_their_content(tmp_path, monkeypatch):
+    import hashlib
+
+    containers = []
+    for run, tmpname in (("run1", "tmpab12cd34"), ("run2", "tmpzz98yx76")):
+        c = make_container(tmp_path / run / "call-x", monkeypatch)
+        written = os.path.join(c.host_dir, "write_", tmpname)
+        write(written, "a\nb\n")
+        c.add_paths([written])
+        containers.append((c, written))
+
+    (first, first_file), (second, second_file) = containers
+    digest = hashlib.sha256(b"a\nb\n").hexdigest()[:16]
+    assert first.input_path_map[first_file] == f"/mnt/miniwdl_task_container/in/0/{digest}"
+    assert second.input_path_map[second_file] == first.input_path_map[first_file]
+    assert relative_inputs(first, first._build_s3_task(LOG, "true")) == relative_inputs(
+        second, second._build_s3_task(LOG, "true")
+    )
+
+
+def test_written_files_with_the_same_content_get_distinct_paths(tmp_path, monkeypatch):
+    c = make_container(tmp_path / "call-x", monkeypatch)
+    write_dir = os.path.join(c.host_dir, "write_")
+    paths = [os.path.join(write_dir, name) for name in ("tmpaaaaaaaa", "tmpbbbbbbbb", "tmpcccccccc")]
+    for path in paths:
+        write(path, "same\n")
+
+    # one at a time, as miniwdl's write_* functions add them, and together
+    c.add_paths([paths[0]])
+    c.add_paths(paths[1:])
+
+    mapped = [c.input_path_map[p] for p in paths]
+    assert len(set(mapped)) == 3
+    assert all(c.host_path(m) == p for m, p in zip(mapped, paths))
+
+
+def test_task_inputs_are_ordered_by_container_path(tmp_path, monkeypatch):
+    requests = []
+    for run, names in (("run1", ("tmpaaaaaaaa", "tmpzzzzzzzz")), ("run2", ("tmpzzzzzzzz", "tmpaaaaaaaa"))):
+        c = make_container(tmp_path / run / "call-x", monkeypatch)
+        written = []
+        for name, text in zip(names, ("one\n", "two\n")):
+            path = os.path.join(c.host_dir, "write_", name)
+            write(path, text)
+            c.add_paths([path])
+            written.append(path)
+        requests.append(relative_inputs(c, c._build_s3_task(LOG, "true")))
+
+    assert requests[0] == requests[1]
