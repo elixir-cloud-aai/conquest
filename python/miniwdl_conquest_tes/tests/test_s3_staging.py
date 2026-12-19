@@ -242,9 +242,9 @@ def test_s3_task_keeps_the_command_exit_code_and_dereferences(container, tmp_pat
     assert (root / "streams" / "stdout.txt").exists()
 
 
-# A job cache recognises a repeated task only if it gives the same TES request
-# in every run: neither the order of miniwdl's path sets nor the random names
-# of files written by write_* may show in the request.
+# A job cache recognises a repeated task only if its TES request is the same
+# in every run apart from the run's S3 URLs: neither the order of miniwdl's
+# path sets nor the random names of files written by write_* may show in it.
 
 
 def make_container(host_dir, monkeypatch):

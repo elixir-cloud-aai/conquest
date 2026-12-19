@@ -302,15 +302,16 @@ class ConquestTESContainer(TaskContainer):
         in/, and outputs in work/ and streams/, which are disjoint.
         Inputs are mapped in sorted order, and files written by write_*
         functions are named after their content (``_container_names``), so a
-        task's container paths are the same in every run. Otherwise this is
+        task's container paths are the same in every run for inputs from the
+        same places. Otherwise this is
         miniwdl's own add_paths, with the same collision handling.
         """
         if not self.s3_staging:
             super().add_paths(host_paths)
             return
         assert not self._running
-        # Sorted, so that a task gives the same container paths (and so the
-        # same TES request) in every run, whatever the order of miniwdl's sets
+        # Sorted, so that a task gets the same container paths in every run,
+        # whatever the order of miniwdl's sets (S3 URLs still differ per run)
         by_dir: Dict[str, List[str]] = {}
         for host_path in sorted(host_paths):
             stripped = host_path.rstrip("/")
@@ -446,7 +447,7 @@ class ConquestTESContainer(TaskContainer):
         base = self._s3_attempt_uri()
         cdir = self.container_dir
         inputs = []
-        # Ordered and named by container path, which is the same in every run
+        # Ordered and named by container path, which is stable across runs
         by_container_path = sorted(self.input_path_map.items(), key=lambda item: item[1])
         for n, (host_path, container_path) in enumerate(by_container_path):
             is_dir = host_path.endswith("/")

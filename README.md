@@ -149,7 +149,8 @@ order, and names files written by `write_lines()` and the other `write_*`
 functions after the first 16 hex digits of their content's SHA-256 instead of
 their random temporary names. So a repeated task whose inputs come from the
 same places gets the same container paths in every run. The S3 URLs of its
-inputs still differ: they lie under the run's prefix, and an input that
+inputs still differ: they lie under the run's prefix, an input that another
+task produced keeps that task's URL, and an input from outside the run that
 several tasks share is uploaded once, under the prefix of whichever task
 needed it first.
 
