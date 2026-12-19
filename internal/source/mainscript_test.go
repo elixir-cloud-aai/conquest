@@ -45,3 +45,22 @@ func TestValidateMainScript(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeMainScript(t *testing.T) {
+	for in, want := range map[string]string{
+		"main.nf":           "main.nf",
+		"./main.nf":         "main.nf",
+		"././sub/main.nf":   "sub/main.nf",
+		"workflows/qc/x.nf": "workflows/qc/x.nf",
+	} {
+		got, err := NormalizeMainScript(in)
+		if err != nil || got != want {
+			t.Errorf("NormalizeMainScript(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"./", "./../main.nf", ".//main.nf", "./main.groovy"} {
+		if _, err := NormalizeMainScript(in); err == nil {
+			t.Errorf("NormalizeMainScript(%q) expected error", in)
+		}
+	}
+}

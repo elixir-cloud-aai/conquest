@@ -163,7 +163,7 @@ func TestNextflowRunAdapter_PrepareRun_MainScript(t *testing.T) {
 		}, storage.Layout{Bucket: "conquest", Version: "v1"})
 	}
 
-	prepared, err := submit("steers_fastqc/main.nf")
+	prepared, err := submit("./steers_fastqc/main.nf")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

@@ -24,7 +24,7 @@ func runRunnerNextflow(log *slog.Logger) error {
 	repoURL := fs.String("repo-url", "", "GitHub HTTPS repository URL")
 	revision := fs.String("revision", "", "Git commit SHA")
 	entry := fs.String("entry", "", "Nextflow -entry workflow name (optional)")
-	mainScript := fs.String("main-script", "", "Nextflow -main-script file (optional)")
+	mainScript := fs.String("main-script", "", "Nextflow main script path in the repository (optional, relative, .nf)")
 	profiles := fs.String("profiles", "", "Comma-separated Nextflow -profile values (optional)")
 	workDirPrefix := fs.String("work-dir-prefix", "", "S3 work directory URI")
 	outputDirPrefix := fs.String("output-dir-prefix", "", "S3 final outputs directory URI")

@@ -19,11 +19,16 @@ import (
 // 26.04.0), so a script anywhere else fails with "Remote resource not
 // found". A main script in the project name is checked instead, on every
 // supported version. The repository's revision and URL stay the same.
+//
+// PrepareRun already refuses an invalid main script with a 400; the
+// runner checks it again on purpose, as it gets the value from its own
+// command line.
 func nextflowPipelineArgs(repoURL, mainScript string) ([]string, error) {
 	if mainScript == "" {
 		return []string{repoURL}, nil
 	}
-	if err := source.ValidateMainScript(mainScript); err != nil {
+	mainScript, err := source.NormalizeMainScript(mainScript)
+	if err != nil {
 		return nil, err
 	}
 	normalized, err := source.ValidateGitHubURL(repoURL)

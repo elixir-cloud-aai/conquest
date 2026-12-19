@@ -45,9 +45,11 @@ func (a *NextflowRunAdapter) PrepareRun(runID string, req SubmissionRequest, lay
 	}
 	nfParams.Profiles = profiles
 	if nfParams.MainScript != "" {
-		if err := source.ValidateMainScript(nfParams.MainScript); err != nil {
+		mainScript, err := source.NormalizeMainScript(nfParams.MainScript)
+		if err != nil {
 			return nil, &ValidationError{Field: "workflow_engine_parameters", Msg: err.Error()}
 		}
+		nfParams.MainScript = mainScript
 	}
 
 	runtime, err := nfengine.ResolveRuntime(req.WorkflowEngineVersion)

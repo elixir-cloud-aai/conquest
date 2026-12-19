@@ -12,6 +12,18 @@ const maxMainScriptLen = 255
 // mainScriptSegment is one path segment of a Nextflow main script.
 var mainScriptSegment = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
+// NormalizeMainScript drops leading "./" from a Nextflow main script path
+// and validates the rest with ValidateMainScript.
+func NormalizeMainScript(p string) (string, error) {
+	for strings.HasPrefix(p, "./") {
+		p = strings.TrimPrefix(p, "./")
+	}
+	if err := ValidateMainScript(p); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
 // ValidateMainScript checks a Nextflow main script path from
 // workflow_engine_parameters.main_script: a relative path inside the
 // repository, segments of letters, digits, '.', '_' and '-' separated by
