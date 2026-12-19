@@ -92,6 +92,12 @@ script's folder. Conquest passes the script as part of the project name
 main script exists before it clones it and ignores `-main-script` for that
 check ([nextflow-io/nextflow#4465](https://github.com/nextflow-io/nextflow/issues/4465)).
 
+Workflows may load these Nextflow plugins besides the platform's own
+(`NXF_PLUGINS_ALLOWED`): `nf-schema`, `nf-validation` (its predecessor,
+which older nf-core-style workflows still declare), `nf-core-utils`,
+`nf-fgbio` and `nf-prov`. Nextflow refuses a run whose configuration
+declares any other plugin.
+
 WDL uses a custom [`miniwdl`][miniwdl] container backend plugin (`python/miniwdl_conquest_tes`)
 which dispatches every WDL task to Conquest's internal TES API. The WDL engine
 name is `wdl`, and the current supported WDL language versions are `1.0` and

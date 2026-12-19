@@ -46,7 +46,7 @@ permissions:
 
 env:
   PLATFORMS: linux/amd64,linux/arm64
-  NXF_PLUGINS_ALLOWED: nf-ga4gh,nf-amazon,nf-schema,nf-core-utils,nf-fgbio,nf-prov
+  NXF_PLUGINS_ALLOWED: nf-ga4gh,nf-amazon,nf-schema,nf-validation,nf-core-utils,nf-fgbio,nf-prov
 
 jobs:
   # ---------------------------------------------------------------------------

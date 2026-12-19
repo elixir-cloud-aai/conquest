@@ -30,7 +30,7 @@ USER root
 COPY --from=go-builder --chmod=755 /conquest /usr/local/bin/conquest
 
 # Curated plugin allowlist. The runner pod can override this at runtime.
-ARG NXF_PLUGINS_ALLOWED="nf-ga4gh,nf-amazon,nf-schema,nf-core-utils,nf-fgbio,nf-prov"
+ARG NXF_PLUGINS_ALLOWED="nf-ga4gh,nf-amazon,nf-schema,nf-validation,nf-core-utils,nf-fgbio,nf-prov"
 ENV NXF_PLUGINS_ALLOWED=${NXF_PLUGINS_ALLOWED}
 ENV NXF_ANSI_LOG=false
 

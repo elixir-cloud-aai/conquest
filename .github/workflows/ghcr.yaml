@@ -62,7 +62,7 @@ env:
   # amd64 only: the deployments of these images run on amd64. Add linux/arm64
   # here when needed (the Nextflow bases then build under QEMU, much slower).
   PLATFORMS: linux/amd64
-  NXF_PLUGINS_ALLOWED: nf-ga4gh,nf-amazon,nf-schema,nf-core-utils,nf-fgbio,nf-prov
+  NXF_PLUGINS_ALLOWED: nf-ga4gh,nf-amazon,nf-schema,nf-validation,nf-core-utils,nf-fgbio,nf-prov
   # Trivy fails the scan on fixable critical and high findings when this is
   # "true". publish needs every scan, so then no image is published while
   # any of them has such a finding. A matrix entry can opt out with
