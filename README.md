@@ -151,6 +151,16 @@ CONQUEST_WORKSPACE_ACCESS_MODE=RWX   # "RWX" or "RWO" (pvc only)
 CONQUEST_WORKSPACE_SIZE=10Gi
 ```
 
+In `emptydir` mode, a WDL task maps its inputs to container paths in sorted
+order, and names files written by `write_lines()` and the other `write_*`
+functions after the first 16 hex digits of their content's SHA-256 instead of
+their random temporary names. So a repeated task whose inputs come from the
+same places gets the same container paths in every run. The S3 URLs of its
+inputs still differ: they lie under the run's prefix, an input that another
+task produced keeps that task's URL, and an input from outside the run that
+several tasks share is reused from the prefix of a task that uploaded it
+earlier (tasks running at the same time may each upload it).
+
 ### `objectfs` — S3 as the workspace filesystem
 
 `objectfs` gives the runner and every task pod one shared POSIX filesystem

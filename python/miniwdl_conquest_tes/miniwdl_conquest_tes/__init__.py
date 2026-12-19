@@ -35,12 +35,14 @@ Activate the plugin with::
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import os
+import re
 import time
 from contextlib import ExitStack
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 import tes
 
@@ -68,6 +70,49 @@ def _runner_token() -> Optional[str]:
     without it (a Conquest without CONQUEST_RUNNER_SECRET) no token is sent.
     """
     return os.environ.get("CONQUEST_RUNNER_TOKEN", "").strip() or None
+
+
+#: Files that miniwdl's write_* functions create: ``tempfile`` names in a
+#: ``write_`` directory of the task or the workflow.
+_WRITTEN_FILE = re.compile(r"tmp[A-Za-z0-9_]+")
+#: Hex digits of a written file's SHA-256 that name it in the container.
+_WRITTEN_NAME_DIGITS = 16
+
+
+def _container_names(host_paths: List[str]) -> Dict[str, str]:
+    """Names of host paths of one directory in the container.
+
+    A path keeps its own name, except a file written by a write_* function:
+    its random temporary name would differ in every run, so it is named
+    after a prefix of its content's SHA-256 instead. Written files with the
+    same content get a counter, so that names in a directory stay unique.
+    Which of them gets which name follows their temporary names, so it can
+    change between runs; only miniwdl's workflow-level write_ files, added
+    together, can meet this, as a task adds its own one at a time.
+    """
+    names: Dict[str, str] = {}
+    taken: Set[str] = set()
+    for host_path in host_paths:
+        stripped = host_path.rstrip("/")
+        name = os.path.basename(stripped)
+        if (
+            not host_path.endswith("/")
+            and os.path.basename(os.path.dirname(stripped)) == "write_"
+            and _WRITTEN_FILE.fullmatch(name)
+            and os.path.isfile(stripped)
+        ):
+            digest = hashlib.sha256()
+            with open(stripped, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    digest.update(chunk)
+            name = digest.hexdigest()[:_WRITTEN_NAME_DIGITS]
+            unique, n = name, 1
+            while unique in taken:
+                unique, n = f"{name}-{n}", n + 1
+            name = unique
+        taken.add(name)
+        names[host_path] = name
+    return names
 
 
 def _tes_client_timeout() -> int:
@@ -255,31 +300,37 @@ class ConquestTESContainer(TaskContainer):
         Funnel merges all input mounts into their common ancestor and fails
         if that overlaps an output mount. So inputs and the command live in
         in/, and outputs in work/ and streams/, which are disjoint.
-        Otherwise this is miniwdl's own add_paths, with the same collision
-        handling.
+        Inputs are mapped in sorted order, and files written by write_*
+        functions are named after their content (``_container_names``), so a
+        task's container paths are the same in every run for inputs from the
+        same places. Otherwise this is
+        miniwdl's own add_paths, with the same collision handling.
         """
         if not self.s3_staging:
             super().add_paths(host_paths)
             return
         assert not self._running
-        by_dir: Dict[str, set] = {}
-        for host_path in host_paths:
+        # Sorted, so that a task gets the same container paths in every run,
+        # whatever the order of miniwdl's sets (S3 URLs still differ per run)
+        by_dir: Dict[str, List[str]] = {}
+        for host_path in sorted(host_paths):
             stripped = host_path.rstrip("/")
             if host_path not in self.input_path_map and stripped not in self.input_path_map:
                 if not os.path.exists(stripped):
                     raise InputError("input path not found: " + host_path)
-                by_dir.setdefault(os.path.dirname(stripped), set()).add(host_path)
+                by_dir.setdefault(os.path.dirname(stripped), []).append(host_path)
         base = os.path.join(self.container_dir, "in")
-        for paths in by_dir.values():
+        for _, paths in sorted(by_dir.items()):
+            names = _container_names(paths)
             subd = "0"
             for host_path in paths:
-                container_path = os.path.join(base, subd, os.path.basename(host_path.rstrip("/")))
+                container_path = os.path.join(base, subd, names[host_path])
                 if host_path.endswith("/"):
                     container_path += "/"
                 if container_path in self.input_path_map_rev:
                     subd = str(len(self.input_path_map) + 1)
             for host_path in paths:
-                container_path = os.path.join(base, subd, os.path.basename(host_path.rstrip("/")))
+                container_path = os.path.join(base, subd, names[host_path])
                 if host_path.endswith("/"):
                     container_path += "/"
                 assert container_path not in self.input_path_map_rev
@@ -396,9 +447,11 @@ class ConquestTESContainer(TaskContainer):
         base = self._s3_attempt_uri()
         cdir = self.container_dir
         inputs = []
-        for n, (host_path, container_path) in enumerate(sorted(self.input_path_map.items())):
+        # Ordered and named by container path, which is stable across runs
+        by_container_path = sorted(self.input_path_map.items(), key=lambda item: item[1])
+        for n, (host_path, container_path) in enumerate(by_container_path):
             is_dir = host_path.endswith("/")
-            name = os.path.basename(host_path.rstrip("/"))
+            name = os.path.basename(container_path.rstrip("/"))
             url = s3stage.upload_input(
                 self._s3_client, self._s3_index, host_path,
                 s3stage.join(base, "inputs", str(n), name) + ("/" if is_dir else ""),
