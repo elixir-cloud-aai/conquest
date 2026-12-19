@@ -119,8 +119,8 @@ func RunSnakemake(ctx context.Context, cfg SnakemakeConfig, log *slog.Logger) er
 // runner's own environment plus Conquest's settings for the run.
 //
 // PYTHONHASHSEED=0 fixes Python's string hashing, which is otherwise
-// random per process. Snakemake builds some job commands from sets (e.g.
-// the values of --rerun-triggers), so without it a repeated job gives
+// random per process. Snakemake builds some job commands from sets (for
+// example the values of --rerun-triggers), so without it a repeated job gives
 // another TES request in every run and a job cache can't recognise it.
 // It comes after the runner's environment, so it wins over any value there.
 func snakemakeEnv(base []string, cfg SnakemakeConfig, workflowDir, workDir, sourceIndexPath string) []string {
