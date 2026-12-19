@@ -307,9 +307,11 @@ def test_written_files_are_named_after_their_content(tmp_path, monkeypatch):
     digest = hashlib.sha256(b"a\nb\n").hexdigest()[:16]
     assert first.input_path_map[first_file] == f"/mnt/miniwdl_task_container/in/0/{digest}"
     assert second.input_path_map[second_file] == first.input_path_map[first_file]
-    assert relative_inputs(first, first._build_s3_task(LOG, "true")) == relative_inputs(
-        second, second._build_s3_task(LOG, "true")
-    )
+    first_inputs = relative_inputs(first, first._build_s3_task(LOG, "true"))
+    second_inputs = relative_inputs(second, second._build_s3_task(LOG, "true"))
+    staged = [i for i in first_inputs if i[0] == f"/mnt/miniwdl_task_container/in/0/{digest}"]
+    assert [(i[2], i[3]) for i in staged] == [("FILE", b"a\nb\n")]
+    assert first_inputs == second_inputs
 
 
 def test_written_files_with_the_same_content_get_distinct_paths(tmp_path, monkeypatch):
@@ -340,4 +342,7 @@ def test_task_inputs_are_ordered_by_container_path(tmp_path, monkeypatch):
             written.append(path)
         requests.append(relative_inputs(c, c._build_s3_task(LOG, "true")))
 
+    staged = [(i[0], i[3]) for i in requests[0] if i[2] == "FILE" and i[1]]
+    assert sorted(content for _, content in staged) == [b"one\n", b"two\n"]
+    assert [path for path, _ in staged] == sorted(path for path, _ in staged)
     assert requests[0] == requests[1]

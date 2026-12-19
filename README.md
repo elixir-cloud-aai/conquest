@@ -151,8 +151,8 @@ their random temporary names. So a repeated task whose inputs come from the
 same places gets the same container paths in every run. The S3 URLs of its
 inputs still differ: they lie under the run's prefix, an input that another
 task produced keeps that task's URL, and an input from outside the run that
-several tasks share is uploaded once, under the prefix of whichever task
-needed it first.
+several tasks share is reused from the prefix of a task that uploaded it
+earlier (tasks running at the same time may each upload it).
 
 ### `objectfs` — S3 as the workspace filesystem
 
