@@ -144,12 +144,14 @@ CONQUEST_WORKSPACE_ACCESS_MODE=RWX   # "RWX" or "RWO" (pvc only)
 CONQUEST_WORKSPACE_SIZE=10Gi
 ```
 
-In `emptydir` mode, a WDL task's inputs are mapped to the same container
-paths, in the same order, in every run: inputs are sorted by path, and files
-written by `write_lines()` and the other `write_*` functions are named after
-the first 16 hex digits of their content's SHA-256 instead of their random
-temporary names. A repeated task thus gives the same TES inputs apart from
-the run's S3 prefix, which a job cache can recognise.
+In `emptydir` mode, a WDL task maps its inputs to container paths in sorted
+order, and names files written by `write_lines()` and the other `write_*`
+functions after the first 16 hex digits of their content's SHA-256 instead of
+their random temporary names. So a repeated task whose inputs come from the
+same places gets the same container paths in every run. The S3 URLs of its
+inputs still differ: they lie under the run's prefix, and an input that
+several tasks share is uploaded once, under the prefix of whichever task
+needed it first.
 
 ### `objectfs` — S3 as the workspace filesystem
 

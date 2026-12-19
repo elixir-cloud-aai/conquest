@@ -86,6 +86,9 @@ def _container_names(host_paths: List[str]) -> Dict[str, str]:
     its random temporary name would differ in every run, so it is named
     after a prefix of its content's SHA-256 instead. Written files with the
     same content get a counter, so that names in a directory stay unique.
+    Which of them gets which name follows their temporary names, so it can
+    change between runs; only miniwdl's workflow-level write_ files, added
+    together, can meet this, as a task adds its own one at a time.
     """
     names: Dict[str, str] = {}
     taken: Set[str] = set()
