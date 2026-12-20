@@ -42,6 +42,7 @@ var (
 		"nf-ga4gh",
 		"nf-amazon",
 		"nf-schema",
+		"nf-validation",
 		"nf-core-utils",
 		"nf-fgbio",
 		"nf-prov",

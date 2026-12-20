@@ -2,6 +2,7 @@ package nextflow
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -84,5 +85,20 @@ func TestResolveRuntime_ReturnsDefensiveCopies(t *testing.T) {
 	}
 	if rt2.AllowedPlugins[0] != "nf-ga4gh" {
 		t.Fatalf("allowed plugin[0] = %q", rt2.AllowedPlugins[0])
+	}
+}
+
+// Older nf-core-style workflows declare nf-validation (the predecessor of
+// nf-schema) in their nextflow.config; Nextflow refuses the whole run when
+// a declared plugin is not allowed.
+func TestResolveRuntime_AllowsNfValidation(t *testing.T) {
+	for _, version := range SupportedVersions() {
+		rt, err := ResolveRuntime(version)
+		if err != nil {
+			t.Fatalf("ResolveRuntime(%q) unexpected error: %v", version, err)
+		}
+		if !slices.Contains(rt.AllowedPlugins, "nf-validation") {
+			t.Fatalf("ResolveRuntime(%q) allowed plugins %q lack nf-validation", version, rt.AllowedPlugins)
+		}
 	}
 }

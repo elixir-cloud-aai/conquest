@@ -12,7 +12,7 @@ TAG ?= latest
 NXF_VER ?= 24.10.4
 NXF_VERSIONS := 24.10.4 25.04.3 25.10.2 25.10.4
 NXF_RUNTIME_REPO ?= $(REGISTRY)/conquest-nf-runtime
-NXF_PLUGINS_ALLOWED ?= nf-ga4gh,nf-amazon,nf-schema,nf-core-utils,nf-fgbio,nf-prov
+NXF_PLUGINS_ALLOWED ?= nf-ga4gh,nf-amazon,nf-schema,nf-validation,nf-core-utils,nf-fgbio,nf-prov
 
 SNAKEMAKE_VER ?= 9.17.3
 SNAKEMAKE_V7_VER ?= 7.32.4

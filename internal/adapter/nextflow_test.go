@@ -181,7 +181,7 @@ func TestGenerateNextflowConfig_WithEntry(t *testing.T) {
 		if arg == "-entry" && i+1 < len(gen.CLIArgs) && gen.CLIArgs[i+1] == "myWorkflow" {
 			foundEntry = true
 		}
-		if arg == "-main-script" && i+1 < len(gen.CLIArgs) && gen.CLIArgs[i+1] == "pipeline.nf" {
+		if arg == "org/repo/pipeline.nf" && i == 1 {
 			foundMainScript = true
 		}
 		if arg == "-profile" && i+1 < len(gen.CLIArgs) && gen.CLIArgs[i+1] == "docker,test" {
@@ -192,7 +192,7 @@ func TestGenerateNextflowConfig_WithEntry(t *testing.T) {
 		t.Error("CLI args missing -entry")
 	}
 	if !foundMainScript {
-		t.Error("CLI args missing -main-script")
+		t.Error("CLI args missing the main script in the project name")
 	}
 	if !foundProfiles {
 		t.Error("CLI args missing -profile docker,test")

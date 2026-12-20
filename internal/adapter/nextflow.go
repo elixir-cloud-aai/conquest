@@ -23,7 +23,7 @@ type NextflowRunConfig struct {
 	RepoURL         string   // normalized GitHub HTTPS URL
 	Revision        string   // pinned commit SHA
 	Entry           string   // optional -entry workflow name
-	MainScript      string   // optional -main-script file
+	MainScript      string   // optional main script path (see nextflowPipelineArgs)
 	Profiles        []string // optional -profile values from the workflow's nextflow.config
 	WorkDirURI      string   // s3://<bucket>/v1/workflow-runs/<id>/work/nextflow/
 	OutputDirURI    string   // s3://<bucket>/v1/workflow-runs/<id>/outputs/
@@ -120,12 +120,15 @@ func GenerateNextflowConfig(cfg NextflowRunConfig) (*GeneratedConfig, error) {
 	config.WriteString("cleanup = false\n")
 
 	// Build CLI args.
-	args := []string{
-		"run",
-		cfg.RepoURL,
+	pipeline, err := nextflowPipelineArgs(cfg.RepoURL, cfg.MainScript)
+	if err != nil {
+		return nil, fmt.Errorf("pipeline: %w", err)
+	}
+	args := append([]string{"run"}, pipeline...)
+	args = append(args,
 		"-r", cfg.Revision,
 		"-c", "/workspace/nextflow.config",
-	}
+	)
 	if authConfig != "" {
 		args = append(args, "-c", RunnerAuthConfigPath)
 	}
@@ -133,9 +136,6 @@ func GenerateNextflowConfig(cfg NextflowRunConfig) (*GeneratedConfig, error) {
 
 	if cfg.Entry != "" {
 		args = append(args, "-entry", cfg.Entry)
-	}
-	if cfg.MainScript != "" {
-		args = append(args, "-main-script", cfg.MainScript)
 	}
 	if len(cfg.Profiles) > 0 {
 		args = append(args, "-profile", strings.Join(cfg.Profiles, ","))

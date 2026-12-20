@@ -29,7 +29,7 @@ type ResolvedSource struct {
 type NextflowEngineParams struct {
 	Revision   string   `json:"revision"`              // git commit SHA, tag, or branch — required in Batch D
 	Entry      string   `json:"entry,omitempty"`       // -entry workflow name
-	MainScript string   `json:"main_script,omitempty"` // -main-script file
+	MainScript string   `json:"main_script,omitempty"` // main script path in the repository (relative, .nf)
 	Profiles   []string `json:"profiles,omitempty"`    // -profile values from the workflow's own nextflow.config
 }
 
