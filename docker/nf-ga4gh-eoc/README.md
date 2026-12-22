@@ -12,10 +12,31 @@ missing (optional outputs, brace alternatives such as the nf-core hifiasm
 module's `primary_contigs`): nf-ga4gh declares them as plain TES output
 files, and TES servers fail the task when one is missing. The fix,
 [`patches/0001-optional-outputs-as-wildcards.patch`](patches/0001-optional-outputs-as-wildcards.patch),
-is in no nf-ga4gh release yet. The build also has
+is in no nf-ga4gh release yet.
+
+They also fail at tasks with outputs in a subdirectory that the task
+creates itself (such as `fastq_chunks/*.fastq.gz` of epi2me-labs/wf-alignment):
+TES servers create the output's directory before the task runs (Funnel
+its parent directory; TESK, going by its filer's code, the deepest
+directory without wildcards), and
+the task's own `mkdir` then fails. The fix,
+[`patches/0002-outputs-in-subdirectories.patch`](patches/0002-outputs-in-subdirectories.patch),
+roots such outputs at the work dir (`fastq_chunk[s]/*.fastq.gz`); it is in
+no nf-ga4gh release either. Plain file names in subdirectories become
+wildcards ending in `*` (`result[s]/out.txt*`), as optional outputs do,
+and so do directory outputs in subdirectories (`ou[t]/sub*`, still of
+type `DIRECTORY`):
+the TES server no longer fails the task when such a file is missing
+(Nextflow's own output check still does), and the wildcard also matches
+files whose names start the same. The fix is verified on Funnel only; TESK
+and Poiesis come with the first runs through a deployment.
+
+The build also has
 [nextflow-io/nf-ga4gh#42](https://github.com/nextflow-io/nf-ga4gh/pull/42)
 (output globs), which nf-ga4gh 1.6.1 has released since. It was made for
-[elixir-cloud-aai/generic-issues#265](https://github.com/elixir-cloud-aai/generic-issues/issues/265).
+[elixir-cloud-aai/generic-issues#265](https://github.com/elixir-cloud-aai/generic-issues/issues/265);
+patch 0002 comes from the workflow tests of
+[elixir-cloud-aai/generic-issues#264](https://github.com/elixir-cloud-aai/generic-issues/issues/264).
 
 ## What is in it
 
@@ -33,12 +54,13 @@ is in no nf-ga4gh release yet. The build also has
   sources must have the pinned git tree, the plugin's tests must pass and
   the plugin zip must have the pinned SHA-256 (reproducible with Ubuntu's
   OpenJDK 21 package pinned in the Dockerfile). The version is a prerelease
-  (`1.6.1-eoc.1`), which no plugin registry has, so Nextflow can't fetch
+  (`1.6.1-eoc.2`), which no plugin registry has, so Nextflow can't fetch
   another build under that name.
 - [`check-plugins.sh`](check-plugins.sh): checks in the image that Nextflow
   starts exactly the installed plugins and fetches none. The `ghcr` workflow
   runs it on every pull request, offline and as in a runner pod (empty
-  `/.nextflow` and `/tmp`).
+  `/.nextflow` and `/tmp`), and requires the build named in the matrix
+  entry's `plugin_expect` to start.
 
 ## Using it
 
@@ -67,14 +89,23 @@ Another upstream commit, pull request head or patch: put a new patch into
 `patches/`, change the `NF_GA4GH_LOCAL_*` arguments in the Dockerfile
 (a new prerelease version, the new tree and SHA-256; take them from a local
 build of the same recipe) and the version in the image's
-`CONQUEST_NEXTFLOW_PLUGIN_PINS` follows. The SHA-256 holds for the OpenJDK
-package pinned in the Dockerfile (`JDK_VERSION`): once Ubuntu drops that
-version, the build stops, and the JDK pin and the SHA-256 move together.
+`CONQUEST_NEXTFLOW_PLUGIN_PINS` follows. Move the matrix entry's
+`plugin_expect` in `.github/workflows/ghcr.yaml` to the new version too:
+the plugin check fails when that build doesn't start. The SHA-256 holds
+for the OpenJDK package pinned in the Dockerfile (`JDK_VERSION`): once
+Ubuntu drops that version, the build stops, and the JDK pin and the
+SHA-256 move together.
 
 ## Removal
 
-Once an nf-ga4gh release has the patch's change
-([elixir-cloud-aai/generic-issues#263](https://github.com/elixir-cloud-aai/generic-issues/issues/263)),
-the regular runner images move to that release and deployments drop this
-image from `nextflowRunnerImages`. Then delete this folder and its entry in
-`.github/workflows/ghcr.yaml`.
+The image goes once an nf-ga4gh release has nextflow-io/nf-ga4gh#42 and
+the behaviour of both patches: 0001 (optional outputs) and 0002 (outputs
+in subdirectories). A release with only nf-ga4gh#42 and 0001's change is not
+enough: without 0002, tasks such as wf-alignment's `fastcat` fail again.
+[elixir-cloud-aai/generic-issues#263](https://github.com/elixir-cloud-aai/generic-issues/issues/263)
+tracks the release with nf-ga4gh#42, and the removal note of
+[elixir-cloud-aai/generic-issues#265](https://github.com/elixir-cloud-aai/generic-issues/issues/265)
+names patch 0001 only; neither patch has an upstream issue yet, so check
+both changes in the release notes. Then the regular runner images move to
+that release and deployments drop this image from `nextflowRunnerImages`.
+Then delete this folder and its entry in `.github/workflows/ghcr.yaml`.
