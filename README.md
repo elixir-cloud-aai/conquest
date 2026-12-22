@@ -99,6 +99,20 @@ nf-core-style workflows still declare), `nf-core-utils`, `nf-fgbio` and
 `nf-prov`, which a workflow may declare. Nextflow refuses a run whose
 configuration declares any other plugin.
 
+The platform plugins are pinned per Nextflow version (`nf-ga4gh@1.4.0`
+and `nf-amazon@2.9.0` for 25.10.x). A runner image can pin other versions
+with the environment variable `CONQUEST_NEXTFLOW_PLUGIN_PINS`:
+whitespace-separated `<id>@<version>` entries, each replacing the version
+of one platform plugin (e.g. `nf-ga4gh@1.6.1-eoc.1`). The runner reads it
+from its own image, and Conquest never sets it, so it applies only where a
+deployment picks such an image for a Nextflow version
+(`conquest.nextflowRunnerImages`); the image must carry those plugin
+builds. A pin of another plugin, without a version, or of the same plugin
+twice fails the run. The runner logs the plugins it asks for
+(`nextflow platform plugins`). One such image, Nextflow 25.10.4 with an
+unreleased nf-ga4gh build (temporary): `docker/nf-ga4gh-eoc/`, published
+as `ghcr.io/<owner>/conquest-nf-25.10.4-nf-ga4gh-eoc-runner`.
+
 WDL uses a custom [`miniwdl`][miniwdl] container backend plugin (`python/miniwdl_conquest_tes`)
 which dispatches every WDL task to Conquest's internal TES API. The WDL engine
 name is `wdl`, and the current supported WDL language versions are `1.0` and
