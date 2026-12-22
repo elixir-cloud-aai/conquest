@@ -138,7 +138,8 @@ jobs:
           # the registry's (temporary, docker/nf-ga4gh-eoc/README.md; GHCR
           # only, not in images.yaml). Its runtime base has no nf-ga4gh and
           # caches in a scope of its own; plugin_check runs
-          # docker/nf-ga4gh-eoc/check-plugins.sh in the image, offline.
+          # docker/nf-ga4gh-eoc/check-plugins.sh in the image, offline and as
+          # in a runner pod.
           - name: conquest-nf-25.10.4-nf-ga4gh-eoc-runner
             file: docker/nf-ga4gh-eoc/Dockerfile
             nxf_version: "25.10.4"

@@ -4,8 +4,7 @@
 #
 # Usage: build-plugin.sh <patch dir> <out dir>
 #
-# The recipe comes from the environment (the Dockerfile's build arguments,
-# named as the pins NF_GA4GH_LOCAL_* of the EOC runbooks):
+# The recipe comes from the environment (the Dockerfile's build arguments):
 #   NF_GA4GH_LOCAL_GIT        upstream git URL (https)
 #   NF_GA4GH_LOCAL_BASE       full commit to start from
 #   NF_GA4GH_LOCAL_MERGES     "<https URL>,<full commit>" entries merged in order
