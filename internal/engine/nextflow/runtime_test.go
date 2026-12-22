@@ -102,3 +102,85 @@ func TestResolveRuntime_AllowsNfValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestWithPluginPins_EmptyKeepsRuntime(t *testing.T) {
+	rt, err := ResolveRuntime("25.10.4")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, pins := range []string{"", "  \t\n"} {
+		got, err := rt.WithPluginPins(pins)
+		if err != nil {
+			t.Fatalf("WithPluginPins(%q) unexpected error: %v", pins, err)
+		}
+		if !reflect.DeepEqual(got, rt) {
+			t.Fatalf("WithPluginPins(%q) = %+v, want %+v", pins, got, rt)
+		}
+	}
+}
+
+func TestWithPluginPins_ReplacesPlatformPluginVersion(t *testing.T) {
+	rt, err := ResolveRuntime("25.10.4")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, err := rt.WithPluginPins(" nf-ga4gh@1.6.1-eoc.1 ")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []Plugin{
+		{ID: "nf-ga4gh", Version: "1.6.1-eoc.1"},
+		{ID: "nf-amazon", Version: "2.9.0"},
+	}
+	if !reflect.DeepEqual(got.PlatformPlugins, want) {
+		t.Fatalf("platform plugins = %+v, want %+v", got.PlatformPlugins, want)
+	}
+	if got.Version != rt.Version || !reflect.DeepEqual(got.AllowedPlugins, rt.AllowedPlugins) {
+		t.Fatalf("WithPluginPins changed more than the plugin pins: %+v", got)
+	}
+	// rt itself stays as it was
+	if rt.PlatformPlugins[0].Version != "1.4.0" {
+		t.Fatalf("WithPluginPins changed its receiver: %+v", rt.PlatformPlugins)
+	}
+}
+
+func TestWithPluginPins_ReplacesSeveral(t *testing.T) {
+	rt, err := ResolveRuntime("25.10.4")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, err := rt.WithPluginPins("nf-amazon@2.9.1\nnf-ga4gh@1.6.1-eoc.2")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []Plugin{
+		{ID: "nf-ga4gh", Version: "1.6.1-eoc.2"},
+		{ID: "nf-amazon", Version: "2.9.1"},
+	}
+	if !reflect.DeepEqual(got.PlatformPlugins, want) {
+		t.Fatalf("platform plugins = %+v, want %+v", got.PlatformPlugins, want)
+	}
+}
+
+func TestWithPluginPins_RejectsInvalidPins(t *testing.T) {
+	rt, err := ResolveRuntime("25.10.4")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, pins := range []string{
+		"nf-ga4gh",                       // no version
+		"nf-ga4gh@",                      // empty version
+		"@1.6.1",                         // no ID
+		"nf-ga4gh@1.6.1@2",               // two versions
+		"nf-prov@1.2.0",                  // allowed, but no platform plugin
+		"nf-unknown@1.0.0",               // no platform plugin
+		"nf-ga4gh@1.6.1 nf-ga4gh@1.6.2",  // the same plugin twice
+		"nf-ga4gh@1.6.1'\n}",             // would break out of the config's quotes
+		"nf-ga4gh@1.6.1,nf-amazon@2.9.0", // commas don't separate
+		"NF-GA4GH@1.6.1",                 // plugin IDs are lower case
+	} {
+		if _, err := rt.WithPluginPins(pins); err == nil {
+			t.Errorf("WithPluginPins(%q): expected error", pins)
+		}
+	}
+}

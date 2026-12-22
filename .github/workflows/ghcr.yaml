@@ -10,7 +10,8 @@ name: ghcr
 #
 # Only sha-<short> tags and linux/amd64 so far: no :latest, version tags or
 # arm64 as in images.yaml. The image list and its version pins mirror
-# images.yaml; change both together.
+# images.yaml; change both together. Exception: temporary GHCR-only images
+# (conquest-nf-25.10.4-nf-ga4gh-eoc-runner, docker/nf-ga4gh-eoc).
 #
 # Job graph (push)
 # ----------------
@@ -133,6 +134,19 @@ jobs:
             nxf_version: "25.10.4"
             scan_fail: "false"
             nxf_plugins: "nf-ga4gh@1.4.0 nf-amazon@2.9.0"
+          # Nextflow 25.10.4 with an unreleased nf-ga4gh build instead of
+          # the registry's (temporary, docker/nf-ga4gh-eoc/README.md; GHCR
+          # only, not in images.yaml). Its runtime base has no nf-ga4gh and
+          # caches in a scope of its own; plugin_check runs
+          # docker/nf-ga4gh-eoc/check-plugins.sh in the image, offline and as
+          # in a runner pod.
+          - name: conquest-nf-25.10.4-nf-ga4gh-eoc-runner
+            file: docker/nf-ga4gh-eoc/Dockerfile
+            nxf_version: "25.10.4"
+            nxf_runtime_scope: "25.10.4-nf-ga4gh-eoc"
+            scan_fail: "false"
+            nxf_plugins: "nf-amazon@2.9.0"
+            plugin_check: "true"
     steps:
       - &checkout
         name: Check out repository
@@ -158,8 +172,8 @@ jobs:
             NXF_VER=${{ matrix.nxf_version }}
             NXF_PREINSTALL_PLUGINS=${{ matrix.nxf_plugins }}
           outputs: type=oci,dest=${{ runner.temp }}/nf-runtime,tar=false
-          cache-from: type=gha,scope=ghcr-nf-runtime-${{ matrix.nxf_version }}
-          cache-to: type=gha,mode=max,scope=ghcr-nf-runtime-${{ matrix.nxf_version }}
+          cache-from: type=gha,scope=ghcr-nf-runtime-${{ matrix.nxf_runtime_scope || matrix.nxf_version }}
+          cache-to: type=gha,mode=max,scope=ghcr-nf-runtime-${{ matrix.nxf_runtime_scope || matrix.nxf_version }}
           provenance: false
           sbom: false
 
@@ -218,6 +232,22 @@ jobs:
             conda info > /dev/null
             snakemake --version
           '
+
+      # Nextflow starts exactly the plugins the image carries and fetches
+      # none (docker/nf-ga4gh-eoc): offline, and as in a runner pod (empty
+      # volumes on /.nextflow and /tmp; online, as the launcher then fetches
+      # its framework jar)
+      - name: Check Nextflow plugins
+        if: matrix.plugin_check == 'true'
+        env:
+          IMAGE: ci/${{ matrix.name }}:pr
+        run: |
+          docker run --rm --network none -e NXF_OFFLINE=true \
+            -v "${GITHUB_WORKSPACE}/docker/nf-ga4gh-eoc:/check:ro" \
+            --entrypoint bash "${IMAGE}" /check/check-plugins.sh
+          docker run --rm --tmpfs /.nextflow:uid=1000,gid=1000 --tmpfs /tmp:uid=1000,gid=1000 \
+            -v "${GITHUB_WORKSPACE}/docker/nf-ga4gh-eoc:/check:ro" \
+            --entrypoint bash "${IMAGE}" /check/check-plugins.sh
 
       - name: Scan image
         uses: elixir-cloud-aai/.github/actions/scan-image@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0

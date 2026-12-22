@@ -1,0 +1,80 @@
+# Nextflow runner with an unreleased nf-ga4gh build (temporary)
+
+The image `conquest-nf-25.10.4-nf-ga4gh-eoc-runner`: the Nextflow 25.10.4
+runner with an nf-ga4gh plugin built from pinned sources instead of the
+registry release 1.4.0. It exists until an nf-ga4gh release has the changes
+it needs, then goes again.
+
+## Why
+
+Nextflow runs through Conquest fail at tasks with outputs that may be
+missing (optional outputs, brace alternatives such as the nf-core hifiasm
+module's `primary_contigs`): nf-ga4gh declares them as plain TES output
+files, and TES servers fail the task when one is missing. The fix,
+[`patches/0001-optional-outputs-as-wildcards.patch`](patches/0001-optional-outputs-as-wildcards.patch),
+is in no nf-ga4gh release yet. The build also has
+[nextflow-io/nf-ga4gh#42](https://github.com/nextflow-io/nf-ga4gh/pull/42)
+(output globs), which nf-ga4gh 1.6.1 has released since. It was made for
+[elixir-cloud-aai/generic-issues#265](https://github.com/elixir-cloud-aai/generic-issues/issues/265).
+
+## What is in it
+
+- [`Dockerfile`](Dockerfile): builds the plugin from the recipe in its
+  `NF_GA4GH_LOCAL_*` arguments, then the regular runner (as
+  `docker/nf-runner/Dockerfile`) on a runtime base of `docker/nf-runtime`,
+  with the registry's nf-ga4gh left out and the plugins in
+  `/opt/nextflow/plugins` (`NXF_PLUGINS_DIR`), outside `/.nextflow`, where
+  Conquest's runner pods mount an empty volume. The runner stage checks
+  the zip's SHA-256 again with the base's own tools before it unpacks it. It sets
+  `CONQUEST_NEXTFLOW_PLUGIN_PINS=nf-ga4gh@<version>`, so its runner asks
+  Nextflow for exactly that build (Conquest README, "Supported Engines").
+- [`build-plugin.sh`](build-plugin.sh): the recipe: an upstream commit,
+  upstream commits merged in, patches of [`patches/`](patches/) applied; the
+  sources must have the pinned git tree, the plugin's tests must pass and
+  the plugin zip must have the pinned SHA-256 (reproducible with Ubuntu's
+  OpenJDK 21 package pinned in the Dockerfile). The version is a prerelease
+  (`1.6.1-eoc.1`), which no plugin registry has, so Nextflow can't fetch
+  another build under that name.
+- [`check-plugins.sh`](check-plugins.sh): checks in the image that Nextflow
+  starts exactly the installed plugins and fetches none. The `ghcr` workflow
+  runs it on every pull request, offline and as in a runner pod (empty
+  `/.nextflow` and `/tmp`).
+
+## Using it
+
+The `ghcr` workflow publishes it with the other images
+(`ghcr.io/<owner>/conquest-nf-25.10.4-nf-ga4gh-eoc-runner:sha-<commit>`).
+A deployment picks it for Nextflow 25.10.4 only, in the chart values:
+
+```yaml
+conquest:
+  nextflowRunnerImages:
+    "25.10.4": ghcr.io/<owner>/conquest-nf-25.10.4-nf-ga4gh-eoc-runner:sha-<commit>@sha256:<digest>
+```
+
+Runs that ask for another Nextflow version keep the regular images.
+
+Plugins a workflow declares itself (for example nf-schema) are installed
+into `/opt/nextflow/plugins` at run time. That directory is writable for
+UID 1000 and for group 0: with pods running as another user
+and a group other than 0 (`CONQUEST_POD_RUN_AS_USER`,
+`CONQUEST_POD_RUN_AS_GROUP`), such workflows fail; the platform plugins
+still load.
+
+## Changing the recipe
+
+Another upstream commit, pull request head or patch: put a new patch into
+`patches/`, change the `NF_GA4GH_LOCAL_*` arguments in the Dockerfile
+(a new prerelease version, the new tree and SHA-256; take them from a local
+build of the same recipe) and the version in the image's
+`CONQUEST_NEXTFLOW_PLUGIN_PINS` follows. The SHA-256 holds for the OpenJDK
+package pinned in the Dockerfile (`JDK_VERSION`): once Ubuntu drops that
+version, the build stops, and the JDK pin and the SHA-256 move together.
+
+## Removal
+
+Once an nf-ga4gh release has the patch's change
+([elixir-cloud-aai/generic-issues#263](https://github.com/elixir-cloud-aai/generic-issues/issues/263)),
+the regular runner images move to that release and deployments drop this
+image from `nextflowRunnerImages`. Then delete this folder and its entry in
+`.github/workflows/ghcr.yaml`.

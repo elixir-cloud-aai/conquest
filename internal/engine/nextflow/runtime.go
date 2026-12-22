@@ -2,6 +2,7 @@ package nextflow
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -106,4 +107,53 @@ func ResolveRuntime(requested string) (Runtime, error) {
 	rt.AllowedPlugins = append([]string(nil), rt.AllowedPlugins...)
 
 	return rt, nil
+}
+
+// EnvPluginPins is the environment variable of a runner image that pins
+// other versions of the platform plugins than the runtime's defaults:
+// whitespace-separated "<id>@<version>" entries, each replacing the version
+// of a platform plugin of the resolved runtime, e.g.
+// "nf-ga4gh@1.6.1-eoc.1". The runner reads it from its own environment, so
+// only an image that sets it (and carries those plugin builds, see
+// docker/nf-ga4gh-eoc) changes what Nextflow loads; Conquest never sets it.
+const EnvPluginPins = "CONQUEST_NEXTFLOW_PLUGIN_PINS"
+
+var (
+	pluginIDPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	pluginVersionPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]*$`)
+)
+
+// WithPluginPins returns a copy of rt whose platform plugins take the
+// versions pinned in pins (see EnvPluginPins). Empty pins return rt
+// unchanged. A pin without a version, for a plugin that is no platform
+// plugin of rt, or a plugin pinned twice is an error: an image that asks
+// for something else than it can get must fail, not run another plugin.
+func (rt Runtime) WithPluginPins(pins string) (Runtime, error) {
+	out := rt
+	out.PlatformPlugins = clonePlugins(rt.PlatformPlugins)
+	out.AllowedPlugins = append([]string(nil), rt.AllowedPlugins...)
+
+	seen := map[string]bool{}
+	for _, entry := range strings.Fields(pins) {
+		id, version, ok := strings.Cut(entry, "@")
+		if !ok || !pluginIDPattern.MatchString(id) || !pluginVersionPattern.MatchString(version) {
+			return Runtime{}, fmt.Errorf("%s: %q is no <id>@<version>", EnvPluginPins, entry)
+		}
+		if seen[id] {
+			return Runtime{}, fmt.Errorf("%s: plugin %q pinned twice", EnvPluginPins, id)
+		}
+		seen[id] = true
+
+		found := false
+		for i := range out.PlatformPlugins {
+			if out.PlatformPlugins[i].ID == id {
+				out.PlatformPlugins[i].Version = version
+				found = true
+			}
+		}
+		if !found {
+			return Runtime{}, fmt.Errorf("%s: %q is no platform plugin of Nextflow %s", EnvPluginPins, id, rt.Version)
+		}
+	}
+	return out, nil
 }
