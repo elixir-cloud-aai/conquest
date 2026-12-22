@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# check-plugins.sh: check, inside a Nextflow runner image, that Nextflow
+# starts exactly the plugins the image carries and fetches none.
+#
+# Run it in the image, offline (no network, Nextflow in offline mode,
+# which skips its registry lookup at start):
+#   docker run --rm --network none -e NXF_OFFLINE=true \
+#     -v "$PWD/docker/nf-ga4gh-eoc:/check:ro" \
+#     --entrypoint bash <image> /check/check-plugins.sh
+# or online (as in a runner pod, where Nextflow 25.10 asks the plugin
+# registry for metadata at start) without --network none and NXF_OFFLINE.
+#
+# Every plugin installed in $NXF_HOME/plugins goes into a config, as the
+# runner's platform plugins do; a trivial workflow then runs with the local
+# executor. Each plugin must start in exactly its installed version, every
+# pin of CONQUEST_NEXTFLOW_PLUGIN_PINS must be one of them, and Nextflow must
+# install no other plugin. Offline, a plugin Nextflow would fetch from the
+# registry fails the run.
+set -euo pipefail
+
+stop() {
+  echo "STOP: $*" >&2
+  exit 1
+}
+
+plugins_dir=${NXF_HOME:-/.nextflow}/plugins
+listing() { (cd "$plugins_dir" && printf '%s ' *); }
+installed=()
+for d in "$plugins_dir"/*/; do
+  name=$(basename "$d")
+  # <id>-<version>, the version starting at the first "-<digit>"
+  [[ $name =~ ^([a-z0-9-]+)-([0-9][0-9A-Za-z.+-]*)$ ]] || stop "unexpected plugin directory $name"
+  installed+=("${BASH_REMATCH[1]}@${BASH_REMATCH[2]}")
+done
+((${#installed[@]} > 0)) || stop "no plugins in $plugins_dir"
+
+for pin in ${CONQUEST_NEXTFLOW_PLUGIN_PINS:-}; do
+  [[ " ${installed[*]} " == *" $pin "* ]] || stop "pin $pin is not installed (installed: ${installed[*]})"
+done
+
+before=$(listing)
+work=$(mktemp -d)
+cd "$work"
+{
+  echo "plugins {"
+  for p in "${installed[@]}"; do echo "  id '$p'"; done
+  echo "}"
+} >nextflow.config
+cat >main.nf <<'EOF'
+workflow {
+  println "plugin check"
+}
+EOF
+nextflow -log "$work/nextflow.log" run main.nf >"$work/run.out" 2>&1 \
+  || { cat "$work/run.out" "$work/nextflow.log" >&2; stop "nextflow failed"; }
+
+for p in "${installed[@]}"; do
+  grep -q "Plugin started $p\$" "$work/nextflow.log" \
+    || { cat "$work/nextflow.log" >&2; stop "plugin $p did not start"; }
+  echo "[ok] started: $p"
+done
+started=$(grep -c "Plugin started " "$work/nextflow.log" || true)
+((started == ${#installed[@]})) \
+  || { grep "Plugin started " "$work/nextflow.log" >&2; stop "$started plugins started, ${#installed[@]} expected"; }
+after=$(listing)
+[[ $after == "$before" ]] || stop "Nextflow changed the plugins: $after (before: $before)"
+rm -rf "$work"
+echo "[ok] ${#installed[@]} plugins, pins: ${CONQUEST_NEXTFLOW_PLUGIN_PINS:-none}"

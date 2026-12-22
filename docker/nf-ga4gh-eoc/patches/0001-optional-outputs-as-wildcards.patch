@@ -1,0 +1,165 @@
+From 6852771ded8e37a5be2dd0fcc3f7086075af6427 Mon Sep 17 00:00:00 2001
+From: eoc-local <eoc-local@invalid>
+Date: Mon, 21 Dec 2026 18:00:00 +0000
+Subject: [PATCH] fix: Declare outputs that may be missing as wildcards
+
+A brace alternative (e.g. x.txt of {x,y}.txt) or a name of an optional
+output was declared as a plain TES output file, so TES servers failed
+the task when that file was missing (SYSTEM_ERROR), e.g. the nf-core
+hifiasm module's primary_contigs. Declare such names as wildcards that
+match them, ending with * for servers that only glob paths with one.
+---
+ .../ga4gh/tes/executor/TesTaskHandler.groovy  | 21 ++++++++---
+ .../ga4gh/tes/util/GlobPattern.groovy         | 33 +++++++++++++++++
+ .../tes/executor/TesTaskHandlerTest.groovy    | 36 +++++++++++++++++--
+ 3 files changed, 82 insertions(+), 8 deletions(-)
+
+diff --git a/src/main/groovy/nextflow/ga4gh/tes/executor/TesTaskHandler.groovy b/src/main/groovy/nextflow/ga4gh/tes/executor/TesTaskHandler.groovy
+index 0055aa2..2def13b 100644
+--- a/src/main/groovy/nextflow/ga4gh/tes/executor/TesTaskHandler.groovy
++++ b/src/main/groovy/nextflow/ga4gh/tes/executor/TesTaskHandler.groovy
+@@ -297,7 +297,7 @@ class TesTaskHandler extends TaskHandler {
+                 ? 'DIRECTORY'
+                 : 'FILE'
+             for( final pattern : param.getFilePatterns(task.context, task.workDir) )
+-                addOutputItems(body, pattern, type, param.glob)
++                addOutputItems(body, pattern, type, param.glob, param.optional)
+         }
+ 
+         body.setName(task.getName())
+@@ -388,17 +388,28 @@ class TesTaskHandler extends TaskHandler {
+ 
+     /**
+      * Declare the TES outputs for a process output path: one for each
+-     * alternative if it is a glob with brace groups, otherwise a single one
++     * alternative if it is a glob with brace groups, otherwise a single one.
++     *
++     * A file name that may be missing -- an alternative of a brace group, or
++     * any name of an optional output -- is declared as a wildcard, because
++     * TES servers fail a task whose plain output file is missing. Nextflow
++     * checks the outputs it requires itself, with its own glob.
+      */
+-    private void addOutputItems(TesTask body, String pattern, String type, boolean glob) {
++    private void addOutputItems(TesTask body, String pattern, String type, boolean glob, boolean optional) {
+         if( !glob ) {
+             body.addOutputsItem(outItem(pattern, type))
+             return
+         }
+         if( pattern.contains('**') )
+             log.warn1("[TES] Output glob `$pattern` of process `${task.lazyName()}` uses `**`, which TES doesn't support -- files in subdirectories may be missing")
+-        for( final entry : GlobPattern.toPosix(pattern).entrySet() )
+-            body.addOutputsItem(outItem(entry.key, type, entry.value))
++        final alternatives = GlobPattern.toPosix(pattern)
++        final mayBeMissing = optional || GlobPattern.hasBraces(pattern)
++        for( final entry : alternatives.entrySet() ) {
++            if( entry.value || !mayBeMissing )
++                body.addOutputsItem(outItem(entry.key, type, entry.value))
++            else
++                body.addOutputsItem(outItem(GlobPattern.toOptionalWildcard(entry.key), type, true))
++        }
+     }
+ 
+     private TesOutput outItem( String fileName, String type = null, boolean wildcard = false ) {
+diff --git a/src/main/groovy/nextflow/ga4gh/tes/util/GlobPattern.groovy b/src/main/groovy/nextflow/ga4gh/tes/util/GlobPattern.groovy
+index 6638853..b12ca0e 100644
+--- a/src/main/groovy/nextflow/ga4gh/tes/util/GlobPattern.groovy
++++ b/src/main/groovy/nextflow/ga4gh/tes/util/GlobPattern.groovy
+@@ -89,6 +89,39 @@ class GlobPattern {
+         return group == null ? result.findAll() : null
+     }
+ 
++    /**
++     * @return {@code true} if the glob has a brace group, so that each of its
++     *      alternatives may match no file
++     */
++    static boolean hasBraces(String glob) {
++        return FilePatternSplitter.isMatchingPattern(glob) && glob.findAll(TOKEN).contains('{')
++    }
++
++    /**
++     * Turn a plain file name into a wildcard that matches it, so that a TES
++     * server doesn't fail the task when the file is missing.
++     *
++     * The wildcard ends with `*`, because some servers (e.g. Funnel v0.11.8)
++     * only glob paths that contain one. It can match more files than the
++     * name, e.g. `a.txt.bak` for `a.txt`; Nextflow collects only the files
++     * that match its own glob.
++     *
++     * @param name A plain file name, e.g. `a[1].txt`
++     * @return A wildcard path, e.g. `a[[]1].txt*`
++     */
++    static String toOptionalWildcard(String name) {
++        final result = new StringBuilder()
++        for( final ch : name.toCharArray() ) {
++            if( ch == ('\\' as char) )
++                result.append('[\\\\]')
++            else if( ch in ['*' as char, '?' as char, '[' as char] )
++                result.append('[').append(ch).append(']')
++            else
++                result.append(ch)
++        }
++        return result.append('*').toString()
++    }
++
+     /**
+      * Write an escaped character of a wildcard path as a bracket expression,
+      * because not all TES servers support backslash escapes.
+diff --git a/src/test/groovy/nextflow/ga4gh/tes/executor/TesTaskHandlerTest.groovy b/src/test/groovy/nextflow/ga4gh/tes/executor/TesTaskHandlerTest.groovy
+index 24c2b1a..932e9a5 100644
+--- a/src/test/groovy/nextflow/ga4gh/tes/executor/TesTaskHandlerTest.groovy
++++ b/src/test/groovy/nextflow/ga4gh/tes/executor/TesTaskHandlerTest.groovy
+@@ -75,11 +75,11 @@ class TesTaskHandlerTest extends Specification {
+         '[!ab].txt'    | true  | ['/work/[!ab].txt']            | ['/work']          | ['/some/dir']
+         '*.{bam,bai}'  | true  | ['/work/*.bam', '/work/*.bai'] | ['/work', '/work'] | ['/some/dir', '/some/dir']
+         '{a*,*b}'      | true  | ['/work/a*', '/work/*b']       | ['/work', '/work'] | ['/some/dir', '/some/dir']
+-        '{x,y}.txt'    | true  | ['/work/x.txt', '/work/y.txt'] | [null, null]       | ['/some/dir/x.txt', '/some/dir/y.txt']
+-        '{x,y*}.txt'   | true  | ['/work/x.txt', '/work/y*.txt']| [null, '/work']    | ['/some/dir/x.txt', '/some/dir']
++        '{x,y}.txt'    | true  | ['/work/x.txt*', '/work/y.txt*'] | ['/work', '/work'] | ['/some/dir', '/some/dir']
++        '{x,y*}.txt'   | true  | ['/work/x.txt*', '/work/y*.txt'] | ['/work', '/work'] | ['/some/dir', '/some/dir']
+         '**.txt'       | true  | ['/work/**.txt']               | ['/work']          | ['/some/dir']
+         'a\\[1\\].txt' | true  | ['/work/a[1].txt']             | [null]             | ['/some/dir/a[1].txt']
+-        'a\\[1\\].{b,c}' | true | ['/work/a[1].b', '/work/a[1].c'] | [null, null]     | ['/some/dir/a[1].b', '/some/dir/a[1].c']
++        'a\\[1\\].{b,c}' | true | ['/work/a[[]1].b*', '/work/a[[]1].c*'] | ['/work', '/work'] | ['/some/dir', '/some/dir']
+         'a\\*.txt'     | true  | ['/work/a[*].txt']             | ['/work']          | ['/some/dir']
+         'a\\\\b.txt'   | true  | ['/work/a\\b.txt']             | [null]             | ['/some/dir/a\\b.txt']
+         '*\\\\b.txt'   | true  | ['/work/*[\\\\]b.txt']         | ['/work']          | ['/some/dir']
+@@ -87,6 +87,36 @@ class TesTaskHandlerTest extends Specification {
+         '[ab].txt'     | false | ['/work/[ab].txt']             | [null]             | ['/some/dir/[ab].txt']
+     }
+ 
++    def 'should declare optional outputs as TES wildcards'() {
++        given:
++        def param = new FileOutParam(new Binding(), [])
++        param.bind(PATTERN)
++        param.optional = OPTIONAL
++        def task = Mock(TaskRun) {
++            getInputFilesMap() >> [:]
++            getOutputsByType(_) >> [(param): null]
++        }
++        task.getName() >> 'tes-task'
++        task.getWorkDir() >> Paths.get('/some/dir')
++        task.getConfig() >> new TaskConfig()
++        task.getContainer() >> 'foo'
++
++        when:
++        def outputs = new TesTaskHandler(task, Mock(TesExecutor)).newTesTask().getOutputs().findAll { !it.path.startsWith('/work/.') }
++
++        then:
++        outputs*.path == PATHS
++        outputs*.pathPrefix == PREFIXES
++
++        where:
++        PATTERN         | OPTIONAL | PATHS                   | PREFIXES
++        'a.txt'         | false    | ['/work/a.txt']         | [null]
++        'a.txt'         | true     | ['/work/a.txt*']        | ['/work']
++        '*.txt'         | true     | ['/work/*.txt']         | ['/work']
++        'a\\[1\\].txt'  | true     | ['/work/a[[]1].txt*']   | ['/work']
++        'a\\\\b.txt'    | true     | ['/work/a[\\\\]b.txt*'] | ['/work']
++    }
++
+     def 'should warn about output globs that cross directories'() {
+         given:
+         def appender = new ListAppender()
+-- 
+2.53.0
+
