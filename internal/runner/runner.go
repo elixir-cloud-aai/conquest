@@ -58,10 +58,11 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		workflowParams = json.RawMessage(v)
 	}
 
-	runtime, err := nfengine.ResolveRuntime(cfg.NextflowVersion)
+	runtime, err := resolveRuntime(cfg.NextflowVersion, os.Getenv)
 	if err != nil {
 		return fmt.Errorf("resolve nextflow runtime: %w", err)
 	}
+	log.Info("nextflow platform plugins", "plugins", pluginIdentifiers(runtime.PlatformPlugins))
 
 	// Generate Nextflow config.
 	nfCfg := adapter.NextflowRunConfig{
@@ -137,4 +138,22 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 
 	log.Info("nextflow runner completed successfully", "run_id", cfg.RunID)
 	return nil
+}
+
+// resolveRuntime resolves the runtime of a Nextflow version with the plugin
+// pins of the runner image, if it sets any (nfengine.EnvPluginPins).
+func resolveRuntime(version string, getenv func(string) string) (nfengine.Runtime, error) {
+	runtime, err := nfengine.ResolveRuntime(version)
+	if err != nil {
+		return nfengine.Runtime{}, err
+	}
+	return runtime.WithPluginPins(getenv(nfengine.EnvPluginPins))
+}
+
+func pluginIdentifiers(plugins []nfengine.Plugin) []string {
+	ids := make([]string, len(plugins))
+	for i, p := range plugins {
+		ids[i] = p.Identifier()
+	}
+	return ids
 }
