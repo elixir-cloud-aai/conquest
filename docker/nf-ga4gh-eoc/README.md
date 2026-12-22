@@ -54,6 +54,13 @@ conquest:
 
 Runs that ask for another Nextflow version keep the regular images.
 
+Plugins a workflow declares itself (for example nf-schema) are installed
+into `/opt/nextflow/plugins` at run time. That directory is writable for
+UID 1000 and for group 0: with pods running as another user
+and a group other than 0 (`CONQUEST_POD_RUN_AS_USER`,
+`CONQUEST_POD_RUN_AS_GROUP`), such workflows fail; the platform plugins
+still load.
+
 ## Changing the recipe
 
 Another upstream commit, pull request head or patch: put a new patch into
