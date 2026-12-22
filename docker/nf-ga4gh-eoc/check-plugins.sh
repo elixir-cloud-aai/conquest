@@ -60,7 +60,9 @@ nextflow -log "$work/nextflow.log" run main.nf >"$work/run.out" 2>&1 \
   || { cat "$work/run.out" "$work/nextflow.log" >&2; stop "nextflow failed"; }
 
 for p in "${installed[@]}"; do
-  grep -q "Plugin started $p\$" "$work/nextflow.log" \
+  # Literal match at the end of a line: versions contain dots
+  awk -v s="Plugin started $p" \
+    'substr($0, length($0) - length(s) + 1) == s { f = 1 } END { exit !f }' "$work/nextflow.log" \
     || { cat "$work/nextflow.log" >&2; stop "plugin $p did not start"; }
   echo "[ok] started: $p"
 done
