@@ -52,6 +52,8 @@ func (a *NextflowRunAdapter) PrepareRun(runID string, req SubmissionRequest, lay
 		nfParams.MainScript = mainScript
 	}
 
+	// Plugin pins of a runner image (nfengine.EnvPluginPins) apply only
+	// inside the runner, never here: only the image decides them.
 	runtime, err := nfengine.ResolveRuntime(req.WorkflowEngineVersion)
 	if err != nil {
 		return nil, &ValidationError{Field: "workflow_engine_version", Msg: err.Error()}
