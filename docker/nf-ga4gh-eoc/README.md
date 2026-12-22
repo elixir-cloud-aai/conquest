@@ -9,12 +9,12 @@ it needs, then goes again.
 
 Nextflow runs through Conquest fail at tasks with outputs that may be
 missing (optional outputs, brace alternatives such as the nf-core hifiasm
-module's `primary_contigs`) and at output globs, until nf-ga4gh has
+module's `primary_contigs`): nf-ga4gh declares them as plain TES output
+files, and TES servers fail the task when one is missing. The fix,
+[`patches/0001-optional-outputs-as-wildcards.patch`](patches/0001-optional-outputs-as-wildcards.patch),
+is in no nf-ga4gh release yet. The build also has
 [nextflow-io/nf-ga4gh#42](https://github.com/nextflow-io/nf-ga4gh/pull/42)
-(output globs) and the fix in
-[`patches/0001-optional-outputs-as-wildcards.patch`](patches/0001-optional-outputs-as-wildcards.patch)
-(outputs that may be missing, declared as wildcards; not upstream yet).
-This image runs workflows that need both now. It was made for
+(output globs), which nf-ga4gh 1.6.1 has released since. It was made for
 [elixir-cloud-aai/generic-issues#265](https://github.com/elixir-cloud-aai/generic-issues/issues/265).
 
 ## What is in it
@@ -22,8 +22,10 @@ This image runs workflows that need both now. It was made for
 - [`Dockerfile`](Dockerfile): builds the plugin from the recipe in its
   `NF_GA4GH_LOCAL_*` arguments, then the regular runner (as
   `docker/nf-runner/Dockerfile`) on a runtime base of `docker/nf-runtime`,
-  with the registry's nf-ga4gh removed and the build installed in
-  `$NXF_HOME/plugins/nf-ga4gh-<version>/`. It sets
+  with the registry's nf-ga4gh left out and the plugins in
+  `/opt/nextflow/plugins` (`NXF_PLUGINS_DIR`), outside `/.nextflow`, where
+  Conquest's runner pods mount an empty volume. The runner stage checks
+  the zip's SHA-256 again with the base's own tools before it unpacks it. It sets
   `CONQUEST_NEXTFLOW_PLUGIN_PINS=nf-ga4gh@<version>`, so its runner asks
   Nextflow for exactly that build (Conquest README, "Supported Engines").
 - [`build-plugin.sh`](build-plugin.sh): the recipe: an upstream commit,
@@ -35,7 +37,8 @@ This image runs workflows that need both now. It was made for
   another build under that name.
 - [`check-plugins.sh`](check-plugins.sh): checks in the image that Nextflow
   starts exactly the installed plugins and fetches none. The `ghcr` workflow
-  runs it offline on every pull request.
+  runs it on every pull request, offline and as in a runner pod (empty
+  `/.nextflow` and `/tmp`).
 
 ## Using it
 
@@ -57,13 +60,13 @@ Another upstream commit, pull request head or patch: put a new patch into
 `patches/`, change the `NF_GA4GH_LOCAL_*` arguments in the Dockerfile
 (a new prerelease version, the new tree and SHA-256; take them from a local
 build of the same recipe) and the version in the image's
-`CONQUEST_NEXTFLOW_PLUGIN_PINS` follows. The arguments carry the names of
-the pins of the EOC runbooks' local build, so both can be compared line by
-line.
+`CONQUEST_NEXTFLOW_PLUGIN_PINS` follows. The SHA-256 holds for the OpenJDK
+package pinned in the Dockerfile (`JDK_VERSION`): once Ubuntu drops that
+version, the build stops, and the JDK pin and the SHA-256 move together.
 
 ## Removal
 
-Once an nf-ga4gh release has both changes
+Once an nf-ga4gh release has the patch's change
 ([elixir-cloud-aai/generic-issues#263](https://github.com/elixir-cloud-aai/generic-issues/issues/263)),
 the regular runner images move to that release and deployments drop this
 image from `nextflowRunnerImages`. Then delete this folder and its entry in

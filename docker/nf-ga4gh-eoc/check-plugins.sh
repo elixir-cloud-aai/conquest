@@ -7,10 +7,14 @@
 #   docker run --rm --network none -e NXF_OFFLINE=true \
 #     -v "$PWD/docker/nf-ga4gh-eoc:/check:ro" \
 #     --entrypoint bash <image> /check/check-plugins.sh
-# or online (as in a runner pod, where Nextflow 25.10 asks the plugin
-# registry for metadata at start) without --network none and NXF_OFFLINE.
+# or as in a runner pod: online (Nextflow 25.10 asks the plugin registry
+# for metadata at start, and the launcher fetches its framework jar into
+# the empty /.nextflow) with empty volumes on /.nextflow and /tmp:
+#   docker run --rm --tmpfs /.nextflow:uid=1000,gid=1000 --tmpfs /tmp:uid=1000,gid=1000 \
+#     -v "$PWD/docker/nf-ga4gh-eoc:/check:ro" \
+#     --entrypoint bash <image> /check/check-plugins.sh
 #
-# Every plugin installed in $NXF_HOME/plugins goes into a config, as the
+# Every plugin installed in NXF_PLUGINS_DIR (default $NXF_HOME/plugins) goes into a config, as the
 # runner's platform plugins do; a trivial workflow then runs with the local
 # executor. Each plugin must start in exactly its installed version, every
 # pin of CONQUEST_NEXTFLOW_PLUGIN_PINS must be one of them, and Nextflow must
@@ -23,8 +27,9 @@ stop() {
   exit 1
 }
 
-plugins_dir=${NXF_HOME:-/.nextflow}/plugins
+plugins_dir=${NXF_PLUGINS_DIR:-${NXF_HOME:-/.nextflow}/plugins}
 listing() { (cd "$plugins_dir" && printf '%s ' *); }
+shopt -s nullglob
 installed=()
 for d in "$plugins_dir"/*/; do
   name=$(basename "$d")
