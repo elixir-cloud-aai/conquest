@@ -24,8 +24,8 @@
 ARG NXF_BASE_IMAGE=docker.io/anurag1201/conquest-nf-runtime:nf-25.10.4
 # The plugin's version and the SHA-256 of its zip, used by two stages: set
 # here only (part of the recipe below)
-ARG NF_GA4GH_LOCAL_VERSION=1.6.1-eoc.1
-ARG NF_GA4GH_LOCAL_ZIP_SHA256=649149bbec5cd4d9c5d211bac3eb0c8fecfe054fffd3760389cee5c9afe6c50e
+ARG NF_GA4GH_LOCAL_VERSION=1.6.1-eoc.2
+ARG NF_GA4GH_LOCAL_ZIP_SHA256=14b6e3c7df27eb20fc2825a353520c31a5ae87bba18e15cedff23d4447fcabbe
 
 # ---- Build the plugin ----
 # Ubuntu's OpenJDK 21 build: the recipe's SHA-256 pin is reproducible with it
@@ -41,16 +41,17 @@ RUN apt-get update \
 # The recipe (see build-plugin.sh): upstream main e872915 (1.6.0 plus
 # nextflow-io/nf-ga4gh#38), merged with nextflow-io/nf-ga4gh#42 (output
 # globs, head c6f0910; released in 1.6.1 since), plus patch 0001 (outputs
-# that may be missing declared as wildcards; in no release yet). The values
-# are the source of truth; deployments that build the same recipe locally
-# compare theirs with these.
+# that may be missing declared as wildcards) and patch 0002 (outputs in
+# subdirectories of the task rooted at the work dir); both in no release
+# yet. The values are the source of truth; deployments that build the same
+# recipe locally compare theirs with these.
 ARG NF_GA4GH_LOCAL_VERSION
 ARG NF_GA4GH_LOCAL_GIT=https://github.com/nextflow-io/nf-ga4gh
 ARG NF_GA4GH_LOCAL_BASE=e872915f181a9788393d821402c94765e10f5392
 ARG NF_GA4GH_LOCAL_MERGES=https://github.com/nextflow-io/nf-ga4gh,c6f091056adf2bc29cd2763ac40514bfbac2b419
 ARG NF_GA4GH_LOCAL_UNION=src/test/groovy/nextflow/ga4gh/tes/executor/TesTaskHandlerTest.groovy
-ARG NF_GA4GH_LOCAL_PATCHES=0001-optional-outputs-as-wildcards.patch
-ARG NF_GA4GH_LOCAL_TREE=7d2149cf4c5b1a56e2123b4ab4f35847e8e7f15e
+ARG NF_GA4GH_LOCAL_PATCHES="0001-optional-outputs-as-wildcards.patch 0002-outputs-in-subdirectories.patch"
+ARG NF_GA4GH_LOCAL_TREE=a1b09d9a4481129a152d4294011fcf94f106f799
 ARG NF_GA4GH_LOCAL_ZIP_SHA256
 ARG NF_GA4GH_LOCAL_TESTS=true
 

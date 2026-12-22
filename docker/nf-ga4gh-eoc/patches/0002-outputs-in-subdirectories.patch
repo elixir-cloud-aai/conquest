@@ -1,0 +1,177 @@
+From 3637fc5ff9015bc263758ba182b917ec95b50c9c Mon Sep 17 00:00:00 2001
+From: eoc-local <eoc-local@invalid>
+Date: Tue, 22 Dec 2026 04:30:00 +0000
+Subject: [PATCH] fix: Root outputs in subdirectories at work dir
+
+TES servers mount an output's directory before the task runs (Funnel
+the parent of the path, TESK the deepest directory without wildcards),
+so the directory of an output such as `fastq_chunks/*.fastq.gz` exists
+before the script runs and `mkdir fastq_chunks` fails with "File exists"
+(epi2me-labs/wf-alignment v1.2.6, process fastcat, on Funnel v0.11.8).
+
+Declare outputs in subdirectories as wildcards whose first directory has
+one character in brackets, e.g. `fastq_chunk[s]/*.fastq.gz`: they match
+the same files, and the work dir is the deepest directory without
+wildcards. Plain file names in subdirectories become wildcards ending in
+`*`, as optional outputs do.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../ga4gh/tes/executor/TesTaskHandler.groovy  | 10 +++++
+ .../ga4gh/tes/util/GlobPattern.groovy         | 36 +++++++++++++++++
+ .../tes/executor/TesTaskHandlerTest.groovy    | 40 +++++++++++++++++++
+ .../ga4gh/tes/util/GlobPatternTest.groovy     | 21 ++++++++++
+ 4 files changed, 107 insertions(+)
+
+diff --git a/src/main/groovy/nextflow/ga4gh/tes/executor/TesTaskHandler.groovy b/src/main/groovy/nextflow/ga4gh/tes/executor/TesTaskHandler.groovy
+index 2def13b..8d72ed1 100644
+--- a/src/main/groovy/nextflow/ga4gh/tes/executor/TesTaskHandler.groovy
++++ b/src/main/groovy/nextflow/ga4gh/tes/executor/TesTaskHandler.groovy
+@@ -413,6 +413,16 @@ class TesTaskHandler extends TaskHandler {
+     }
+ 
+     private TesOutput outItem( String fileName, String type = null, boolean wildcard = false ) {
++        // an output in a subdirectory: a wildcard whose deepest directory without
++        // wildcards is the work dir, so that the server doesn't create the
++        // subdirectory before the task runs (see GlobPattern.rootAtWorkDir)
++        if( fileName.contains('/') ) {
++            final rooted = GlobPattern.rootAtWorkDir(wildcard ? fileName : GlobPattern.toOptionalWildcard(fileName))
++            if( rooted != null ) {
++                fileName = rooted
++                wildcard = true
++            }
++        }
+         final result = new TesOutput()
+         if( wildcard || fileName.contains('*') || fileName.contains('?') ) {
+             result.path = "$WORK_DIR/$fileName"
+diff --git a/src/main/groovy/nextflow/ga4gh/tes/util/GlobPattern.groovy b/src/main/groovy/nextflow/ga4gh/tes/util/GlobPattern.groovy
+index b12ca0e..1b6e977 100644
+--- a/src/main/groovy/nextflow/ga4gh/tes/util/GlobPattern.groovy
++++ b/src/main/groovy/nextflow/ga4gh/tes/util/GlobPattern.groovy
+@@ -122,6 +122,42 @@ class GlobPattern {
+         return result.append('*').toString()
+     }
+ 
++    /**
++     * Root a wildcard of an output in a subdirectory of the work dir at the
++     * work dir itself.
++     *
++     * TES servers mount an output's directory before the task runs: Funnel
++     * v0.11.8 the parent of the path, TESK the deepest directory without
++     * wildcards. For an output such as `chunks/*.fastq.gz`, the directory
++     * `chunks` then exists before the script runs, and a script that creates
++     * it with `mkdir chunks` fails. Writing one character of the first
++     * directory as a bracket expression, e.g. `chunk[s]/*.fastq.gz`, matches
++     * the same files and leaves the work dir as the deepest directory without
++     * wildcards. (Funnel then creates and mounts an empty directory named
++     * `chunk[s]`, which the wildcard doesn't match.)
++     *
++     * @param path A wildcard path relative to the work dir, e.g. `chunks/*.fastq.gz`
++     * @return The rooted wildcard, e.g. `chunk[s]/*.fastq.gz`; the path as it is
++     *      if it has no directory or its first directory has a wildcard already;
++     *      {@code null} if its first directory has no ASCII letter, digit or
++     *      underscore to write in brackets
++     */
++    static String rootAtWorkDir(String path) {
++        final slash = path.indexOf('/')
++        if( slash <= 0 )
++            return path
++        final first = path.substring(0, slash)
++        if( first.contains('*') || first.contains('?') || first.contains('[') )
++            return path
++        for( int i = first.length() - 1; i >= 0; i-- ) {
++            final ch = first.charAt(i)
++            if( (ch >= ('a' as char) && ch <= ('z' as char)) || (ch >= ('A' as char) && ch <= ('Z' as char))
++                    || (ch >= ('0' as char) && ch <= ('9' as char)) || ch == ('_' as char) )
++                return first.substring(0, i) + '[' + ch + ']' + first.substring(i + 1) + path.substring(slash)
++        }
++        return null
++    }
++
+     /**
+      * Write an escaped character of a wildcard path as a bracket expression,
+      * because not all TES servers support backslash escapes.
+diff --git a/src/test/groovy/nextflow/ga4gh/tes/executor/TesTaskHandlerTest.groovy b/src/test/groovy/nextflow/ga4gh/tes/executor/TesTaskHandlerTest.groovy
+index 932e9a5..2b1f397 100644
+--- a/src/test/groovy/nextflow/ga4gh/tes/executor/TesTaskHandlerTest.groovy
++++ b/src/test/groovy/nextflow/ga4gh/tes/executor/TesTaskHandlerTest.groovy
+@@ -117,6 +117,46 @@ class TesTaskHandlerTest extends Specification {
+         'a\\\\b.txt'    | true     | ['/work/a[\\\\]b.txt*'] | ['/work']
+     }
+ 
++    def 'should declare outputs in subdirectories as wildcards rooted at the work dir'() {
++        // TES servers mount an output's directory before the task runs (Funnel:
++        // the parent of the path, TESK: the deepest directory without wildcards),
++        // so a script's `mkdir <dir>` would fail with "File exists"
++        given:
++        def param = new FileOutParam(new Binding(), [])
++        param.bind(PATTERN)
++        param.glob = GLOB
++        param.optional = OPTIONAL
++        if( TYPE )
++            param.type = TYPE
++        def task = Mock(TaskRun) {
++            getInputFilesMap() >> [:]
++            getOutputsByType(_) >> [(param): null]
++        }
++        task.getName() >> 'tes-task'
++        task.getWorkDir() >> Paths.get('/some/dir')
++        task.getConfig() >> new TaskConfig()
++        task.getContainer() >> 'foo'
++
++        when:
++        def outputs = new TesTaskHandler(task, Mock(TesExecutor)).newTesTask().getOutputs().findAll { !it.path.startsWith('/work/.') }
++
++        then:
++        outputs*.path == PATHS
++        outputs*.pathPrefix == PATHS.collect { '/work' }
++        outputs*.url == PATHS.collect { '/some/dir' }
++        outputs*.type*.toString() == PATHS.collect { TYPE == 'dir' ? 'DIRECTORY' : 'FILE' }
++
++        where:
++        PATTERN                | GLOB  | OPTIONAL | TYPE  | PATHS
++        'chunks/*.fastq.gz'    | true  | false    | null  | ['/work/chunk[s]/*.fastq.gz']
++        'stats/n_seqs'         | true  | false    | null  | ['/work/stat[s]/n_seqs*']
++        'stats/n_seqs'         | true  | true     | null  | ['/work/stat[s]/n_seqs*']
++        'stats/n_seqs'         | false | false    | null  | ['/work/stat[s]/n_seqs*']
++        'out/sub'              | true  | false    | 'dir' | ['/work/ou[t]/sub*']
++        'a/{x,y}.txt'          | true  | false    | null  | ['/work/[a]/x.txt*', '/work/[a]/y.txt*']
++        '*_dir/x.txt'          | true  | false    | null  | ['/work/*_dir/x.txt']
++    }
++
+     def 'should warn about output globs that cross directories'() {
+         given:
+         def appender = new ListAppender()
+diff --git a/src/test/groovy/nextflow/ga4gh/tes/util/GlobPatternTest.groovy b/src/test/groovy/nextflow/ga4gh/tes/util/GlobPatternTest.groovy
+index 5aa191e..0ef74e7 100644
+--- a/src/test/groovy/nextflow/ga4gh/tes/util/GlobPatternTest.groovy
++++ b/src/test/groovy/nextflow/ga4gh/tes/util/GlobPatternTest.groovy
+@@ -81,4 +81,25 @@ class GlobPatternTest extends Specification {
+         '*\\\\b.txt'        | [true]
+         '{a,b{c,d}}'        | [false]
+     }
++
++    def 'should root wildcards of outputs in subdirectories at the work dir'() {
++        expect:
++        GlobPattern.rootAtWorkDir(PATH) == EXPECTED
++
++        where:
++        PATH                    | EXPECTED
++        // the first directory gets a bracket expression, so that its deepest
++        // directory without wildcards is the work dir itself
++        'chunks/*.fastq.gz'     | 'chunk[s]/*.fastq.gz'
++        'd3/x.txt*'             | 'd[3]/x.txt*'
++        'a/b/*.txt'             | '[a]/b/*.txt'
++        '.hidden/x*'            | '.hidde[n]/x*'
++        'my-dir.d/x*'           | 'my-dir.[d]/x*'
++        // the first directory already has a wildcard
++        '*_dir/x.txt'           | '*_dir/x.txt'
++        'a[[]1]/x*'             | 'a[[]1]/x*'
++        // nothing to do, or no character that is safe in brackets
++        '*.txt'                 | '*.txt'
++        '-/x*'                  | null
++    }
+ }
+-- 
+2.53.0
+
