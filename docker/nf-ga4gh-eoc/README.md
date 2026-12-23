@@ -47,8 +47,8 @@ that matches only its name (`index` becomes `inde[*x]`, with the work dir
 as URL and `path_prefix`): TES servers upload each match of a wildcard as
 a file or a directory, whichever it is, and Conquest's storage gateway
 recognises such exact wildcards and gives each a grant for its name only,
-as a file or a directory (Conquest README, "Storage gateway"). Outputs typed `file`
-or `dir` keep their plain path. Trade-offs: the TES server no longer fails
+as a file or a directory (Conquest README, "Storage gateway"). Outputs
+typed `file` or `dir` keep their plain path. Trade-offs: the TES server no longer fails
 the task when such an output is missing (Nextflow's own output check still
 does); an empty directory isn't uploaded (object stores have no empty
 directories), so Nextflow reports it missing, as before; a name whose last
@@ -60,8 +60,9 @@ task's work dir, not only its name; a name with a literal
 brace group that Nextflow doesn't glob (`path '{x,y}.txt', glob: false`)
 is now split into alternatives by Conquest's brace expansion of wildcard
 outputs and fails as missing; and Poiesis' operator option
-`taskpods.outputGlobFallback` must stay off (its default), or a missing
-untyped output uploads the whole work dir. Verified on Funnel; TESK and
+`taskpods.outputGlobFallback` must stay off (its default): with it on, a
+missing untyped output makes Poiesis upload the whole work dir, which the
+gateway refuses (`403`), and the task fails. Verified on Funnel; TESK and
 Poiesis come with the next runs through a deployment.
 
 The build also has

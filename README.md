@@ -1189,8 +1189,9 @@ entry and one direction:
   letter, digit or underscore) in its last segment. Anything else, including
   brace groups, backslashes, other bracket expressions, `.` and `..`
   segments and a URL without a key, is a genuine wildcard and keeps the
-  token for the keys below its URL. `[*c]` matches a literal `*` too; such
-  a file isn't uploaded (`403`).
+  token for the keys below its URL. `[*c]` matches a literal `*` too: a
+  task that also writes such a file (`inde*`) fails, since the TES server's
+  upload of it gets `403`.
 
 A token used for another entry or in the other direction gets `403`; a
 tampered or forged one, or one of an unknown or expired key, gets `404`, as
