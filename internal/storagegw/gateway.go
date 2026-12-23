@@ -11,13 +11,15 @@
 // one direction: an input's token allows GET and HEAD of its object (FILE)
 // or of keys below its prefix (DIRECTORY), an output's token allows PUT of
 // its object (FILE) or of keys below its prefix (DIRECTORY and wildcard
-// outputs), or of keys in one directory with a name prefix (Nextflow's
-// control files). A token is
+// outputs), of one object and the keys below it (exact wildcard outputs,
+// internal/outputglob), or of keys in one directory with a name prefix
+// (Nextflow's control files). A token is
 //
 //	<key ID>.<grant>.<base64url(object)>.<base64url(HMAC)>
 //
-// where the grant is "r" or "w", followed by "p" for a prefix or "n" for a
-// name prefix, the object is "<bucket>/<key>" (a prefix ends in "/"), and
+// where the grant is "r" or "w", followed by "p" for a prefix, "n" for a
+// name prefix or "o" for an object and the keys below it, the object is
+// "<bucket>/<key>" (a prefix ends in "/", an "o" object doesn't), and
 // the HMAC covers the task ID,
 // grant and object. The key ID names the secret that signed it, so the
 // secret can rotate while tasks are in flight (Config.PreviousSecret).
@@ -31,8 +33,9 @@
 //   - GET and HEAD: the task's inputs (exact keys, and keys below DIRECTORY
 //     inputs);
 //   - PUT: the task's outputs (exact keys, keys below wildcard and DIRECTORY
-//     outputs, and keys in the directory of a FILE output, which is where
-//     remote servers upload wildcard renderings of FILE outputs).
+//     outputs, the name of an exact wildcard output and the keys below it,
+//     and keys in the directory of a FILE output, which is where remote
+//     servers upload wildcard renderings of FILE outputs).
 //
 // Conquest's own task pods get one task-wide token (grant "t", TaskRoot)
 // that allows what the stored request allows. URLs work while the task is
@@ -73,6 +76,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/anuragxxd/conquest/internal/domain"
+	"github.com/anuragxxd/conquest/internal/outputglob"
 )
 
 // RoutePrefix is the path below which the gateway serves.
@@ -267,6 +271,8 @@ const (
 	grantWrite           = "w"  // PUT of one object
 	grantWritePrefix     = "wp" // PUT of keys below a prefix
 	grantWriteNamePrefix = "wn" // PUT of keys in a directory with a name prefix
+	grantReadTree        = "ro" // GET and HEAD of one object and the keys below it
+	grantWriteTree       = "wo" // PUT of one object and the keys below it
 	grantTask            = "t"  // whatever the task's request allows
 )
 
@@ -281,6 +287,10 @@ const (
 	// NamePrefix is the keys in one directory whose names start with a
 	// given prefix, e.g. ".command." for Nextflow's control files.
 	NamePrefix
+	// Tree is one object and the keys below it as a directory ("<key>" and
+	// "<key>/..."): an exact wildcard output (internal/outputglob), which
+	// may be a file or a directory.
+	Tree
 )
 
 // Grant is what an entry's capability allows.
@@ -313,6 +323,8 @@ func (g *Gateway) EntryURL(taskID, bucket, key string, grant Grant) string {
 		name, object = grantReadPrefix, dirPrefix(object)
 	case NamePrefix:
 		name = grantReadNamePrefix
+	case Tree:
+		name = grantReadTree
 	default:
 		// a programming error: never fall back to another scope
 		panic(fmt.Sprintf("storage gateway: unknown scope %d", grant.Scope))
@@ -372,7 +384,8 @@ func (g *Gateway) verify(taskID, token string) (capability, bool) {
 	}
 	kid, grant := parts[0], parts[1]
 	switch grant {
-	case grantRead, grantReadPrefix, grantReadNamePrefix, grantWrite, grantWritePrefix, grantWriteNamePrefix, grantTask:
+	case grantRead, grantReadPrefix, grantReadNamePrefix, grantReadTree,
+		grantWrite, grantWritePrefix, grantWriteNamePrefix, grantWriteTree, grantTask:
 	default:
 		return capability{}, false
 	}
@@ -391,11 +404,19 @@ func (g *Gateway) verify(taskID, token string) (capability, bool) {
 	c := capability{grant: grant, object: string(object)}
 	prefix := grant == grantReadPrefix || grant == grantWritePrefix
 	namePrefix := grant == grantReadNamePrefix || grant == grantWriteNamePrefix
+	tree := grant == grantReadTree || grant == grantWriteTree
 	if (grant == grantTask) != (c.object == "") || (prefix && !strings.HasSuffix(c.object, "/")) ||
-		(namePrefix && strings.HasSuffix(c.object, "/")) {
+		(namePrefix && strings.HasSuffix(c.object, "/")) || (tree && !isTreeObject(c.object)) {
 		return capability{}, false // never issued
 	}
 	return c, true
+}
+
+// isTreeObject reports whether object is "<bucket>/<key>" with a key that
+// doesn't end in "/", as Tree grants are issued.
+func isTreeObject(object string) bool {
+	bucket, key, ok := strings.Cut(object, "/")
+	return ok && bucket != "" && key != "" && !strings.HasSuffix(key, "/")
 }
 
 // key returns the key with the given ID if it is valid now.
@@ -448,6 +469,9 @@ func (c capability) allows(method, bucket, key string) bool {
 	case grantReadNamePrefix, grantWriteNamePrefix:
 		rest, ok := strings.CutPrefix(obj, c.object)
 		return ok && rest != "" && !strings.Contains(rest, "/")
+	case grantReadTree, grantWriteTree:
+		rest, ok := strings.CutPrefix(obj, c.object+"/")
+		return obj == c.object || (ok && rest != "")
 	}
 	return len(obj) > len(c.object) && strings.HasPrefix(obj, c.object)
 }
@@ -735,6 +759,14 @@ func scopeOf(task *domain.Task) (*scope, error) {
 			continue
 		}
 		wildcard := out.PathPrefix != "" || strings.ContainsAny(out.Path, "*?[")
+		if name, ok := outputglob.ExactName(out.Path, out.PathPrefix); ok && wildcard {
+			// an exact wildcard: its name, as a file or a directory
+			if base := strings.TrimSuffix(obj, "/"); !strings.HasSuffix(base, "/") && strings.Contains(base, "/") {
+				s.writeExact[base+"/"+name] = true
+				s.writePrefix[base+"/"+name+"/"] = true
+				continue
+			}
+		}
 		if out.Type == "DIRECTORY" || wildcard {
 			s.writePrefix[dirPrefix(obj)] = true
 			continue

@@ -247,3 +247,35 @@ func TestNewValidates(t *testing.T) {
 		}
 	}
 }
+
+// A task's request allows an exact wildcard output (nf-ga4gh's `inde[*x]`)
+// its name as a file or a directory, not the whole work dir; genuine and
+// malformed wildcards keep the keys below their URL.
+func TestScopeExactWildcard(t *testing.T) {
+	task := activeTask()
+	task.TaskRequestPayload = []byte(`{"outputs": [
+		{"url": "s3://conquest/run/work/ab", "path": "/work/inde[*x]", "path_prefix": "/work"},
+		{"url": "s3://conquest/run/work/ab", "path": "/work/ou[t]/su[*b]", "path_prefix": "/work"},
+		{"url": "s3://conquest/run/work/cd", "path": "/work/*.html", "path_prefix": "/work"},
+		{"url": "s3://conquest/run/work/ef", "path": "/work/{x,y}.tx[*t]", "path_prefix": "/work"},
+		{"url": "s3://conquest/run/work/gh", "path": "/work/inde[*x]"}
+	]}`)
+	gw, _, h := newGateway(t, task)
+	for key, want := range map[string]int{
+		"run/work/ab/index":          http.StatusTemporaryRedirect,
+		"run/work/ab/index/sub/file": http.StatusTemporaryRedirect,
+		"run/work/ab/out/sub":        http.StatusTemporaryRedirect,
+		"run/work/ab/out/sub/x":      http.StatusTemporaryRedirect,
+		"run/work/ab/index2":         http.StatusForbidden,
+		"run/work/ab/index.bak":      http.StatusForbidden,
+		"run/work/ab/out/other":      http.StatusForbidden,
+		"run/work/ab/.command.sh":    http.StatusForbidden,
+		"run/work/cd/report.html":    http.StatusTemporaryRedirect, // genuine wildcard
+		"run/work/ef/anything":       http.StatusTemporaryRedirect, // brace group: as before
+		"run/work/gh/anything":       http.StatusTemporaryRedirect, // no path_prefix: as before
+	} {
+		if rec := do(t, h, http.MethodPut, taskURL(gw, "t1", "conquest", key)); rec.Code != want {
+			t.Errorf("PUT %s: status = %d, want %d", key, rec.Code, want)
+		}
+	}
+}
