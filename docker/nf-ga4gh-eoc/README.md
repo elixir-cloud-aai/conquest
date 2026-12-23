@@ -52,8 +52,13 @@ the task when such an output is missing (Nextflow's own output check still
 does); an empty directory isn't uploaded (object stores have no empty
 directories), so Nextflow reports it missing, as before; a name whose last
 path component has no ASCII letter, digit or underscore (such as `--`) gets
-a trailing `*` instead and can match more names. Verified on Funnel; TESK
-and Poiesis come with the next runs through a deployment.
+a trailing `*` instead and can match more names; a name with a literal
+brace group that Nextflow doesn't glob (`path '{x,y}.txt', glob: false`)
+is now split into alternatives by Conquest's brace expansion of wildcard
+outputs and fails as missing; and Poiesis' operator option
+`taskpods.outputGlobFallback` must stay off (its default), or a missing
+untyped output uploads the whole work dir. Verified on Funnel; TESK and
+Poiesis come with the next runs through a deployment.
 
 The build also has
 [nextflow-io/nf-ga4gh#42](https://github.com/nextflow-io/nf-ga4gh/pull/42)

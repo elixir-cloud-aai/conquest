@@ -117,8 +117,10 @@ empty volume.
 
 `s3://` paths in a Nextflow run resolve against the WES's own object
 store: the runner configures one S3 client for all buckets
-(`aws.client.endpoint` with path-style access and the credentials of the
-run's bucket; `internal/adapter/nextflow.go`), and Nextflow (25.10) has no
+(`aws.client.endpoint` with path-style access, `internal/adapter/nextflow.go`,
+and the runner pod's storage credentials: the run's own bucket credentials
+with `storageIsolation.runBuckets`, otherwise the shared storage Secret,
+which reaches every bucket and key it grants), and Nextflow (25.10) has no
 endpoint or credentials per bucket. A parameter, profile or config value
 that names a bucket of another S3 service, such as public reference data
 on AWS (`s3://ngi-igenomes/...`), therefore fails (for example with
