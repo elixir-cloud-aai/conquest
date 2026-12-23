@@ -45,16 +45,18 @@ exactly one object. The fix,
 declares an output without `type: 'file'` or `type: 'dir'` as a wildcard
 that matches only its name (`index` becomes `inde[*x]`, with the work dir
 as URL and `path_prefix`): TES servers upload each match of a wildcard as
-a file or a directory, whichever it is, and the gateway gives a wildcard
-output a grant for the keys below the task's work dir. Outputs typed `file`
+a file or a directory, whichever it is, and Conquest's storage gateway
+recognises such exact wildcards and gives each a grant for its name only,
+as a file or a directory (Conquest README, "Storage gateway"). Outputs typed `file`
 or `dir` keep their plain path. Trade-offs: the TES server no longer fails
 the task when such an output is missing (Nextflow's own output check still
 does); an empty directory isn't uploaded (object stores have no empty
 directories), so Nextflow reports it missing, as before; a name whose last
 path component has no ASCII letter, digit or underscore (such as `--`) gets
-a trailing `*` instead and can match more names; a task whose outputs
-were all plain names now gets a write grant for any key below its own
-work dir, not only its named objects; a name with a literal
+a trailing `*` instead and can match more names, and, like every pattern the
+gateway doesn't recognise as exact (a name with a backslash, or with a
+literal brace group as below), gets a write grant for any key below the
+task's work dir, not only its name; a name with a literal
 brace group that Nextflow doesn't glob (`path '{x,y}.txt', glob: false`)
 is now split into alternatives by Conquest's brace expansion of wildcard
 outputs and fails as missing; and Poiesis' operator option

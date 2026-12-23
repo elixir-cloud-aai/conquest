@@ -1174,7 +1174,23 @@ entry and one direction:
   single-file wildcard on its directory's URL with `optional_file_outputs`)
   or of the keys below its URL (`DIRECTORY` and wildcard outputs); the
   output Conquest adds for Nextflow's control files (`.command.*`) allows
-  only keys in its directory whose names start with `.command.`.
+  only keys in its directory whose names start with `.command.`;
+- an exact wildcard output, a wildcard that matches only one name, allows
+  only `PUT` of that name below its URL, as a file or as a directory (the
+  object `<key>/<name>` and the keys below `<key>/<name>/`), not of the
+  other keys below its URL. nf-ga4gh builds of this repository write
+  outputs without a type this way (`index` becomes `inde[*x]`, with the work
+  dir as URL and `path_prefix`; see `docker/nf-ga4gh-eoc/README.md`).
+  Conquest takes a wildcard as exact only if it has a `path_prefix`
+  without glob characters, its `path` lies below that `path_prefix`, and
+  the rest of the `path` consists of literal characters and
+  single-character bracket expressions (`[x]`, where x is an ASCII letter,
+  digit or underscore, `*`, `?` or `[`), with exactly one `[*c]` (c an ASCII
+  letter, digit or underscore) in its last segment. Anything else, including
+  brace groups, backslashes, other bracket expressions, `.` and `..`
+  segments and a URL without a key, is a genuine wildcard and keeps the
+  token for the keys below its URL. `[*c]` matches a literal `*` too; such
+  a file isn't uploaded (`403`).
 
 A token used for another entry or in the other direction gets `403`; a
 tampered or forged one, or one of an unknown or expired key, gets `404`, as
@@ -1185,8 +1201,9 @@ task's stored request. The token is
 <key ID>.<grant>.<base64url(object)>.<base64url(HMAC-SHA256)>
 ```
 
-where the grant is `r` (read) or `w` (write), followed by `p` for a prefix
-or `n` for a name prefix, the object is `<bucket>/<key>` (a prefix ends in
+where the grant is `r` (read) or `w` (write), followed by `p` for a prefix,
+`n` for a name prefix or `o` for an object and the keys below it (exact
+wildcards), the object is `<bucket>/<key>` (a prefix ends in
 `/`; a name prefix is `<bucket>/<directory>/<name prefix>`), and the HMAC covers
 the task ID, the grant and the object (`t` with no object is the task-wide
 grant of Conquest's own task pods). Tokens carry nothing secret but the
