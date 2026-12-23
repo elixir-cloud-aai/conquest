@@ -103,7 +103,7 @@ The platform plugins are pinned per Nextflow version (`nf-ga4gh@1.4.0`
 and `nf-amazon@2.9.0` for 25.10.x). A runner image can pin other versions
 with the environment variable `CONQUEST_NEXTFLOW_PLUGIN_PINS`:
 whitespace-separated `<id>@<version>` entries, each replacing the version
-of one platform plugin (for example `nf-ga4gh@1.6.1-eoc.2`). The runner reads it
+of one platform plugin (for example `nf-ga4gh@1.6.1-eoc.3`). The runner reads it
 from its own image, and Conquest never sets it, so it applies only where a
 deployment picks such an image for a Nextflow version
 (`conquest.nextflowRunnerImages`); the image must carry those plugin
@@ -114,6 +114,18 @@ unreleased nf-ga4gh build (temporary): `docker/nf-ga4gh-eoc/`, published
 as `ghcr.io/<owner>/conquest-nf-25.10.4-nf-ga4gh-eoc-runner`. Its plugins
 are in `NXF_PLUGINS_DIR`, outside `/.nextflow`, where runner pods mount an
 empty volume.
+
+`s3://` paths in a Nextflow run resolve against the WES's own object
+store: the runner configures one S3 client for all buckets
+(`aws.client.endpoint` with path-style access and the credentials of the
+run's bucket; `internal/adapter/nextflow.go`), and Nextflow (25.10) has no
+endpoint or credentials per bucket. A parameter, profile or config value
+that names a bucket of another S3 service, such as public reference data
+on AWS (`s3://ngi-igenomes/...`), therefore fails (for example with
+`NoSuchBucket` when nf-schema checks the file). Give such public data as
+`https://` URLs instead (for example
+`https://ngi-igenomes.s3.amazonaws.com/igenomes/...`), in the run's
+parameters; a parameter file overrides a profile's value.
 
 WDL uses a custom [`miniwdl`][miniwdl] container backend plugin (`python/miniwdl_conquest_tes`)
 which dispatches every WDL task to Conquest's internal TES API. The WDL engine
