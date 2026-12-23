@@ -31,8 +31,7 @@ import "strings"
 // These forms mean the same in Go's path.Match and filepath.Match (Funnel;
 // the tests check each accepted form against them) and, going by their
 // documented syntax, Python's fnmatch and glob (TESK, Poiesis). Everything
-// else is
-// refused: other glob characters, other bracket expressions (negations,
+// else is refused: other glob characters, other bracket expressions (negations,
 // ranges, `]`, `-`, `\` and anything that servers read differently), brace
 // groups (Conquest expands them without regard to brackets), a marker
 // outside the last segment or more than one, empty, "." and ".." segments,
