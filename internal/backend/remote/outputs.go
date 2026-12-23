@@ -89,25 +89,22 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 	return grants
 }
 
-// exactWildcardGrant returns the grant of an exact wildcard output (see
-// internal/outputglob): the key of its name below its URL's key, as a file
-// or a directory. It returns nil for every other output, which keeps the
-// grant for the keys below its URL; so do exact wildcards on a URL without
-// a key or with a key ending in "//", where the key of a match isn't
-// certain.
+// exactWildcardGrant returns the grant of an exact wildcard output: the
+// key of its name below its URL's key, as a file or a directory
+// (outputglob.TreeKey). It returns nil for every other output, which keeps
+// the grant for the keys below its URL.
 func exactWildcardGrant(obj map[string]any) *Grant {
 	p, _ := obj["path"].(string)
 	prefix, _ := obj["path_prefix"].(string)
-	name, ok := outputglob.ExactName(p, prefix)
+	urlKey, ok := s3Key(obj["url"])
 	if !ok {
 		return nil
 	}
-	key, ok := s3Key(obj["url"])
-	key = strings.TrimSuffix(key, "/")
-	if !ok || key == "" || strings.HasSuffix(key, "/") {
+	key, ok := outputglob.TreeKey(urlKey, p, prefix)
+	if !ok {
 		return nil
 	}
-	return &Grant{Write: true, Scope: ScopeTree, Key: key + "/" + name}
+	return &Grant{Write: true, Scope: ScopeTree, Key: key}
 }
 
 // s3Key returns the key of an s3://<bucket>/<key> URL.

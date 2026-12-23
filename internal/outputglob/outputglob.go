@@ -28,8 +28,10 @@ import "strings"
 //     the grant for c leaves out: a server's upload of such a match is
 //     refused, not widened.
 //
-// These forms mean the same in Go's path.Match and filepath.Match (Funnel)
-// and Python's fnmatch and glob (TESK, Poiesis). Everything else is
+// These forms mean the same in Go's path.Match and filepath.Match (Funnel;
+// the tests check each accepted form against them) and, going by their
+// documented syntax, Python's fnmatch and glob (TESK, Poiesis). Everything
+// else is
 // refused: other glob characters, other bracket expressions (negations,
 // ranges, `]`, `-`, `\` and anything that servers read differently), brace
 // groups (Conquest expands them without regard to brackets), a marker
@@ -55,6 +57,21 @@ func ExactName(path, pathPrefix string) (string, bool) {
 		names[i] = name
 	}
 	return strings.Join(names, "/"), true
+}
+
+// TreeKey returns the key an exact wildcard output writes, as a file or
+// as the directory of the keys below it: its name (ExactName) below
+// urlKey, the key of the output's URL. It returns false for every other
+// output, and for a urlKey that is empty or ends in "//", where the key of
+// a match isn't certain; those outputs keep the grant for the keys below
+// their URL.
+func TreeKey(urlKey, path, pathPrefix string) (string, bool) {
+	name, ok := ExactName(path, pathPrefix)
+	key := strings.TrimSuffix(urlKey, "/")
+	if !ok || key == "" || strings.HasSuffix(key, "/") {
+		return "", false
+	}
+	return key + "/" + name, true
 }
 
 // literal decodes one path segment into the name it matches and counts its

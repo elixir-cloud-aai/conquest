@@ -759,13 +759,13 @@ func scopeOf(task *domain.Task) (*scope, error) {
 			continue
 		}
 		wildcard := out.PathPrefix != "" || strings.ContainsAny(out.Path, "*?[")
-		if name, ok := outputglob.ExactName(out.Path, out.PathPrefix); ok && wildcard {
-			// an exact wildcard: its name, as a file or a directory
-			if base := strings.TrimSuffix(obj, "/"); !strings.HasSuffix(base, "/") && strings.Contains(base, "/") {
-				s.writeExact[base+"/"+name] = true
-				s.writePrefix[base+"/"+name+"/"] = true
-				continue
-			}
+		bucket, urlKey, _ := strings.Cut(obj, "/")
+		if key, exact := outputglob.TreeKey(urlKey, out.Path, out.PathPrefix); exact {
+			// an exact wildcard: its name, as a file or a directory, as
+			// the remote backend grants it
+			s.writeExact[bucket+"/"+key] = true
+			s.writePrefix[bucket+"/"+key+"/"] = true
+			continue
 		}
 		if out.Type == "DIRECTORY" || wildcard {
 			s.writePrefix[dirPrefix(obj)] = true

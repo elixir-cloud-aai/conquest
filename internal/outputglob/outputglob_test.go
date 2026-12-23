@@ -95,7 +95,11 @@ func TestExactNameRefuses(t *testing.T) {
 // Every accepted pattern matches its name, in Go's glob as Funnel uses it,
 // and no sibling name: it is what the TES server uploads.
 func TestExactNameMatchesOnlyItsName(t *testing.T) {
-	for _, p := range []string{"/work/inde[*x]", "/work/a[[]1].tx[*t]", "/work/ou[*t]~", "/work/stat[s]/n_seq[*s]"} {
+	for _, p := range []string{
+		"/work/inde[*x]", "/work/salmon_2.11.[*0]", "/work/BismarkInde[*x]", "/work/[*x]", "/work/my_dir[*_]",
+		"/work/ou[*t]~", "/work/[*a]-", "/work/[*a].", "/work/a[[]1].tx[*t]", "/work/a[?][*b]-", "/work/[*a][*]",
+		"/work/stat[s]/n_seq[*s]", "/work/ou[t]/su[*b]", "/work/out/su[*b]",
+	} {
 		name, ok := ExactName(p, "/work")
 		if !ok {
 			t.Fatalf("ExactName(%q) refused", p)
@@ -104,9 +108,35 @@ func TestExactNameMatchesOnlyItsName(t *testing.T) {
 			t.Errorf("%q doesn't match its name %q (err %v)", p, name, err)
 		}
 		for _, sibling := range []string{name + "2", name + ".bak", name[:len(name)-1], "x" + name} {
+			if sibling == "" {
+				continue
+			}
 			if m, _ := path.Match(p, "/work/"+sibling); m {
 				t.Errorf("%q matches sibling %q", p, sibling)
 			}
+		}
+	}
+}
+
+// TreeKey puts the name below the URL's key, and refuses URLs where the
+// key of a match isn't certain; the remote backend and the storage
+// gateway both use it, so their grants agree.
+func TestTreeKey(t *testing.T) {
+	for _, tc := range []struct {
+		urlKey, path, prefix, want string
+		ok                         bool
+	}{
+		{"run/work/ab", "/work/inde[*x]", "/work", "run/work/ab/index", true},
+		{"run/work/ab/", "/work/inde[*x]", "/work", "run/work/ab/index", true},
+		{"run/work/ab", "/work/ou[t]/su[*b]", "/work", "run/work/ab/out/sub", true},
+		{"", "/work/inde[*x]", "/work", "", false},
+		{"/", "/work/inde[*x]", "/work", "", false},
+		{"run/work/ab//", "/work/inde[*x]", "/work", "", false},
+		{"run/work/ab", "/work/*.txt", "/work", "", false},
+	} {
+		got, ok := TreeKey(tc.urlKey, tc.path, tc.prefix)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("TreeKey(%q, %q, %q) = %q, %v; want %q, %v", tc.urlKey, tc.path, tc.prefix, got, ok, tc.want, tc.ok)
 		}
 	}
 }
