@@ -124,14 +124,15 @@ SHA-256 move together.
 
 The image goes once an nf-ga4gh release has nextflow-io/nf-ga4gh#42 and
 the behaviour of all three patches: 0001 (optional outputs), 0002 (outputs
-in subdirectories) and 0003 (outputs without a type, nextflow-io/nf-ga4gh#11
-point 1). A release with only some of them is not enough: without 0002,
-tasks such as wf-alignment's `fastcat` fail again; without 0003, every task
-with an untyped directory output does.
+in subdirectories) and 0003 (outputs without a type). A release with only
+some of them is not enough: without 0002, tasks such as wf-alignment's
+`fastcat` fail again; without 0003, every task with an untyped directory
+output does.
 [elixir-cloud-aai/generic-issues#263](https://github.com/elixir-cloud-aai/generic-issues/issues/263)
 tracks the release with nf-ga4gh#42, and the removal note of
 [elixir-cloud-aai/generic-issues#265](https://github.com/elixir-cloud-aai/generic-issues/issues/265)
-names patch 0001 only; patches 0001 and 0002 have no upstream issue yet,
-so check all three changes in the release notes. Then the regular runner images move to
-that release and deployments drop this image from `nextflowRunnerImages`.
+names patch 0001 only. Patch 0003's upstream issue is nextflow-io/nf-ga4gh#11
+(point 1); patches 0001 and 0002 have none yet, so check all three changes
+in the release notes. Then the regular runner images move to that release
+and deployments drop this image from `nextflowRunnerImages`.
 Then delete this folder and its entry in `.github/workflows/ghcr.yaml`.

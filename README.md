@@ -103,9 +103,9 @@ The platform plugins are pinned per Nextflow version (`nf-ga4gh@1.4.0`
 and `nf-amazon@2.9.0` for 25.10.x). A runner image can pin other versions
 with the environment variable `CONQUEST_NEXTFLOW_PLUGIN_PINS`:
 whitespace-separated `<id>@<version>` entries, each replacing the version
-of one platform plugin (for example `nf-ga4gh@1.6.1-eoc.3`). The runner reads it
-from its own image, and Conquest never sets it, so it applies only where a
-deployment picks such an image for a Nextflow version
+of one platform plugin (for example `nf-ga4gh@1.6.1-eoc.3`). The runner
+reads it from its own image, and Conquest never sets it, so it applies only
+where a deployment picks such an image for a Nextflow version
 (`conquest.nextflowRunnerImages`); the image must carry those plugin
 builds. A pin of another plugin, without a version, or of the same plugin
 twice fails the run. The runner logs the plugins it asks for

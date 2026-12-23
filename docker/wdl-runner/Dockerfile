@@ -30,7 +30,9 @@ RUN apt-get update \
 # and docutils, so that the image doesn't carry docutils CVE-2026-144963
 # (the Sphinx releases for Python 3.12 cap docutils below the fixed
 # 0.23.1). Sphinx's own small dependencies stay. The import check fails the
-# build if the runner needed what was removed.
+# build if the runner needed what was removed. Revisit when py-tes drops
+# the theme from its runtime dependencies, or a Sphinx release for Python
+# 3.12 allows docutils >= 0.23.1: then remove the uninstall step.
 COPY python/miniwdl_conquest_tes /opt/miniwdl_conquest_tes
 RUN pip install --no-cache-dir \
     miniwdl==1.12.1 \
