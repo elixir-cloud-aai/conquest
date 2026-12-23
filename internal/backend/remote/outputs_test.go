@@ -235,7 +235,11 @@ func TestRewriteOutputsExactWildcardWithBraces(t *testing.T) {
 	if len(grants) != 0 {
 		t.Errorf("grants = %v, want none", grants)
 	}
-	if outs := task["outputs"].([]any); len(outs) != 2 {
-		t.Errorf("outputs = %v, want two alternatives", outs)
+	var paths []string
+	for _, o := range task["outputs"].([]any) {
+		paths = append(paths, o.(map[string]any)["path"].(string))
+	}
+	if want := []string{"/work/x.tx[*t]", "/work/y.tx[*t]"}; !slices.Equal(paths, want) {
+		t.Errorf("paths = %q, want %q", paths, want)
 	}
 }
