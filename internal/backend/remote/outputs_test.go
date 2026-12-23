@@ -181,3 +181,61 @@ func TestRewriteOutputsGrantEdgeCases(t *testing.T) {
 		t.Errorf("control files grant at the bucket root = %+v", g)
 	}
 }
+
+// An exact wildcard (nf-ga4gh's rendering of an output without a type, e.g.
+// `inde[*x]` on the work dir) gets a grant for its name, as a file or a
+// directory, never for the whole work dir; genuine wildcards keep the
+// grant for the keys below their URL.
+func TestRewriteOutputsExactWildcardGrants(t *testing.T) {
+	task := map[string]any{"outputs": []any{
+		map[string]any{"url": "s3://b/run/work/ab", "path": "/work/inde[*x]", "path_prefix": "/work"},
+		map[string]any{"url": "s3://b/run/work/ab/", "path": "/work/salmon_2.11.[*0]", "path_prefix": "/work", "type": "DIRECTORY"},
+		map[string]any{"url": "s3://b/run/work/ab", "path": "/work/ou[t]/su[*b]", "path_prefix": "/work"},
+		map[string]any{"url": "s3://b/run/work/ab", "path": "/work/*.txt", "path_prefix": "/work"},
+		map[string]any{"url": "s3://b/run/work/ab", "path": "/work/stats/--*", "path_prefix": "/work"},
+		map[string]any{"url": "s3://b/run/work/ab", "path": "/work/inde[*x]"},                                // no path_prefix
+		map[string]any{"url": "s3://b", "path": "/work/inde[*x]", "path_prefix": "/work"},                    // no key
+		map[string]any{"url": "https://x.org/run/work/ab", "path": "/work/inde[*x]", "path_prefix": "/work"}, // not s3
+		map[string]any{"url": "s3://b/run/work/ab//", "path": "/work/inde[*x]", "path_prefix": "/work"},      // key ending in //
+	}}
+
+	grants := rewriteOutputs(task, &EndpointConfig{TESVersion: TES11, OptionalFileOutputs: true})
+
+	want := map[int]Grant{
+		0: {Write: true, Scope: ScopeTree, Key: "run/work/ab/index"},
+		1: {Write: true, Scope: ScopeTree, Key: "run/work/ab/salmon_2.11.0"},
+		2: {Write: true, Scope: ScopeTree, Key: "run/work/ab/out/sub"},
+	}
+	if !reflect.DeepEqual(grants, want) {
+		t.Errorf("grants = %v, want %v", grants, want)
+	}
+	for i, o := range task["outputs"].([]any) {
+		if got := o.(map[string]any)["path"]; i < 3 && got != []string{"/work/inde[*x]", "/work/salmon_2.11.[*0]", "/work/ou[t]/su[*b]"}[i] {
+			t.Errorf("output %d path changed to %v", i, got)
+		}
+	}
+	// the outputs without a grant above get the one for their URL's prefix
+	for i := 3; i < 9; i++ {
+		obj := task["outputs"].([]any)[i].(map[string]any)
+		if g := entryGrant(obj, true); g.Scope != ScopePrefix {
+			t.Errorf("output %d (%v): entry grant %+v, want the prefix", i, obj, g)
+		}
+	}
+}
+
+// Brace groups are expanded as before, ignoring brackets; the
+// alternatives keep the grant for the keys below their URL.
+func TestRewriteOutputsExactWildcardWithBraces(t *testing.T) {
+	task := map[string]any{"outputs": []any{
+		map[string]any{"url": "s3://b/run/work/ab", "path": "/work/{x,y}.tx[*t]", "path_prefix": "/work"},
+	}}
+
+	grants := rewriteOutputs(task, &EndpointConfig{TESVersion: TES11})
+
+	if len(grants) != 0 {
+		t.Errorf("grants = %v, want none", grants)
+	}
+	if outs := task["outputs"].([]any); len(outs) != 2 {
+		t.Errorf("outputs = %v, want two alternatives", outs)
+	}
+}

@@ -570,6 +570,7 @@ var gatewayScopes = map[remote.Scope]storagegw.Scope{
 	remote.ScopeObject:     storagegw.Object,
 	remote.ScopePrefix:     storagegw.Prefix,
 	remote.ScopeNamePrefix: storagegw.NamePrefix,
+	remote.ScopeTree:       storagegw.Tree,
 }
 
 // gatewayScope maps a remote scope; one without a mapping is a programming

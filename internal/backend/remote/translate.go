@@ -37,6 +37,10 @@ const (
 	// ScopeNamePrefix is the keys in one directory whose names start with
 	// a prefix (Key "<directory>/<name prefix>").
 	ScopeNamePrefix
+	// ScopeTree is one object and the keys below it as a directory (Key
+	// "<key>": "<key>" and "<key>/..."), for exact wildcard outputs, which
+	// may be a file or a directory (internal/outputglob).
+	ScopeTree
 )
 
 // Grant is what an entry's capability allows: PUT (Write) or GET and HEAD,
