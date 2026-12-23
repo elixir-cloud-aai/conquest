@@ -52,7 +52,9 @@ the task when such an output is missing (Nextflow's own output check still
 does); an empty directory isn't uploaded (object stores have no empty
 directories), so Nextflow reports it missing, as before; a name whose last
 path component has no ASCII letter, digit or underscore (such as `--`) gets
-a trailing `*` instead and can match more names; a name with a literal
+a trailing `*` instead and can match more names; a task whose outputs
+were all plain names now gets a write grant for any key below its own
+work dir, not only its named objects; a name with a literal
 brace group that Nextflow doesn't glob (`path '{x,y}.txt', glob: false`)
 is now split into alternatives by Conquest's brace expansion of wildcard
 outputs and fails as missing; and Poiesis' operator option
