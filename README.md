@@ -119,8 +119,8 @@ empty volume.
 store: the runner configures one S3 client for all buckets
 (`aws.client.endpoint` with path-style access, `internal/adapter/nextflow.go`,
 and the runner pod's storage credentials: the run's own bucket credentials
-with `storageIsolation.runBuckets`, otherwise the shared storage Secret,
-which reaches every bucket and key it grants), and Nextflow (25.10) has no
+with `storageIsolation.runBuckets: obc`, otherwise the shared storage
+Secret, which reaches every bucket and key it grants), and Nextflow (25.10) has no
 endpoint or credentials per bucket. A parameter, profile or config value
 that names a bucket of another S3 service, such as public reference data
 on AWS (`s3://ngi-igenomes/...`), therefore fails (for example with
