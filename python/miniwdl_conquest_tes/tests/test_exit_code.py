@@ -118,6 +118,7 @@ def test_unreadable_task_reports_generic_failure():
 
 
 def test_resolve_exit_code_uses_the_tasks_own_executor():
-    client = FakeClient(task_with([0, 1]))
+    # 7, not the fallback 1, so the test shows the code is passed on
+    client = FakeClient(task_with([0, 7]))
 
-    assert backend(client)._resolve_exit_code(LOG, "t1", "EXECUTOR_ERROR") == 1
+    assert backend(client)._resolve_exit_code(LOG, "t1", "EXECUTOR_ERROR") == 7
