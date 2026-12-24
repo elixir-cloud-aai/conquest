@@ -148,7 +148,7 @@ jobs:
             scan_fail: "false"
             nxf_plugins: "nf-amazon@2.9.0"
             plugin_check: "true"
-            plugin_expect: "nf-ga4gh@1.6.1-eoc.2"
+            plugin_expect: "nf-ga4gh@1.6.1-eoc.3"
     steps:
       - &checkout
         name: Check out repository

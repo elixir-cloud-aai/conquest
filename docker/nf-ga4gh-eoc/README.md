@@ -31,11 +31,42 @@ the TES server no longer fails the task when such a file is missing
 files whose names start the same. The fix is verified on Funnel only; TESK
 and Poiesis come with the first runs through a deployment.
 
+And they fail at tasks with a directory output that has no
+`type: 'dir'`, which is normal Nextflow style (`path 'index'`, nf-core's
+`untar` and Bismark index modules): Nextflow can't tell before the task
+runs whether such an output is a file or a directory, and nf-ga4gh
+declares it as `FILE` with the URL of one object
+([nextflow-io/nf-ga4gh#11](https://github.com/nextflow-io/nf-ga4gh/issues/11),
+point 1). TESK's filer then fails on the directory, and Poiesis uploads
+its files one by one below the output URL, which Conquest's storage
+gateway refuses with `403`, because a `FILE` output's capability covers
+exactly one object. The fix,
+[`patches/0003-untyped-outputs-as-exact-wildcards.patch`](patches/0003-untyped-outputs-as-exact-wildcards.patch),
+declares an output without `type: 'file'` or `type: 'dir'` as a wildcard
+that matches only its name (`index` becomes `inde[*x]`, with the work dir
+as URL and `path_prefix`): TES servers upload each match of a wildcard as
+a file or a directory, whichever it is, and the gateway gives a wildcard
+output a grant for the keys below the task's work dir. Outputs typed `file`
+or `dir` keep their plain path. Trade-offs: the TES server no longer fails
+the task when such an output is missing (Nextflow's own output check still
+does); an empty directory isn't uploaded (object stores have no empty
+directories), so Nextflow reports it missing, as before; a name whose last
+path component has no ASCII letter, digit or underscore (such as `--`) gets
+a trailing `*` instead and can match more names; a task whose outputs
+were all plain names now gets a write grant for any key below its own
+work dir, not only its named objects; a name with a literal
+brace group that Nextflow doesn't glob (`path '{x,y}.txt', glob: false`)
+is now split into alternatives by Conquest's brace expansion of wildcard
+outputs and fails as missing; and Poiesis' operator option
+`taskpods.outputGlobFallback` must stay off (its default), or a missing
+untyped output uploads the whole work dir. Verified on Funnel; TESK and
+Poiesis come with the next runs through a deployment.
+
 The build also has
 [nextflow-io/nf-ga4gh#42](https://github.com/nextflow-io/nf-ga4gh/pull/42)
 (output globs), which nf-ga4gh 1.6.1 has released since. It was made for
 [elixir-cloud-aai/generic-issues#265](https://github.com/elixir-cloud-aai/generic-issues/issues/265);
-patch 0002 comes from the workflow tests of
+patches 0002 and 0003 come from the workflow tests of
 [elixir-cloud-aai/generic-issues#264](https://github.com/elixir-cloud-aai/generic-issues/issues/264).
 
 ## What is in it
@@ -54,7 +85,7 @@ patch 0002 comes from the workflow tests of
   sources must have the pinned git tree, the plugin's tests must pass and
   the plugin zip must have the pinned SHA-256 (reproducible with Ubuntu's
   OpenJDK 21 package pinned in the Dockerfile). The version is a prerelease
-  (`1.6.1-eoc.2`), which no plugin registry has, so Nextflow can't fetch
+  (`1.6.1-eoc.3`), which no plugin registry has, so Nextflow can't fetch
   another build under that name.
 - [`check-plugins.sh`](check-plugins.sh): checks in the image that Nextflow
   starts exactly the installed plugins and fetches none. The `ghcr` workflow
@@ -99,13 +130,16 @@ SHA-256 move together.
 ## Removal
 
 The image goes once an nf-ga4gh release has nextflow-io/nf-ga4gh#42 and
-the behaviour of both patches: 0001 (optional outputs) and 0002 (outputs
-in subdirectories). A release with only nf-ga4gh#42 and 0001's change is not
-enough: without 0002, tasks such as wf-alignment's `fastcat` fail again.
+the behaviour of all three patches: 0001 (optional outputs), 0002 (outputs
+in subdirectories) and 0003 (outputs without a type). A release with only
+some of them is not enough: without 0002, tasks such as wf-alignment's
+`fastcat` fail again; without 0003, every task with an untyped directory
+output does.
 [elixir-cloud-aai/generic-issues#263](https://github.com/elixir-cloud-aai/generic-issues/issues/263)
 tracks the release with nf-ga4gh#42, and the removal note of
 [elixir-cloud-aai/generic-issues#265](https://github.com/elixir-cloud-aai/generic-issues/issues/265)
-names patch 0001 only; neither patch has an upstream issue yet, so check
-both changes in the release notes. Then the regular runner images move to
-that release and deployments drop this image from `nextflowRunnerImages`.
+names patch 0001 only. Patch 0003's upstream issue is nextflow-io/nf-ga4gh#11
+(point 1); patches 0001 and 0002 have none yet, so check all three changes
+in the release notes. Then the regular runner images move to that release
+and deployments drop this image from `nextflowRunnerImages`.
 Then delete this folder and its entry in `.github/workflows/ghcr.yaml`.

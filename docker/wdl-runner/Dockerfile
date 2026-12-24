@@ -24,11 +24,21 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends bash ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/*
 
-# Install miniwdl and the Conquest TES backend plugin.
+# Install miniwdl and the Conquest TES backend plugin. py-tes declares its
+# documentation theme (sphinx_rtd_theme, with Sphinx and docutils) as a
+# runtime dependency, which nothing here imports: remove the theme, Sphinx
+# and docutils, so that the image doesn't carry docutils CVE-2026-144963
+# (the Sphinx releases for Python 3.12 cap docutils below the fixed
+# 0.23.1). Sphinx's own small dependencies stay. The import check fails the
+# build if the runner needed what was removed. Revisit when py-tes drops
+# the theme from its runtime dependencies, or a Sphinx release for Python
+# 3.12 allows docutils >= 0.23.1: then remove the uninstall step.
 COPY python/miniwdl_conquest_tes /opt/miniwdl_conquest_tes
 RUN pip install --no-cache-dir \
     miniwdl==1.12.1 \
-    /opt/miniwdl_conquest_tes
+    /opt/miniwdl_conquest_tes \
+    && pip uninstall -y sphinx-rtd-theme sphinxcontrib-jquery sphinx docutils \
+    && python -c "import WDL, tes, miniwdl_conquest_tes"
 
 # --chmod avoids a second 32MB layer duplicating the binary just to set a bit.
 COPY --from=go-builder --chmod=755 /conquest /usr/local/bin/conquest

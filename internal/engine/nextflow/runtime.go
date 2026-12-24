@@ -113,7 +113,7 @@ func ResolveRuntime(requested string) (Runtime, error) {
 // other versions of the platform plugins than the runtime's defaults:
 // whitespace-separated "<id>@<version>" entries, each replacing the version
 // of a platform plugin of the resolved runtime, e.g.
-// "nf-ga4gh@1.6.1-eoc.2". The runner reads it from its own environment, so
+// "nf-ga4gh@1.6.1-eoc.3". The runner reads it from its own environment, so
 // only an image that sets it (and carries those plugin builds, see
 // docker/nf-ga4gh-eoc) changes what Nextflow loads; Conquest never sets it.
 const EnvPluginPins = "CONQUEST_NEXTFLOW_PLUGIN_PINS"

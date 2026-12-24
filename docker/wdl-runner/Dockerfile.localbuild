@@ -21,11 +21,15 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends bash ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/*
 
-# Install miniwdl and the Conquest TES backend plugin.
+# Install miniwdl and the Conquest TES backend plugin, then remove py-tes'
+# documentation theme with Sphinx and docutils (docutils CVE-2026-144963),
+# as in Dockerfile, which explains why.
 COPY python/miniwdl_conquest_tes /opt/miniwdl_conquest_tes
 RUN pip install --no-cache-dir \
     miniwdl==1.12.1 \
-    /opt/miniwdl_conquest_tes
+    /opt/miniwdl_conquest_tes \
+    && pip uninstall -y sphinx-rtd-theme sphinxcontrib-jquery sphinx docutils \
+    && python -c "import WDL, tes, miniwdl_conquest_tes"
 
 COPY --from=go-builder /conquest /usr/local/bin/conquest
 RUN chmod 755 /usr/local/bin/conquest
