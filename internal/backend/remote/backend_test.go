@@ -500,7 +500,7 @@ func (f fakeStorage) EntryURL(taskID, bucket, key string, grant Grant) string {
 	if grant.Write {
 		name = "w"
 	}
-	name += map[Scope]string{ScopeObject: "", ScopePrefix: "p", ScopeNamePrefix: "n"}[grant.Scope]
+	name += map[Scope]string{ScopeObject: "", ScopePrefix: "p", ScopeNamePrefix: "n", ScopeTree: "o"}[grant.Scope]
 	if grant.Key != "" {
 		name += ":" + grant.Key
 	}
@@ -601,6 +601,43 @@ func TestGatewayStyleOptionalFileOutputs(t *testing.T) {
 	out := fake.created[0]["outputs"].([]any)[0].(map[string]any)
 	if out["url"] != "https://gw.example.org/storage/v1/t/t1/conquest/run/out/?cap=w:run/out/report.txt" {
 		t.Errorf("output = %v", out)
+	}
+}
+
+// An exact wildcard on the work dir (an nf-ga4gh output without a type)
+// gets a write capability for its name, as a file or a directory, not for
+// the work dir; a genuine wildcard keeps the one for the work dir.
+func TestGatewayStyleExactWildcard(t *testing.T) {
+	fake := &fakeTES{}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	cfg := EndpointConfig{Name: "gw", URL: srv.URL + "/ga4gh/tes/v1", S3URLStyle: S3StyleGateway}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	b := New(cfg, "c", fakeStorage{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	task := newTask()
+	task.TaskRequestPayload = json.RawMessage(`{
+		"executors": [{"image": "busybox", "command": ["true"]}],
+		"outputs": [
+			{"url": "s3://conquest/run/work", "path": "/work/inde[*x]", "path_prefix": "/work"},
+			{"url": "s3://conquest/run/work", "path": "/work/*.txt", "path_prefix": "/work"}
+		]
+	}`)
+
+	if err := b.Submit(context.Background(), task); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	var urls []string
+	for _, out := range fake.created[0]["outputs"].([]any) {
+		urls = append(urls, out.(map[string]any)["url"].(string))
+	}
+	want := []string{
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/work?cap=wo:run/work/index",
+		"https://gw.example.org/storage/v1/t/t1/conquest/run/work?cap=wp",
+	}
+	if strings.Join(urls, ",") != strings.Join(want, ",") {
+		t.Errorf("output urls = %v, want %v", urls, want)
 	}
 }
 

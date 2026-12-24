@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"path"
 	"strings"
+
+	"github.com/anuragxxd/conquest/internal/outputglob"
 )
 
 // Wildcard outputs (TES 1.1) leave the glob syntax to each implementation.
@@ -17,7 +19,9 @@ import (
 // wildcards (see EndpointConfig.OptionalFileOutputs). It returns, by index
 // in the new outputs, the grants of outputs whose URL names more than they
 // may write: a FILE output sent as a wildcard on its directory may write
-// only its object, the control files only ".command.*" in their directory.
+// only its object, an exact wildcard (internal/outputglob) only its name as
+// a file or a directory, the control files only ".command.*" in their
+// directory.
 func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 	items, ok := task["outputs"].([]any)
 	if !ok {
@@ -39,6 +43,10 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 			continue
 		}
 		p, _ := obj["path"].(string)
+		var exact *Grant
+		if isWildcard(obj) {
+			exact = exactWildcardGrant(obj)
+		}
 		switch {
 		case i == control:
 			// its path is <dir>/.command.*: nothing to expand
@@ -49,6 +57,9 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 				}
 				grants[len(out)] = g
 			}
+			out = append(out, obj)
+		case exact != nil:
+			grants[len(out)] = *exact
 			out = append(out, obj)
 		case isWildcard(obj) && strings.ContainsRune(p, '{'):
 			for _, alt := range expandBraces(p) {
@@ -76,6 +87,24 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 	}
 	task["outputs"] = out
 	return grants
+}
+
+// exactWildcardGrant returns the grant of an exact wildcard output: the
+// key of its name below its URL's key, as a file or a directory
+// (outputglob.TreeKey). It returns nil for every other output, which keeps
+// the grant for the keys below its URL.
+func exactWildcardGrant(obj map[string]any) *Grant {
+	p, _ := obj["path"].(string)
+	prefix, _ := obj["path_prefix"].(string)
+	urlKey, ok := s3Key(obj["url"])
+	if !ok {
+		return nil
+	}
+	key, ok := outputglob.TreeKey(urlKey, p, prefix)
+	if !ok {
+		return nil
+	}
+	return &Grant{Write: true, Scope: ScopeTree, Key: key}
 }
 
 // s3Key returns the key of an s3://<bucket>/<key> URL.

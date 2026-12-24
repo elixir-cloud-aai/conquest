@@ -276,6 +276,7 @@ func TestGatewayScopes(t *testing.T) {
 		remote.ScopeObject:     storagegw.Object,
 		remote.ScopePrefix:     storagegw.Prefix,
 		remote.ScopeNamePrefix: storagegw.NamePrefix,
+		remote.ScopeTree:       storagegw.Tree,
 	}
 	for s, g := range want {
 		if got := gatewayScope(s); got != g {

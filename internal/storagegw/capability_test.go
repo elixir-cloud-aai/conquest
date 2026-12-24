@@ -338,3 +338,63 @@ func TestEntryURLUnknownScope(t *testing.T) {
 	}()
 	gw.EntryURL("t1", "conquest", "run/x", Grant{Scope: Scope(99)})
 }
+
+// An exact wildcard output (nf-ga4gh's `inde[*x]` on the work dir's URL)
+// gets a Tree capability: its name as a file, or the keys below it as a
+// directory; nothing else in the work dir.
+func TestEntryCapabilityTree(t *testing.T) {
+	task := activeTask()
+	task.TaskRequestPayload = []byte(`{"outputs": [
+		{"url": "s3://conquest/run/work/ab", "path": "/work/inde[*x]", "path_prefix": "/work"}
+	]}`)
+	gw, _, h := newGateway(t, task)
+	dirURL := gw.EntryURL("t1", "conquest", "run/work/ab", Grant{Write: true, Scope: Tree, Key: "run/work/ab/index"})
+
+	if !strings.HasPrefix(dirURL, "http://conquest.example.org:30794/storage/v1/t/t1/conquest/run/work/ab?cap=") {
+		t.Fatalf("URL = %s", dirURL)
+	}
+	for rel, want := range map[string]int{
+		"index":          http.StatusTemporaryRedirect, // a file
+		"index/a":        http.StatusTemporaryRedirect, // a directory
+		"index/sub/file": http.StatusTemporaryRedirect,
+		"index2":         http.StatusForbidden,
+		"index.bak":      http.StatusForbidden,
+		"inde":           http.StatusForbidden,
+		"inde*":          http.StatusForbidden, // the class matches a literal * too
+		"report.html":    http.StatusForbidden,
+		".exitcode":      http.StatusForbidden,
+		"other/index":    http.StatusForbidden,
+	} {
+		if rec := do(t, h, http.MethodPut, objectBelow(dirURL, rel)); rec.Code != want {
+			t.Errorf("PUT %s: status = %d, want %d", rel, rec.Code, want)
+		}
+	}
+	if rec := do(t, h, http.MethodPut, dirURL); rec.Code != http.StatusForbidden {
+		t.Errorf("PUT of the work dir itself: status = %d, want 403", rec.Code)
+	}
+	if rec := do(t, h, http.MethodGet, objectBelow(dirURL, "index")); rec.Code != http.StatusForbidden {
+		t.Errorf("GET: status = %d, want 403", rec.Code)
+	}
+	if rec := do(t, h, http.MethodPut, withKey(t, dirURL, "conquest", "run/work/abc/index")); rec.Code != http.StatusForbidden {
+		t.Errorf("PUT in a sibling work dir: status = %d, want 403", rec.Code)
+	}
+}
+
+// Correctly signed Tree tokens of shapes Conquest never issues are refused
+// as forged ones are.
+func TestUnissuedTreeTokenShapes(t *testing.T) {
+	gw, p, h := newGateway(t, activeTask())
+	base := "http://conquest.example.org:30794" + RoutePrefix + "/t1/conquest/run/work/ab/index?cap="
+	for name, tok := range map[string]string{
+		"tree ending in /": gw.token("t1", grantWriteTree, "conquest/run/work/ab/"),
+		"tree of a bucket": gw.token("t1", grantWriteTree, "conquest"),
+		"empty tree":       gw.token("t1", grantWriteTree, ""),
+	} {
+		if rec := do(t, h, http.MethodPut, base+tok); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", name, rec.Code)
+		}
+	}
+	if len(p.calls) != 0 {
+		t.Errorf("presigned = %v", p.calls)
+	}
+}
