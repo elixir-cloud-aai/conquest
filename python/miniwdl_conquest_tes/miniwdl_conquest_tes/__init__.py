@@ -539,8 +539,8 @@ class ConquestTESContainer(TaskContainer):
     ) -> int:
         """Poll the TES task until it reaches a terminal state.
 
-        Returns the executor exit code (0 for COMPLETE, extracted from the
-        FULL view for EXECUTOR_ERROR).
+        Returns the executor exit code (0 for COMPLETE; for EXECUTOR_ERROR,
+        the last executor's from the FULL view's last task log, never 0).
         """
         with ExitStack() as cleanup:
             poll_stderr = cleanup.enter_context(self.poll_stderr_context(logger))
@@ -600,11 +600,12 @@ class ConquestTESContainer(TaskContainer):
         try:
             task = self.tes_client.get_task(task_id, view="FULL")
             code = last_executor_exit_code(task)
-            if code is not None:
+            # 0 would count as success: the task failed, so fall back to 1.
+            if code:
                 return code
         except Exception:
             pass
-        # Fallback: if exit code is unavailable, report generic failure.
+        # Fallback: if exit code is unavailable or 0, report generic failure.
         return 1
 
     def _cancel_task(self, logger: logging.Logger, task_id: str) -> None:

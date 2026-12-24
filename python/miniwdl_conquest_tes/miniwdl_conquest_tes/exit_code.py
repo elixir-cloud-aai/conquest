@@ -1,9 +1,11 @@
 """The exit code of a TES task's own executor."""
 
-from typing import Any, Optional
+from typing import Optional
+
+import tes
 
 
-def last_executor_exit_code(task: Any) -> Optional[int]:
+def last_executor_exit_code(task: tes.Task) -> Optional[int]:
     """Return the exit code of the last executor that has one, or None.
 
     Only the task's last task log counts: a TES server adds one per attempt,
@@ -12,11 +14,9 @@ def last_executor_exit_code(task: Any) -> Optional[int]:
     task's own (e.g. a setup or a decryption step), and an executor that
     never ran has none.
     """
-    task_logs = getattr(task, "logs", None) or []
-    if not task_logs:
+    if not task.logs:
         return None
-    for executor_log in reversed(getattr(task_logs[-1], "logs", None) or []):
-        code = getattr(executor_log, "exit_code", None)
-        if code is not None:
-            return int(code)
+    for executor_log in reversed(task.logs[-1].logs or []):
+        if executor_log.exit_code is not None:
+            return int(executor_log.exit_code)
     return None
