@@ -1415,7 +1415,11 @@ serve as well.
   task running until it ends (`daemon >/dev/null 2>&1 &` avoids that). A
   very chatty task can exceed the 4 MiB Conquest reads of a `FULL` view
   (see above): its output is then not stored, while `stdout()` and
-  `stderr()` still work.
+  `stderr()` still work. A task that ends in `EXECUTOR_ERROR` fails with
+  the exit code of the last executor that has one, in the task's last
+  task log, so executors a gateway adds before the task's own (e.g. a
+  setup or a decryption step) don't hide it; without any exit code there,
+  the task fails with 1.
 - **No output, no harm:** a stream the endpoint leaves empty is neither
   stored nor named. A store that fails (run storage unavailable, run
   data deleted) leaves the run as it is; the task log says
