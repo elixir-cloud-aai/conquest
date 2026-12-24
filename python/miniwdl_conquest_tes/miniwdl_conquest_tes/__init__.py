@@ -52,6 +52,7 @@ from WDL.runtime.error import Interrupted, Terminated
 from WDL.runtime.task_container import TaskContainer
 
 from . import s3stage
+from .exit_code import last_executor_exit_code
 
 __all__ = ["ConquestTESContainer"]
 
@@ -595,13 +596,12 @@ class ConquestTESContainer(TaskContainer):
         raise Interrupted(f"TES task {state} (id={task_id})")
 
     def _fetch_exit_code(self, task_id: str) -> int:
-        """Retrieve the executor exit code from the FULL view."""
+        """Retrieve the task's own executor exit code from the FULL view."""
         try:
             task = self.tes_client.get_task(task_id, view="FULL")
-            if task.logs and task.logs[0].logs:
-                code = task.logs[0].logs[0].exit_code
-                if code is not None:
-                    return int(code)
+            code = last_executor_exit_code(task)
+            if code is not None:
+                return code
         except Exception:
             pass
         # Fallback: if exit code is unavailable, report generic failure.
