@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/minio/minio-go/v7"
@@ -127,7 +128,7 @@ func TestTaskWithoutCredentials(t *testing.T) {
 		Inputs:  append(append([]tes.Input{}, inputs...), stolen),
 		Outputs: append(append([]tes.Output{}, outputs...), planted),
 	})
-	task := &domain.Task{TaskID: "t1", RunID: "r1", State: domain.StateRunning, TaskRequestPayload: payload}
+	task := &domain.Task{TaskID: "t1", RunID: "r1", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now()}
 
 	gw, err := storagegw.New(storagegw.Config{
 		PublicURL: "http://conquest.invalid",

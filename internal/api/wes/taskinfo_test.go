@@ -25,6 +25,40 @@ func (ti taskInfo) DescribeTask(t *domain.Task) (string, []string, string, strin
 	return "https://gw.example.org/ga4gh/tes/v1/tasks/R", []string{"state: " + string(t.State), "endpoint: gw"}, ti.key, ti.usage
 }
 
+// digestInfo also knows the records' digests.
+type digestInfo struct {
+	taskInfo
+	provenance, usage string
+}
+
+func (d digestInfo) RecordDigests(*domain.Task) (string, string) { return d.provenance, d.usage }
+
+// Task logs give each record's digest next to its URL, where known.
+func TestTaskLogsGiveRecordDigests(t *testing.T) {
+	files := &fakeFiles{}
+	keys := taskInfo{"outputs/provenance/t1/attempt-001.json", "outputs/usage/t1/attempt-001.json"}
+	p, u := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	var task TaskLog
+	getJSON(t, newFilesRouterWith(t, files, digestInfo{keys, p, u}), "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
+	want := "state: |endpoint: gw|provenance: https://files/outputs/provenance/t1/attempt-001.json|provenance sha256: " + p +
+		"|usage: https://files/outputs/usage/t1/attempt-001.json|usage sha256: " + u
+	if got := strings.Join(task.SystemLogs, "|"); got != want {
+		t.Errorf("system logs %q, want %q", got, want)
+	}
+
+	// a digest without its record: no line
+	getJSON(t, newFilesRouterWith(t, files, digestInfo{taskInfo{}, p, u}), "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
+	if got := strings.Join(task.SystemLogs, "|"); got != "state: |endpoint: gw" {
+		t.Errorf("without records: %q", got)
+	}
+
+	// a record without its digest: only its URL
+	getJSON(t, newFilesRouterWith(t, files, digestInfo{keys, "", u}), "/ga4gh/wes/v1/runs/a/tasks/t1", &task)
+	if got := strings.Join(task.SystemLogs, "|"); strings.Contains(got, "provenance sha256") || !strings.Contains(got, "usage sha256: "+u) {
+		t.Errorf("without the provenance digest: %q", got)
+	}
+}
+
 // With task info, task logs point to the remote task and its records;
 // without, they stay as they were.
 func TestTaskLogsDescribeRemoteTasks(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anuragxxd/conquest/internal/domain"
 )
@@ -34,7 +35,7 @@ const runARequest = `{
 // runStorageGateway serves task t1 of run a, whose bucket is run-a.
 func runStorageGateway(t *testing.T, storageErr error) (*Gateway, *presigner, *runStore, http.Handler) {
 	t.Helper()
-	task := &domain.Task{TaskID: "t1", RunID: "a", State: domain.StateRunning, TaskRequestPayload: json.RawMessage(runARequest)}
+	task := &domain.Task{TaskID: "t1", RunID: "a", State: domain.StateRunning, TaskRequestPayload: json.RawMessage(runARequest), CreatedAt: time.Now()}
 	gw, shared, h := newGateway(t, task)
 	store := &runStore{}
 	gw.SetLister(failingLister{}) // enables listings; the run store must list
@@ -92,7 +93,7 @@ func TestRunStorage_ListsWithTheRunsStore(t *testing.T) {
 
 // Without SetLister, listings stay off with run storage too.
 func TestRunStorage_NoListingsWithoutSetLister(t *testing.T) {
-	task := &domain.Task{TaskID: "t1", RunID: "a", State: domain.StateRunning, TaskRequestPayload: json.RawMessage(runARequest)}
+	task := &domain.Task{TaskID: "t1", RunID: "a", State: domain.StateRunning, TaskRequestPayload: json.RawMessage(runARequest), CreatedAt: time.Now()}
 	gw, _, h := newGateway(t, task)
 	store := &runStore{}
 	gw.SetRunStorage(func(context.Context, *domain.Task) (string, RunStore, error) { return "run-a", store, nil })

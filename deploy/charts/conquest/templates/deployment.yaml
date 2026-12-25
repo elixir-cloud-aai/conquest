@@ -384,6 +384,14 @@ spec:
             - name: CONQUEST_STORAGE_GATEWAY_KEY_ID
               value: {{ . | quote }}
             {{- end }}
+            {{- /* a numeric 0 is passed on too, so the server refuses it */}}
+            {{- range $key, $env := dict "presignExpiry" "PRESIGN_EXPIRY" "grace" "GRACE" "maxLifetime" "MAX_LIFETIME" }}
+            {{- $v := index $.Values.storageGateway $key }}
+            {{- if or $v (eq (toString $v) "0") }}
+            - name: CONQUEST_STORAGE_GATEWAY_{{ $env }}
+              value: {{ $v | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.storageGateway.previousSecret }}
             {{- if and (not .existingSecret) (or .until .keyID) }}
             {{- fail "storageGateway.previousSecret.until and .keyID need storageGateway.previousSecret.existingSecret" }}

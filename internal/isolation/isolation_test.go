@@ -119,7 +119,7 @@ func setup(t *testing.T) (*Client, *fakeS3) {
 	s3.objects["conquest/v1/workflow-runs/r2/outputs/secret.txt"] = []byte("secret")
 	s3.objects["conquest/v1/workflow-runs/r2/workflow/bundle/main.nf"] = []byte("secret")
 
-	task := &domain.Task{TaskID: "t1", RunID: "r1", State: domain.StateRunning, TaskRequestPayload: json.RawMessage(taskRequest)}
+	task := &domain.Task{TaskID: "t1", RunID: "r1", State: domain.StateRunning, TaskRequestPayload: json.RawMessage(taskRequest), CreatedAt: time.Now()}
 	gw, err := storagegw.New(storagegw.Config{
 		PublicURL: "https://conquest.example.org",
 		Secret:    []byte(strings.Repeat("s", 32)),

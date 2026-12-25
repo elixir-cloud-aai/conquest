@@ -415,6 +415,8 @@ func run(log *slog.Logger) error {
 	if taskProvenance != nil {
 		wesHandler.SetTaskInfo(taskProvenance)
 	}
+	// task logs name the records' digests only with this
+	var _ wes.RecordDigests = taskProvenance
 	// Task logs: executors' stdout and stderr stored with their runs.
 	var logObjects tasklogs.Objects
 	if runAccess != nil {
@@ -666,6 +668,9 @@ func newStorageGateway(cfg *config.Config, layout storage.Layout, tasks storageg
 		PreviousUntil:  cfg.StorageGatewayPreviousUntil,
 		LegacyURLs:     cfg.StorageGatewayLegacyURLs,
 		Buckets:        []string{cfg.S3Bucket},
+		PresignExpiry:  cfg.StorageGatewayPresignExpiry,
+		Grace:          cfg.StorageGatewayGrace,
+		MaxLifetime:    cfg.StorageGatewayMaxLifetime,
 	}, tasks, presigner, log)
 	if err != nil {
 		return nil, nil, err
