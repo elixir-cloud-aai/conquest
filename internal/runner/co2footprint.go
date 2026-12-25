@@ -10,18 +10,18 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"syscall"
 	"time"
 
 	nfengine "github.com/anuragxxd/conquest/internal/engine/nextflow"
+	"golang.org/x/sys/unix"
 )
 
 // maxCO2FootprintFile is the largest nf-co2footprint file the runner
 // uploads (16 MiB); larger ones are skipped.
 const maxCO2FootprintFile = 16 << 20
 
-// The runner runs on Linux only (runner pods): the upload relies on
-// openat and O_NOFOLLOW/O_DIRECTORY.
+// The upload relies on openat and O_NOFOLLOW/O_DIRECTORY
+// (golang.org/x/sys/unix): Unix only, which runner pods are.
 
 // withCO2Upload returns run, followed by upload whatever run's outcome
 // when the run has an nf-co2footprint preset: the plugin's files are
@@ -54,7 +54,8 @@ func outputsKeyPrefix(outputsURI, bucket string) (string, error) {
 // after the final run log upload, also after the runner was cancelled.
 // With that upload (finalUploadTimeout) and stopGrace it leaves a few
 // seconds of Kubernetes' default termination grace period of 30s for
-// creating the client and exiting.
+// creating the client and exiting. The README (Run files) names the
+// resulting 5 s.
 const co2UploadTimeout = 30*time.Second - stopGrace - finalUploadTimeout - 5*time.Second
 
 // uploadCO2Footprint uploads the plugin's files to the run's outputs
@@ -84,16 +85,16 @@ func uploadCO2Footprint(ctx context.Context, cfg Config, dir string, log *slog.L
 // on a FIFO, and checked on the open descriptor. Anything else, and
 // failed uploads, are logged and skipped.
 func uploadCO2FootprintFiles(ctx context.Context, client putter, bucket, keyPrefix, dir string, log *slog.Logger) {
-	dirfd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	dirfd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		if errors.Is(err, syscall.ENOENT) {
+		if errors.Is(err, unix.ENOENT) {
 			log.Info("no nf-co2footprint files", "dir", dir)
 		} else {
 			log.Warn("nf-co2footprint files skipped", "dir", dir, "err", describeOpenErr(err))
 		}
 		return
 	}
-	defer syscall.Close(dirfd)
+	defer unix.Close(dirfd)
 	for _, f := range nfengine.CO2FootprintFiles {
 		if ctx.Err() != nil {
 			log.Error("nf-co2footprint files not uploaded", "from", f.Name, "err", ctx.Err())
@@ -119,9 +120,9 @@ func uploadCO2FootprintFiles(ctx context.Context, client putter, bucket, keyPref
 
 func describeOpenErr(err error) error {
 	switch {
-	case errors.Is(err, syscall.ELOOP):
+	case errors.Is(err, unix.ELOOP):
 		return errors.New("a symlink")
-	case errors.Is(err, syscall.ENOTDIR):
+	case errors.Is(err, unix.ENOTDIR):
 		// also a symlink opened with O_DIRECTORY|O_NOFOLLOW
 		return errors.New("not a directory (or a symlink)")
 	}
@@ -131,9 +132,9 @@ func describeOpenErr(err error) error {
 // readCO2FootprintFile reads name in dirfd: a regular file of at most
 // maxCO2FootprintFile.
 func readCO2FootprintFile(dirfd int, name string) ([]byte, error) {
-	fd, err := syscall.Openat(dirfd, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		if errors.Is(err, syscall.ENOENT) {
+		if errors.Is(err, unix.ENOENT) {
 			return nil, fs.ErrNotExist
 		}
 		return nil, describeOpenErr(err)

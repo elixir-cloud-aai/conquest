@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-// objects records what was uploaded, by bucket/key.
+// co2Objects records what was uploaded, by bucket/key.
 type co2Objects map[string]string
 
 func (o co2Objects) Put(_ context.Context, bucket, key string, r io.Reader, size int64) error {
