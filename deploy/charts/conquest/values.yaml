@@ -363,7 +363,7 @@ taskUsage:
 # where its image carries that version in NXF_PLUGINS_DIR outside
 # /.nextflow. Nextflow's allow list names plugins, not versions: a
 # workflow that declares another version gets it from the plugin registry,
-# unchecked (README, Nextflow plugins).
+# unchecked (README, Supported Engines).
 nextflow:
   # nf-co2footprint (estimates of the tasks' energy use and emissions):
   # 1.2.1 for Nextflow 25.10.4, carried by the runner image of
