@@ -1243,7 +1243,8 @@ their task decide how long they work, and requests outside that get `410`:
 - A presigned S3 URL that a redirect hands out stays valid for
   `CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY` (chart
   `storageGateway.presignExpiry`, default `15m`, from `1s` to `1h`), for GET
-  and PUT alike, but never past the task's maximum lifetime, whatever
+  and PUT alike, but never past the task's maximum lifetime (with less
+  than a second of it left, the request gets `410`), whatever
   happens to the task meanwhile: access can outlive a cancel by this
   long. S3 checks the expiry when a request starts, not when an upload
   ends, and remote filers follow the redirect at
@@ -1254,10 +1255,12 @@ their task decide how long they work, and requests outside that get `410`:
 
 All three settings are Go durations (for example `30m`, `336h`) above
 0 (`0` is refused; for almost no grace period, use `1s`).
-Capabilities are per task, not per attempt: today Conquest sends a remote
-task to one endpoint once. A feature that sends a task to another endpoint
-(a failover, a forward-phase plugin) must first make the earlier attempt's
-capabilities stop working.
+Capabilities are per task, not per attempt. When an endpoint refuses a
+task, routing tries the next candidate; the refusing endpoint has already
+received the task's capability URLs, and they keep working for it as long
+as the task's capabilities do. Route only to endpoints you trust with the
+task's data. Moving an accepted task to another endpoint would need
+capabilities bound to the attempt first.
 
 *Access logs.* Ingress controllers and reverse proxies record the query
 string in their access logs by default (for example ingress-nginx's
