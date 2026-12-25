@@ -93,8 +93,11 @@ patches 0002 and 0003 come from the workflow tests of
 - [`check-plugins.sh`](check-plugins.sh): checks in the image that Nextflow
   starts exactly the installed plugins and fetches none. The `ghcr` workflow
   runs it on every pull request, offline and as in a runner pod (empty
-  `/.nextflow` and `/tmp`), and requires the build named in the matrix
-  entry's `plugin_expect` to start.
+  `/.nextflow` and `/tmp`), and requires every plugin of the matrix
+  entry's `plugin_expect` to start. Optional plugins, which the image
+  carries outside its `NXF_PLUGINS_ALLOWED`, are named in `plugin_optional`
+  (`CHECK_OPTIONAL_PLUGINS`): the check allows them, as the runner does
+  where a deployment allows them.
 
 ## Using it
 
