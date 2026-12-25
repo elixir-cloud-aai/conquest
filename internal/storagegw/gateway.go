@@ -60,11 +60,13 @@
 //     and the store; the default leaves room for skew and slow clients, and
 //     operators who keep clocks in sync can lower it.
 //
-// Capabilities are per task, not per attempt: today Conquest sends a remote
-// task to one endpoint once. A feature that sends a task to another endpoint
-// (a failover, a forward-phase plugin) MUST make the capabilities of the
-// earlier attempt stop working, e.g. by binding them to the attempt, so that
-// the first endpoint can't read or write what the second one handles.
+// Capabilities are per task, not per attempt. Routing tries the next
+// candidate when an endpoint refuses a task (internal/backend/routing), and
+// the refusing endpoint has already received the task's capability URLs:
+// they keep working for it until the task's capabilities end. Binding
+// capabilities to the attempt, so that only the endpoint holding the task
+// can use them, is still to do; any feature that moves an accepted task to
+// another endpoint (a failover, a forward-phase plugin) MUST do it first.
 //
 // URLs of the earlier format, with an HMAC of the task ID in the path
 // (<public URL>/storage/v1/t/<task ID>/<HMAC>/<bucket>/<key>, task-wide),
@@ -586,7 +588,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "object not in the task's inputs or outputs", http.StatusForbidden)
 		return
 	}
-	target, err := presign.Presign(r.Context(), r.Method, bucket, key, g.presignExpiry(task))
+	expiry, ok := g.presignExpiry(task)
+	if !ok {
+		http.Error(w, "task has ended", http.StatusGone)
+		return
+	}
+	target, err := presign.Presign(r.Context(), r.Method, bucket, key, expiry)
 	if err != nil {
 		g.log.Error("storage gateway: presign failed", "task_id", taskID, "err", err)
 		http.Error(w, "presign failed", http.StatusBadGateway)
@@ -682,15 +689,20 @@ func (g *Gateway) list(w http.ResponseWriter, r *http.Request, lister Lister, ta
 	}{keys})
 }
 
-// presignExpiry is the expiry of a presigned URL for task: PresignExpiry,
-// but no longer than what remains of the task's maximum lifetime (at least
-// a second, the unit of S3 expiries), so a presigned URL doesn't outlive it.
-func (g *Gateway) presignExpiry(task *domain.Task) time.Duration {
+// presignExpiry is the expiry of a presigned URL for task, read when it is
+// presigned: PresignExpiry, but no longer than what remains of the task's
+// maximum lifetime, in whole seconds (the unit of S3 expiries), so a
+// presigned URL doesn't outlive it. With less than a second left, ok is
+// false and nothing may be presigned.
+func (g *Gateway) presignExpiry(task *domain.Task) (expiry time.Duration, ok bool) {
 	remaining := task.CreatedAt.Add(g.cfg.MaxLifetime).Sub(g.now())
 	if remaining >= g.cfg.PresignExpiry {
-		return g.cfg.PresignExpiry
+		return g.cfg.PresignExpiry, true
 	}
-	return max(remaining.Truncate(time.Second), MinPresignExpiry)
+	if remaining < MinPresignExpiry {
+		return 0, false
+	}
+	return remaining.Truncate(time.Second), true
 }
 
 // active reports whether a task's capabilities work now: within its

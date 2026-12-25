@@ -209,15 +209,18 @@ func TestNewRefusesNegativeLifetimes(t *testing.T) {
 }
 
 // A redirect near the end of a task's maximum lifetime presigns only for
-// what remains of it (at least a second), so the presigned URL doesn't
-// outlive the cap.
+// what remains of it, in whole seconds, so the presigned URL doesn't
+// outlive the cap; with less than a second left, the request is refused.
 func TestPresignExpiryCappedByMaxLifetime(t *testing.T) {
 	for name, tc := range map[string]struct {
-		remaining, want time.Duration
+		remaining, want time.Duration // want 0: refused
 	}{
 		"far from the end": {time.Hour, 15 * time.Minute},
 		"near the end":     {5 * time.Minute, 5 * time.Minute},
-		"last instant":     {time.Millisecond, time.Second},
+		"partial seconds":  {1500 * time.Millisecond, time.Second},
+		"one second":       {time.Second, time.Second},
+		"under a second":   {999 * time.Millisecond, 0},
+		"last instant":     {time.Millisecond, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := &expiryPresigner{}
@@ -229,12 +232,39 @@ func TestPresignExpiryCappedByMaxLifetime(t *testing.T) {
 				t.Fatal(err)
 			}
 			gw.now = func() time.Time { return lifetimeNow }
-			if rec := do(t, routes(gw), http.MethodPut, taskURL(gw, "t1", "conquest", "run/work/ab/.exitcode")); rec.Code != http.StatusTemporaryRedirect {
+			rec := do(t, routes(gw), http.MethodPut, taskURL(gw, "t1", "conquest", "run/work/ab/.exitcode"))
+			if tc.want == 0 {
+				if rec.Code != http.StatusGone || len(p.expiries) != 0 {
+					t.Errorf("status = %d, presigned %v; want 410 and nothing presigned", rec.Code, p.expiries)
+				}
+				return
+			}
+			if rec.Code != http.StatusTemporaryRedirect {
 				t.Fatalf("status = %d", rec.Code)
 			}
 			if len(p.expiries) != 1 || p.expiries[0] != tc.want {
 				t.Errorf("expiries = %v, want %s", p.expiries, tc.want)
 			}
 		})
+	}
+}
+
+// The remaining lifetime is checked when the redirect is presigned: a
+// request whose run-storage lookup takes it past the cap is refused, not
+// presigned past it.
+func TestPresignAfterSlowLookupRefused(t *testing.T) {
+	task := activeTask()
+	task.CreatedAt = lifetimeNow.Add(-(24*time.Hour - 2*time.Second))
+	gw, shared, _ := newGatewayWith(t, task, Config{Secret: secret, MaxLifetime: 24 * time.Hour})
+	clock := lifetimeNow
+	gw.now = func() time.Time { return clock }
+	store := &runStore{}
+	gw.SetRunStorage(func(context.Context, *domain.Task) (string, RunStore, error) {
+		clock = clock.Add(3 * time.Second) // the lookup outlasts the cap
+		return "conquest", store, nil
+	})
+	rec := do(t, routes(gw), http.MethodPut, taskURL(gw, "t1", "conquest", "run/work/ab/.exitcode"))
+	if rec.Code != http.StatusGone || len(store.calls) != 0 || len(shared.calls) != 0 {
+		t.Errorf("status = %d, presigned %v %v; want 410 and nothing presigned", rec.Code, store.calls, shared.calls)
 	}
 }
