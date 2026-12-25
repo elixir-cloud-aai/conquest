@@ -50,13 +50,34 @@ func outputsKeyPrefix(outputsURI, bucket string) (string, error) {
 	return strings.TrimSuffix(rest, "/") + "/", nil
 }
 
-// co2UploadTimeout bounds the upload of the plugin's files, which runs
-// after the final run log upload, also after the runner was cancelled.
-// With that upload (finalUploadTimeout) and stopGrace it leaves a few
-// seconds of Kubernetes' default termination grace period of 30s for
-// creating the client and exiting. The README (Run files) names the
-// resulting 5 s.
+// co2UploadTimeout bounds the upload of the plugin's files once the
+// runner is stopped (cancelled), also when the stop comes during the
+// upload. With the final run log upload (finalUploadTimeout) and stopGrace
+// it leaves a few seconds of Kubernetes' default termination grace period
+// of 30s for creating the client and exiting. The README (Run files) names
+// the resulting 5 s.
 const co2UploadTimeout = 30*time.Second - stopGrace - finalUploadTimeout - 5*time.Second
+
+// co2UploadTimeoutRunning bounds the upload when the runner wasn't stopped.
+const co2UploadTimeoutRunning = 2 * time.Minute
+
+// co2UploadContext returns the context of the upload: it outlives
+// parent, ends running after it starts, and stopped after parent ends
+// (at once if parent has ended already).
+func co2UploadContext(parent context.Context, running, stopped time.Duration) (context.Context, context.CancelFunc) {
+	if parent.Err() != nil {
+		return context.WithTimeout(context.WithoutCancel(parent), stopped)
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), running)
+	stopTimer := context.AfterFunc(parent, func() {
+		t := time.AfterFunc(stopped, cancel)
+		context.AfterFunc(ctx, func() { t.Stop() })
+	})
+	return ctx, func() {
+		stopTimer()
+		cancel()
+	}
+}
 
 // uploadCO2Footprint uploads the plugin's files to the run's outputs
 // (<outputs>/co2footprint/), with the runner's credentials, as for the run
@@ -72,7 +93,7 @@ func uploadCO2Footprint(ctx context.Context, cfg Config, dir string, log *slog.L
 		log.Error("failed to upload nf-co2footprint files", "err", fmt.Errorf("create S3 client: %w", err))
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), co2UploadTimeout)
+	ctx, cancel := co2UploadContext(ctx, co2UploadTimeoutRunning, co2UploadTimeout)
 	defer cancel()
 	uploadCO2FootprintFiles(ctx, client, cfg.S3Bucket, prefix+"co2footprint/", dir, log)
 }

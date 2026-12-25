@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // co2Objects records what was uploaded, by bucket/key.
@@ -218,5 +219,35 @@ func TestOutputsKeyPrefix(t *testing.T) {
 		if _, err := outputsKeyPrefix(bad, "bucket"); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+// The upload outlives the runner's context: a long bound while the runner
+// runs, a short one once it is stopped, also when that comes during the
+// upload.
+func TestCO2UploadContext(t *testing.T) {
+	stopped, cancelStopped := context.WithCancel(context.Background())
+	cancelStopped()
+	ctx, cancel := co2UploadContext(stopped, time.Hour, time.Minute)
+	if d, _ := ctx.Deadline(); ctx.Err() != nil || time.Until(d) > time.Minute {
+		t.Errorf("stopped runner: err %v, deadline in %v, want about a minute", ctx.Err(), time.Until(d))
+	}
+	cancel()
+
+	parent, stop := context.WithCancel(context.Background())
+	ctx, cancel = co2UploadContext(parent, time.Hour, 50*time.Millisecond)
+	defer cancel()
+	if d, _ := ctx.Deadline(); time.Until(d) < 59*time.Minute {
+		t.Errorf("running: deadline in %v, want about an hour", time.Until(d))
+	}
+	time.Sleep(100 * time.Millisecond)
+	if ctx.Err() != nil {
+		t.Fatal("ended while the runner runs")
+	}
+	stop()
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("still running 5s after the runner was stopped")
 	}
 }
