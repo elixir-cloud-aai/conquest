@@ -110,6 +110,15 @@ conquest:
 
 Runs that ask for another Nextflow version keep the regular images.
 
+The image also carries the optional plugin nf-co2footprint (the version of
+`NF_CO2FOOTPRINT_VERSION`, 1.2.1, checked against
+`NF_CO2FOOTPRINT_ZIP_SHA512` and its manifest), in `/opt/nextflow/plugins`
+next to the others. Runs may load it only where the deployment allows it
+(chart `nextflow.co2footprint.enabled`; the main README, on the
+plugins the runner allows). Its version changes together with Conquest's pin in
+`internal/engine/nextflow/runtime.go` and `plugin_expect` in the `ghcr`
+workflow.
+
 Plugins a workflow declares itself (for example nf-schema) are installed
 into `/opt/nextflow/plugins` at run time. That directory is writable for
 UID 1000 and for group 0: with pods running as another user
