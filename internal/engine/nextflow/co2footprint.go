@@ -49,15 +49,15 @@ var (
 	co2Location   = regexp.MustCompile(`^[A-Z]{2}(-[A-Z0-9]+)*$`)
 )
 
-// ValidCO2PresetName reports whether name may name a preset.
-func ValidCO2PresetName(name string) bool { return co2PresetName.MatchString(name) }
+// validCO2PresetName reports whether name may name a preset.
+func validCO2PresetName(name string) bool { return co2PresetName.MatchString(name) }
 
 // Validate checks a preset; only a valid one reaches a Nextflow config.
 func (p CO2Preset) Validate() error {
 	if !co2Location.MatchString(p.Location) {
 		return fmt.Errorf("location %q is not a zone code (for example FI or US-CAL-CISO)", p.Location)
 	}
-	if p.PUE < 1 || p.PUE > 3 {
+	if !(p.PUE >= 1 && p.PUE <= 3) { // also NaN
 		return fmt.Errorf("pue %v is not from 1.0 to 3.0", p.PUE)
 	}
 	if !slices.Contains(CO2MachineTypes, p.MachineType) {
@@ -79,7 +79,7 @@ func ParseCO2Presets(raw string) (map[string]CO2Preset, error) {
 		return nil, err
 	}
 	for name, p := range presets {
-		if !ValidCO2PresetName(name) {
+		if !validCO2PresetName(name) {
 			return nil, fmt.Errorf("preset name %q: lowercase letters, digits and dashes, at most 63", name)
 		}
 		if err := p.Validate(); err != nil {

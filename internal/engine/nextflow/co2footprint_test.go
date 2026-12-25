@@ -2,6 +2,7 @@ package nextflow
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -20,6 +21,8 @@ func TestCO2PresetValidate(t *testing.T) {
 		"quote in location":   {Location: "FI'", PUE: 1.4, MachineType: "local"},
 		"PUE below 1":         {Location: "FI", PUE: 0.9, MachineType: "local"},
 		"PUE above 3":         {Location: "FI", PUE: 3.1, MachineType: "local"},
+		"PUE NaN":             {Location: "FI", PUE: math.NaN(), MachineType: "local"},
+		"PUE Inf":             {Location: "FI", PUE: math.Inf(1), MachineType: "local"},
 		"no PUE":              {Location: "FI", MachineType: "local"},
 		"unknown machine":     {Location: "FI", PUE: 1.4, MachineType: "cluster"},
 		"no machine":          {Location: "FI", PUE: 1.4},
@@ -41,12 +44,12 @@ func TestCO2PresetValidate(t *testing.T) {
 
 func TestValidCO2PresetName(t *testing.T) {
 	for _, n := range []string{"tesk-fi", "a", "site1", strings.Repeat("a", 63)} {
-		if !ValidCO2PresetName(n) {
+		if !validCO2PresetName(n) {
 			t.Errorf("%q refused", n)
 		}
 	}
 	for _, n := range []string{"", "-fi", "TESK", "tesk_fi", "tesk fi", strings.Repeat("a", 64)} {
-		if ValidCO2PresetName(n) {
+		if validCO2PresetName(n) {
 			t.Errorf("%q accepted", n)
 		}
 	}

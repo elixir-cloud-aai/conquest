@@ -213,3 +213,15 @@ func (a *NextflowRunAdapter) resolveRunnerImage(version string) string {
 	}
 	return ""
 }
+
+// refuseCO2Footprint refuses an nf-co2footprint preset in another
+// engine's parameters (400), rather than running without a footprint.
+func refuseCO2Footprint(raw json.RawMessage, engine string) error {
+	var p struct {
+		CO2Footprint *json.RawMessage `json:"co2footprint"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &p) != nil || p.CO2Footprint == nil {
+		return nil
+	}
+	return &ValidationError{Field: "workflow_engine_parameters", Msg: "co2footprint (an nf-co2footprint preset) is for Nextflow runs only, not " + engine}
+}

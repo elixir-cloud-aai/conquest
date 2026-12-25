@@ -361,14 +361,14 @@ taskUsage:
 # the built-in allow list, each pinned per Nextflow version
 # (internal/engine/nextflow, OptionalPlugins). The runner allows one only
 # where its image carries that version in NXF_PLUGINS_DIR outside
-# /.nextflow (README, Supported Engines).
+# /.nextflow (README, nf-co2footprint presets).
 nextflow:
   # nf-co2footprint (estimates of the tasks' energy use and emissions):
   # 1.2.1 for Nextflow 25.10.4, carried by the runner image of
   # docker/nf-ga4gh-eoc (CONQUEST_NEXTFLOW_CO2FOOTPRINT), for runs with a
-  # preset (below), whose config then declares that version. Off by default. Needs
-  # this repository's server and runner images; the chart's default
-  # upstream images ignore it.
+  # preset (below), whose config then declares that version. Off by
+  # default. Needs this repository's server and runner images; the chart's
+  # default upstream images ignore it.
   co2footprint:
     enabled: false
     # Presets that runs pick by name (workflow_engine_parameters
@@ -381,7 +381,7 @@ nextflow:
     # Example:
     #   presets:
     #     site-a:
-    #       location: FI
+    #       location: "FI"  # quoted: YAML reads some zones, such as NO, as booleans
     #       pue: 1.4
     #       machineType: compute cluster
     presets: {}

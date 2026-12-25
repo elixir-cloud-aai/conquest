@@ -326,8 +326,12 @@ spec:
             {{- range $name, $preset := . }}
             {{- $_ := set $presets $name (set (deepCopy ($preset | default dict)) "pue" (float64 ($preset | default dict).pue)) }}
             {{- end }}
+            {{- $presetsJSON := toJson $presets }}
+            {{- if eq $presetsJSON "" }}
+            {{- fail "nextflow.co2footprint.presets: not representable as JSON (a pue of NaN or Inf?)" }}
+            {{- end }}
             - name: CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS
-              value: {{ toJson $presets | quote }}
+              value: {{ $presetsJSON | quote }}
             {{- end }}
             {{- /* toString: an unquoted 0 (off) is a value too */}}
             {{- $runLogInterval := (.Values.runLog | default dict).interval }}

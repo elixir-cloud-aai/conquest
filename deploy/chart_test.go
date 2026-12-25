@@ -479,6 +479,18 @@ func TestChart_NextflowCO2Presets(t *testing.T) {
 	if v != `{"site-b":{"location":"DE","machineType":"cloud","pue":1}}` {
 		t.Errorf("integer PUE: CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS = %q", v)
 	}
+	// toJson can't write NaN or Inf: the chart fails instead of starting
+	// the server without presets
+	for _, pue := range []string{"NaN", "Inf"} {
+		if _, err := render(t,
+			"nextflow.co2footprint.enabled=true",
+			"nextflow.co2footprint.presets.a.location=FI",
+			"nextflow.co2footprint.presets.a.pue="+pue,
+			"nextflow.co2footprint.presets.a.machineType=cloud",
+		); err == nil || !strings.Contains(err.Error(), "nextflow.co2footprint.presets") {
+			t.Errorf("pue %s: err %v, want the chart to fail", pue, err)
+		}
+	}
 }
 
 // runLog.interval sets CONQUEST_RUN_LOG_INTERVAL; unset by default

@@ -42,6 +42,9 @@ func (a *SnakemakeRunAdapter) PrepareRun(runID string, req SubmissionRequest, la
 		if err := json.Unmarshal(req.WorkflowEngineParameters, &smkParams); err != nil {
 			return nil, &ValidationError{Field: "workflow_engine_parameters", Msg: "invalid JSON: " + err.Error()}
 		}
+		if err := refuseCO2Footprint(req.WorkflowEngineParameters, "Snakemake"); err != nil {
+			return nil, err
+		}
 	}
 
 	runtime, err := smkengine.ResolveRuntime(req.WorkflowEngineVersion)
