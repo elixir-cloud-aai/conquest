@@ -89,9 +89,9 @@ func TestLoad_StorageGatewayLifetimes(t *testing.T) {
 		t.Errorf("parsed = %s, %s, %s", cfg.StorageGatewayPresignExpiry, cfg.StorageGatewayGrace, cfg.StorageGatewayMaxLifetime)
 	}
 
-	t.Setenv("CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", "168h")
+	t.Setenv("CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", "1h")
 	if _, err = Load(); err != nil {
-		t.Errorf("presign expiry at the S3 maximum: %v", err)
+		t.Errorf("presign expiry at the maximum: %v", err)
 	}
 }
 
@@ -108,8 +108,8 @@ func TestLoad_StorageGatewayLifetimeRefusals(t *testing.T) {
 		}
 	}
 	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
-	t.Setenv("CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", "168h1s")
+	t.Setenv("CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", "1h0m1s")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY") {
-		t.Errorf("presign expiry above the S3 maximum: err = %v", err)
+		t.Errorf("presign expiry above the maximum: err = %v", err)
 	}
 }

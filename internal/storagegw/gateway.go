@@ -52,8 +52,9 @@
 //     task was created (default 7 days): the upper bound of a capability's
 //     validity, also for a task that never ends at its endpoint;
 //   - a presigned URL that a redirect hands out stays valid for
-//     PresignExpiry (default 15 minutes) after the redirect, whatever
-//     happens to the task meanwhile. S3 checks the expiry when a request
+//     PresignExpiry (default 15 minutes, at most an hour) after the
+//     redirect, or until the task's maximum lifetime if that comes first,
+//     whatever happens to the task meanwhile. S3 checks the expiry when a request
 //     starts, and redirects are followed at once, so the expiry only needs
 //     to cover the redirect's round trip and the clock skew between Conquest
 //     and the store; the default leaves room for skew and slow clients, and
@@ -181,9 +182,9 @@ const (
 	DefaultPresignExpiry = 15 * time.Minute
 	DefaultGrace         = 10 * time.Minute
 	DefaultMaxLifetime   = 7 * 24 * time.Hour
-	// MaxPresignExpiry is the longest expiry of an S3 presigned URL
-	// (Signature Version 4).
-	MaxPresignExpiry = 7 * 24 * time.Hour
+	// MaxPresignExpiry caps PresignExpiry: a redirect is followed at once,
+	// so an hour covers any clock skew, and a presigned URL can't be revoked.
+	MaxPresignExpiry = time.Hour
 )
 
 // signingKey is a secret and the ID tokens name it by; until, if set, ends
@@ -583,7 +584,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "object not in the task's inputs or outputs", http.StatusForbidden)
 		return
 	}
-	target, err := presign.Presign(r.Context(), r.Method, bucket, key, g.cfg.PresignExpiry)
+	target, err := presign.Presign(r.Context(), r.Method, bucket, key, g.presignExpiry(task))
 	if err != nil {
 		g.log.Error("storage gateway: presign failed", "task_id", taskID, "err", err)
 		http.Error(w, "presign failed", http.StatusBadGateway)
@@ -679,6 +680,17 @@ func (g *Gateway) list(w http.ResponseWriter, r *http.Request, lister Lister, ta
 	}{keys})
 }
 
+// presignExpiry is the expiry of a presigned URL for task: PresignExpiry,
+// but no longer than what remains of the task's maximum lifetime (at least
+// a second, the unit of S3 expiries), so a presigned URL doesn't outlive it.
+func (g *Gateway) presignExpiry(task *domain.Task) time.Duration {
+	remaining := task.CreatedAt.Add(g.cfg.MaxLifetime).Sub(g.now())
+	if remaining >= g.cfg.PresignExpiry {
+		return g.cfg.PresignExpiry
+	}
+	return max(remaining.Truncate(time.Second), time.Second)
+}
+
 // active reports whether a task's capabilities work now: within its
 // maximum lifetime, and while it is active or within the grace period after
 // it ended, unless it was canceled.
@@ -693,6 +705,8 @@ func (g *Gateway) active(task *domain.Task) bool {
 	case !task.State.IsTerminal():
 		return true
 	}
+	// every other end, terminal states added later included, keeps the
+	// grace period
 	end := task.UpdatedAt
 	if task.FinishedAt != nil {
 		end = *task.FinishedAt

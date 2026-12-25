@@ -206,3 +206,34 @@ func TestNewRefusesNegativeLifetimes(t *testing.T) {
 		t.Errorf("presign expiry at the maximum: %v", err)
 	}
 }
+
+// A redirect near the end of a task's maximum lifetime presigns only for
+// what remains of it (at least a second), so the presigned URL doesn't
+// outlive the cap.
+func TestPresignExpiryCappedByMaxLifetime(t *testing.T) {
+	for name, tc := range map[string]struct {
+		remaining, want time.Duration
+	}{
+		"far from the end": {time.Hour, 15 * time.Minute},
+		"near the end":     {5 * time.Minute, 5 * time.Minute},
+		"last instant":     {time.Millisecond, time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &expiryPresigner{}
+			task := activeTask()
+			task.CreatedAt = lifetimeNow.Add(-(24*time.Hour - tc.remaining))
+			gw, err := New(Config{PublicURL: "https://conquest.example.org", Secret: secret, Buckets: []string{"conquest"},
+				MaxLifetime: 24 * time.Hour}, tasks{"t1": task}, p, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			gw.now = func() time.Time { return lifetimeNow }
+			if rec := do(t, routes(gw), http.MethodPut, taskURL(gw, "t1", "conquest", "run/work/ab/.exitcode")); rec.Code != http.StatusTemporaryRedirect {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			if len(p.expiries) != 1 || p.expiries[0] != tc.want {
+				t.Errorf("expiries = %v, want %s", p.expiries, tc.want)
+			}
+		})
+	}
+}
