@@ -16,8 +16,10 @@
 #     --entrypoint bash <image> /check/check-co2footprint.sh
 #
 # Conquest's config, given with -c as the runner does, declares the
-# installed platform plugins and, for a preset, the pinned nf-co2footprint
-# and co2footprint.config, the block that Conquest renders for the preset
+# installed plugins other than nf-co2footprint (a superset of Conquest's
+# platform plugins where the image carries more; harmless for this
+# check) and, for a preset, the pinned nf-co2footprint and
+# co2footprint.config, the block that Conquest renders for the preset
 # FI / 1.4 / compute cluster (a Go test keeps the two equal).
 # NXF_PLUGINS_ALLOWED gets nf-co2footprint only for a run with a preset, as
 # the runner does.
@@ -83,7 +85,10 @@ EOF
   if [[ $preset == yes && -n $allowed ]]; then
     run_allowed="${allowed},nf-co2footprint"
   fi
-  (cd "$work" && NXF_PLUGINS_ALLOWED=$run_allowed nextflow -log "$work/nextflow.log" run main.nf -c conquest.config) >"$work/run.out" 2>&1 \
+  # an empty NXF_PLUGINS_ALLOWED allows no plugin: leave it unset then
+  local -a allow_env=(env -u NXF_PLUGINS_ALLOWED)
+  if [[ -n $run_allowed ]]; then allow_env=(env "NXF_PLUGINS_ALLOWED=$run_allowed"); fi
+  (cd "$work" && "${allow_env[@]}" nextflow -log "$work/nextflow.log" run main.nf -c conquest.config) >"$work/run.out" 2>&1 \
     || { cat "$work/run.out" "$work/nextflow.log" >&2; stop "$name: nextflow failed"; }
 }
 
