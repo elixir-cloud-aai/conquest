@@ -1,9 +1,10 @@
 package nextflow
 
 import (
-	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -73,9 +74,7 @@ func ParseCO2Presets(raw string) (map[string]CO2Preset, error) {
 	if strings.TrimSpace(raw) == "" {
 		return presets, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&presets); err != nil {
+	if err := decodeObject(raw, &presets); err != nil {
 		return nil, err
 	}
 	for name, p := range presets {
@@ -92,12 +91,27 @@ func ParseCO2Presets(raw string) (map[string]CO2Preset, error) {
 // ParseCO2Preset parses and checks one preset (EnvCO2Preset).
 func ParseCO2Preset(raw string) (CO2Preset, error) {
 	var p CO2Preset
-	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
+	if err := decodeObject(raw, &p); err != nil {
 		return CO2Preset{}, err
 	}
 	return p, p.Validate()
+}
+
+// decodeObject decodes raw, a single JSON object (not null) without
+// unknown fields, into v.
+func decodeObject(raw string, v any) error {
+	if !strings.HasPrefix(strings.TrimSpace(raw), "{") {
+		return errors.New("not a JSON object")
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("data after the JSON object")
+	}
+	return nil
 }
 
 // CO2FootprintConfig renders the plugin's configuration for a valid preset:
