@@ -145,6 +145,11 @@ func TestNextflowEnv(t *testing.T) {
 	if got := strings.Join(nextflowEnv(environ[:1], ""), " "); got != "PATH=/bin NXF_HOME=/.nextflow NXF_ANSI_LOG=false" {
 		t.Errorf("without allow list: %q", got)
 	}
+	// a list of only optional plugins, all removed, becomes empty (no plugin
+	// allowed), never stays
+	if got := strings.Join(nextflowEnv([]string{"NXF_PLUGINS_ALLOWED=nf-co2footprint"}, ""), " "); got != "NXF_HOME=/.nextflow NXF_ANSI_LOG=false NXF_PLUGINS_ALLOWED=" {
+		t.Errorf("emptied allow list: %q", got)
+	}
 	// set but empty (Nextflow: no plugin allowed) stays so
 	if got := strings.Join(nextflowEnv([]string{"NXF_PLUGINS_ALLOWED="}, ""), " "); got != "NXF_PLUGINS_ALLOWED= NXF_HOME=/.nextflow NXF_ANSI_LOG=false" {
 		t.Errorf("empty allow list: %q", got)

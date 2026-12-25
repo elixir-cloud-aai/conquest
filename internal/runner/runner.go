@@ -183,16 +183,25 @@ const nxfHome = nfengine.Home
 // in place of the runner's values. An empty pluginsAllowed keeps the
 // runner's NXF_PLUGINS_ALLOWED as it is, set but empty included.
 func nextflowEnv(environ []string, pluginsAllowed string) []string {
+	// The runner's list (non-empty) is always replaced, also by an empty
+	// one: optionalPluginsAllowed may have removed every plugin of it, and
+	// an empty list allows none, never the removed ones.
+	replace := pluginsAllowed != ""
+	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, "NXF_PLUGINS_ALLOWED="); ok && strings.TrimSpace(v) != "" {
+			replace = true
+		}
+	}
 	env := make([]string, 0, len(environ)+3)
 	for _, kv := range environ {
 		k, _, _ := strings.Cut(kv, "=")
-		if k == "NXF_HOME" || k == "NXF_ANSI_LOG" || (k == "NXF_PLUGINS_ALLOWED" && pluginsAllowed != "") {
+		if k == "NXF_HOME" || k == "NXF_ANSI_LOG" || (k == "NXF_PLUGINS_ALLOWED" && replace) {
 			continue
 		}
 		env = append(env, kv)
 	}
 	env = append(env, "NXF_HOME="+nxfHome, "NXF_ANSI_LOG=false")
-	if pluginsAllowed != "" {
+	if replace {
 		env = append(env, "NXF_PLUGINS_ALLOWED="+pluginsAllowed)
 	}
 	return env
