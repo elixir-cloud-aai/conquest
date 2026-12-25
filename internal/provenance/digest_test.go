@@ -28,9 +28,12 @@ func TestAttachKeepsRecordDigests(t *testing.T) {
 	if got := st.Details[DetailUsageDigest]; got != sha(usage) {
 		t.Errorf("usage digest %v, want %s", got, sha(usage))
 	}
-	for k, v := range objs.put {
-		if want := map[string]string{record: sha(record), usage: sha(usage)}[v]; want == "" {
-			t.Errorf("unexpected object %s", k)
+	root := "run-bucket/v1/workflow-runs/run-1/"
+	for detail, key := range map[string]any{DetailDigest: st.Details[DetailKey], DetailUsageDigest: st.Details[DetailUsageKey]} {
+		k, _ := key.(string)
+		stored, ok := objs.put[root+k]
+		if !ok || st.Details[detail] != sha(stored) {
+			t.Errorf("%s %v is not the SHA-256 of the object stored at %q", detail, st.Details[detail], k)
 		}
 	}
 }

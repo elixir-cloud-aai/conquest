@@ -1475,8 +1475,9 @@ endpoint, where only Conquest owns the task, nor here.
   SHA-256 of the record as Conquest stored it, kept in Conquest's database
   with the task. A run's own workflow code can write the run's bucket, so
   it could change the stored object; a client that compares the object's
-  SHA-256 with this line knows that it reads what Conquest stored. Records
-  stored before this line existed have none.
+  SHA-256 with this line knows that it reads what Conquest stored. The line
+  follows the `provenance:` line and appears only with it. Records stored
+  before this line existed have none.
 - **Lifetime:** the copy is the record at the time the task ended, and it
   is deleted with the run's data (see Run retention).
 - **Off:** `CONQUEST_TASK_PROVENANCE=false` stops fetching records; task
@@ -1875,6 +1876,11 @@ After the upgrade to a version with task usage, runs also get
 `outputs/usage/` for remote tasks whose endpoint records it, with one more
 request per ended remote task to every endpoint (`taskUsage.enabled: false`
 turns it off).
+After the upgrade to a version with record digests, task logs show
+`provenance sha256:` and `usage sha256:` after the `provenance:` and
+`usage:` lines, for records stored after the upgrade; older records have
+none. No database migration (the digests are kept in the tasks' backend
+details).
 After the upgrade to a version with task output, task logs name a task's
 `stdout` and `stderr` only where they were stored (remote tasks that end
 after the upgrade); before, `stdout` named a key nothing wrote
