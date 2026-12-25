@@ -57,6 +57,24 @@ type TaskStore interface {
 	SetOutputLogs(ctx context.Context, taskID string, logs json.RawMessage) error
 }
 
+// CapabilityAttempts records the submission attempts of tasks: storage
+// gateway capabilities minted for an attempt work only while it is the
+// task's current one (domain.Task.CapAttempt, internal/storagegw).
+type CapabilityAttempts interface {
+	// BeginCapabilityAttempt starts a new attempt and returns its number:
+	// the task's current attempt from now on, begun now by the store's
+	// clock. Capabilities of earlier attempts stop working.
+	BeginCapabilityAttempt(ctx context.Context, taskID string) (int64, error)
+	// RevokeCapabilityAttempt ends attempt if it is still the task's
+	// current one; otherwise it changes nothing.
+	RevokeCapabilityAttempt(ctx context.Context, taskID string, attempt int64) error
+	// AssignBackendForAttempt records, as SetBackendAssignment does, the
+	// backend that took the task, but only while attempt is the task's
+	// current one and no backend reference is recorded yet. It reports
+	// whether it recorded it.
+	AssignBackendForAttempt(ctx context.Context, taskID, backendName, ref string, route json.RawMessage, attempt int64) (bool, error)
+}
+
 // DispatchClaim is an undispatched task that a dispatcher has claimed.
 type DispatchClaim struct {
 	TaskID string

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -54,7 +55,8 @@ const taskColumns = `task_id, run_id, engine_task_name, tes_task_id,
 	created_at, updated_at, started_at, finished_at,
 	log_location, exit_code, attempt,
 	workspace_kind, workspace_claim_name, workspace_access_mode,
-	workspace_pv_name, backend_name, route`
+	workspace_pv_name, backend_name, route,
+	cap_attempt, EXTRACT(EPOCH FROM (NOW() - cap_attempt_at))::float8`
 
 func (s *TaskStore) Get(ctx context.Context, taskID string) (*domain.Task, error) {
 	filter, args := taskOwnerFilter(ctx, taskID)
@@ -259,6 +261,45 @@ func (s *TaskStore) SetBackendRef(ctx context.Context, taskID string, ref string
 	return err
 }
 
+// BeginCapabilityAttempt implements repository.CapabilityAttempts.
+func (s *TaskStore) BeginCapabilityAttempt(ctx context.Context, taskID string) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx,
+		`UPDATE tasks SET cap_attempt = cap_attempt + 1, cap_attempt_at = NOW(), updated_at = NOW()
+		 WHERE task_id = $1 RETURNING cap_attempt`, taskID).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("begin capability attempt: %w", err)
+	}
+	return n, nil
+}
+
+// RevokeCapabilityAttempt implements repository.CapabilityAttempts.
+func (s *TaskStore) RevokeCapabilityAttempt(ctx context.Context, taskID string, attempt int64) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE tasks SET cap_attempt = cap_attempt + 1, updated_at = NOW()
+		 WHERE task_id = $1 AND cap_attempt = $2`, taskID, attempt)
+	if err != nil {
+		return fmt.Errorf("revoke capability attempt: %w", err)
+	}
+	return nil
+}
+
+// AssignBackendForAttempt implements repository.CapabilityAttempts, in one
+// update as SetBackendAssignment.
+func (s *TaskStore) AssignBackendForAttempt(ctx context.Context, taskID, backendName, ref string, route json.RawMessage, attempt int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE tasks SET backend_name = $1, backend_ref = $2, route = $3, updated_at = NOW()
+		 WHERE task_id = $4 AND cap_attempt = $5 AND COALESCE(backend_ref, '') = ''`,
+		backendName, ref, route, taskID, attempt)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // SetBackendAssignment records, in one update, which backend runs the task,
 // its ID there and the routing record. A single statement matters: the
 // reconciler dispatches on backend_name, so it must never see a remote
@@ -299,6 +340,7 @@ func scanTaskFields(s scannable) (*domain.Task, error) {
 	var stateStr string
 	var resources, requestPayload, backendState, outputLogs, route []byte
 	var wsKind, wsClaim, wsAccess, wsPV *string
+	var attemptAge *float64
 	err := s.Scan(
 		&t.TaskID, &t.RunID, &t.EngineTaskName, &t.TESTaskID,
 		&stateStr, &resources, &requestPayload, &t.BackendRef, &backendState,
@@ -306,9 +348,14 @@ func scanTaskFields(s scannable) (*domain.Task, error) {
 		&t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.FinishedAt,
 		&t.LogLocation, &t.ExitCode, &t.Attempt,
 		&wsKind, &wsClaim, &wsAccess, &wsPV, &t.BackendName, &route,
+		&t.CapAttempt, &attemptAge,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if attemptAge != nil {
+		d := time.Duration(*attemptAge * float64(time.Second))
+		t.CapAttemptAge = &d
 	}
 	t.State = domain.State(stateStr)
 	if resources != nil {
