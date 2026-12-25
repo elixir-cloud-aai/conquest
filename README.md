@@ -172,7 +172,8 @@ presets in `nextflow.co2footprint.presets`
 names the site's Electricity Maps zone (`location`, for example `FI` or
 `US-CAL-CISO`), its PUE (`pue`, 1.0 to 3.0) and the plugin's machine type
 (`machineType`: `local`, `compute cluster` or `cloud`). Preset names are
-lowercase letters, digits and dashes, at most 63.
+lowercase letters, digits and dashes, starting with a letter or digit,
+at most 63 characters.
 
 The server refuses to start on an invalid preset, an unknown field (for
 example `emApiKey`), or presets while the switch is off.
@@ -200,7 +201,14 @@ failed run, the runner uploads these files to the run's
 `outputs/co2footprint/` (see Run files).
 
 Runs without a preset never get the plugin: Conquest's config replaces the
-workflow's plugins without it, and `NXF_PLUGINS_ALLOWED` leaves it out.
+workflow's `plugins` block without it, and `NXF_PLUGINS_ALLOWED` leaves it
+out. Only the config's `plugins` block is replaced: a plugin that the
+workflow's script includes (`include { ... } from 'plugin/<id>'`) still
+starts where `NXF_PLUGINS_ALLOWED` names it, in the version Nextflow
+picks, not the one the workflow's config declares. That is how workflows
+use the other allowed plugins, such as nf-schema. For nf-co2footprint, a
+run with a preset has the pinned version started already, and a run
+without one isn't allowed it.
 
 The runner image of `docker/nf-ga4gh-eoc/` carries the plugin, checked
 against a SHA-512 pinned in its Dockerfile. The regular runner images

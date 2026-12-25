@@ -375,7 +375,8 @@ nextflow:
     # {"co2footprint": "<name>"}; CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS):
     # the site's Electricity Maps zone (location), PUE (1.0 to 3.0) and the
     # plugin's machineType (local, compute cluster or cloud). Names:
-    # lowercase letters, digits and dashes. Only runs with a preset load
+    # lowercase letters, digits and dashes, starting with a letter or
+    # digit, at most 63 characters. Only runs with a preset load
     # the plugin; the server refuses to start on an invalid preset, or on
     # presets with enabled false. Empty: no run can use the plugin.
     # Example:
