@@ -566,7 +566,7 @@ type gatewayStorage struct {
 
 // EntryURL issues a gateway capability URL for one remote task entry.
 func (g gatewayStorage) EntryURL(taskID, bucket, key string, grant remote.Grant) string {
-	return g.Gateway.EntryURL(taskID, bucket, key, storagegw.Grant{Write: grant.Write, Scope: gatewayScope(grant.Scope), Key: grant.Key})
+	return g.Gateway.EntryURL(taskID, bucket, key, storagegw.Grant{Write: grant.Write, Scope: gatewayScope(grant.Scope), Key: grant.Key, Attempt: grant.Attempt})
 }
 
 // gatewayScopes maps each remote scope to the gateway's.

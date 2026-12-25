@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -504,6 +505,9 @@ func (f fakeStorage) EntryURL(taskID, bucket, key string, grant Grant) string {
 	if grant.Key != "" {
 		name += ":" + grant.Key
 	}
+	if grant.Attempt != 0 {
+		name += "@" + strconv.FormatInt(grant.Attempt, 10)
+	}
 	return "https://gw.example.org/storage/v1/t/" + taskID + "/" + bucket + "/" + key + "?cap=" + name
 }
 
@@ -575,6 +579,48 @@ func TestGatewayStyle(t *testing.T) {
 	}
 	if strings.Join(urls, ",") != strings.Join(wantURLs, ",") {
 		t.Errorf("output urls = %v", urls)
+	}
+}
+
+// Every entry URL is minted for the task's current submission attempt.
+func TestGatewayStyleMintsForTheAttempt(t *testing.T) {
+	fake := &fakeTES{}
+	st := fakeStorage{objects: map[string][]string{"conquest/run/bundle/": {"run/bundle/Snakefile"}}}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	cfg := EndpointConfig{Name: "gw", URL: srv.URL + "/ga4gh/tes/v1", S3URLStyle: S3StyleGateway}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	b := New(cfg, "c", st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	task := newTask()
+	task.CapAttempt = 7
+	task.TaskRequestPayload = json.RawMessage(`{
+		"executors": [{"image": "busybox", "command": ["true"]}],
+		"inputs": [
+			{"url": "s3://conquest/run/bundle", "path": "/work/workflow", "type": "DIRECTORY"},
+			{"url": "s3://conquest/run/work/.command.sh", "path": "/work/.command.sh"}
+		],
+		"outputs": [
+			{"url": "s3://conquest/run/work", "path": "/work/*.txt", "path_prefix": "/work"},
+			{"url": "s3://conquest/run/work/.exitcode", "path": "/work/.exitcode"}
+		]
+	}`)
+	if err := b.Submit(context.Background(), task); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	n := 0
+	for _, field := range []string{"inputs", "outputs"} {
+		for _, e := range fake.created[0][field].([]any) {
+			u := e.(map[string]any)["url"].(string)
+			n++
+			if !strings.HasSuffix(u, "@7") {
+				t.Errorf("%s url %s: not minted for attempt 7", field, u)
+			}
+		}
+	}
+	if n < 4 {
+		t.Errorf("only %d entries checked", n)
 	}
 }
 
