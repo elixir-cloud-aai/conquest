@@ -92,7 +92,9 @@ func TestOptionalPluginsAllowed(t *testing.T) {
 	}{
 		{"not asked for", map[string]string{"NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": bundled}, base, ""},
 		{"bundled", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": bundled}, base + ",nf-co2footprint", ""},
-		{"already allowed", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base + ",nf-co2footprint", "NXF_PLUGINS_DIR": bundled}, base + ",nf-co2footprint", ""},
+		{"in the image's list, asked for", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base + ",nf-co2footprint", "NXF_PLUGINS_DIR": bundled}, base + ",nf-co2footprint", "removed from the image's"},
+		{"in the image's list, not asked for", map[string]string{"NXF_PLUGINS_ALLOWED": "nf-co2footprint," + base, "NXF_PLUGINS_DIR": bundled}, base, "removed from the image's"},
+		{"in the image's list, not bundled", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base + ",nf-co2footprint", "NXF_PLUGINS_DIR": other}, base, "doesn't carry it"},
 		{"manifest at the top", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": flat}, base + ",nf-co2footprint", ""},
 		{"manifest of another version", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": wrong}, base, "no manifest"},
 		{"no manifest", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": empty}, base, "no manifest"},

@@ -113,9 +113,17 @@ func TestParseCO2Presets(t *testing.T) {
 		"bad preset":    `{"tesk-fi":{"location":"FI","pue":5,"machineType":"local"}}`,
 		"unknown field": `{"tesk-fi":{"location":"FI","pue":1.4,"machineType":"local","ci":0}}`,
 		"emApiKey":      `{"tesk-fi":{"location":"FI","pue":1.4,"machineType":"local","emApiKey":"x"}}`,
+		"null":          `null`,
+		"array":         `[]`,
+		"trailing data": `{"tesk-fi":{"location":"FI","pue":1.4,"machineType":"local"}} {}`,
 	} {
 		if _, err := ParseCO2Presets(raw); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+	for _, raw := range []string{`null`, `{"location":"FI","pue":1.4,"machineType":"local"} x`} {
+		if _, err := ParseCO2Preset(raw); err == nil {
+			t.Errorf("ParseCO2Preset(%s): accepted", raw)
 		}
 	}
 	b, _ := json.Marshal(CO2Preset{Location: "FI", PUE: 1.4, MachineType: "local"})

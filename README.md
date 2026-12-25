@@ -187,7 +187,10 @@ engine other than Nextflow. Conquest then asks the runner for the plugin
 `NXF_PLUGINS_ALLOWED` only where its image carries the pinned version in
 `NXF_PLUGINS_DIR` outside `/.nextflow` (`<dir>/nf-co2footprint-1.2.1`, with
 that `Plugin-Version` in its manifest). Otherwise the run fails, with the
-reason in its log, rather than run without the footprint it asked for.
+reason in its log, rather than run without the footprint it asked for. The
+runner also removes nf-co2footprint from its image's own
+`NXF_PLUGINS_ALLOWED`, if listed there: the plugin comes only as Conquest
+asks for it.
 
 Conquest's own config then declares `id 'nf-co2footprint@1.2.1'` next to
 the platform plugins. Nextflow merges it after the workflow's config, and

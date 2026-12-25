@@ -234,14 +234,27 @@ func runCO2Preset(getenv func(string) string, allowed string, notes []string) (*
 func optionalPluginsAllowed(runtime nfengine.Runtime, getenv func(string) string, home string) (string, []string) {
 	base := strings.TrimSpace(getenv("NXF_PLUGINS_ALLOWED"))
 	asked := strings.TrimSpace(getenv(nfengine.EnvOptionalPlugins))
-	if asked == "" {
-		return base, nil
-	}
 	if base == "" {
+		if asked == "" {
+			return "", nil
+		}
 		return "", []string{"no NXF_PLUGINS_ALLOWED list: " + asked + " left to Nextflow's default"}
 	}
-	allowed := strings.Split(base, ",")
+	// Optional plugins in the image's own list are removed: they come only
+	// as Conquest asks, pinned and bundled (an image list naming one would
+	// let a run without a preset load it, in any version).
+	var allowed []string
 	var notes []string
+	for _, id := range strings.Split(base, ",") {
+		id = strings.TrimSpace(id)
+		if slices.Contains(nfengine.OptionalPluginIDs, id) {
+			notes = append(notes, id+" removed from the image's NXF_PLUGINS_ALLOWED: optional plugins come only as Conquest asks")
+			continue
+		}
+		if id != "" {
+			allowed = append(allowed, id)
+		}
+	}
 	for _, id := range strings.Split(asked, ",") {
 		id = strings.TrimSpace(id)
 		if id == "" || slices.Contains(allowed, id) {
