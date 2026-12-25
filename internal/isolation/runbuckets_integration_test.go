@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/minio/minio-go/v7"
@@ -173,7 +174,7 @@ func TestRunBuckets(t *testing.T) {
 	put(t, admin, "isolation-run-a", rootA+"dir/x.txt", "x")
 	put(t, admin, "isolation-run-a", rootA+"dir/sub/y.txt", "y")
 	put(t, admin, "isolation-run-b", rootB+"dir/z.txt", "z")
-	task := &domain.Task{TaskID: "t1", RunID: "a", State: domain.StateRunning}
+	task := &domain.Task{TaskID: "t1", RunID: "a", State: domain.StateRunning, CreatedAt: time.Now()}
 	stolen := tes.Input{URL: "s3://isolation-run-b/" + rootB + "secret.txt", Path: "/work/secret.txt"}
 	own := tes.Input{URL: "s3://isolation-run-a/" + rootA + "in.txt", Path: "/work/in.txt"}
 	ownDir := tes.Input{URL: "s3://isolation-run-a/" + rootA + "dir", Path: "/work/dir", Type: "DIRECTORY"}

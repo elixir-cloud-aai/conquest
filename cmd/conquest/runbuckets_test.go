@@ -188,10 +188,10 @@ func gatewayTest(t *testing.T) (*config.Config, http.Handler, func(taskID, bucke
 		{"url": "s3://conquest/v1/workflow-runs/stub/in.txt", "path": "/work/stub.txt"}
 	]}`)
 	tasks := taskByID{
-		"t1": {TaskID: "t1", RunID: "a", State: domain.StateRunning, TaskRequestPayload: payload},
-		"t0": {TaskID: "t0", State: domain.StateRunning, TaskRequestPayload: payload},
+		"t1": {TaskID: "t1", RunID: "a", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now()},
+		"t0": {TaskID: "t0", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now()},
 		// standalone TES task: its stub run has no run root
-		"t2": {TaskID: "t2", RunID: "stub", State: domain.StateRunning, TaskRequestPayload: payload},
+		"t2": {TaskID: "t2", RunID: "stub", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now()},
 	}
 	gw, st, err := newStorageGateway(cfg, storage.Layout{Bucket: "conquest", Version: "v1"}, tasks, access,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))

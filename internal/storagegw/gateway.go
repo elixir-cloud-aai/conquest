@@ -38,8 +38,32 @@
 //     servers upload wildcard renderings of FILE outputs).
 //
 // Conquest's own task pods get one task-wide token (grant "t", TaskRoot)
-// that allows what the stored request allows. URLs work while the task is
-// active and for a grace period after it ends.
+// that allows what the stored request allows.
+//
+// Capabilities are not revoked one by one; their task's state and age decide
+// (Config):
+//
+//   - URLs work while the task is active and for a grace period after it
+//     ends (Grace, default 10 minutes), for uploads racing the end-of-task
+//     report;
+//   - canceling a task (CANCELING, CANCELED) revokes them at once, without a
+//     grace period;
+//   - whatever the task's state, they stop working MaxLifetime after the
+//     task was created (default 7 days): the upper bound of a capability's
+//     validity, also for a task that never ends at its endpoint;
+//   - a presigned URL that a redirect hands out stays valid for
+//     PresignExpiry (default 15 minutes) after the redirect, whatever
+//     happens to the task meanwhile. S3 checks the expiry when a request
+//     starts, and redirects are followed at once, so the expiry only needs
+//     to cover the redirect's round trip and the clock skew between Conquest
+//     and the store; the default leaves room for skew and slow clients, and
+//     operators who keep clocks in sync can lower it.
+//
+// Capabilities are per task, not per attempt: today Conquest sends a remote
+// task to one endpoint once. A feature that sends a task to another endpoint
+// (a failover, a forward-phase plugin) MUST make the capabilities of the
+// earlier attempt stop working, e.g. by binding them to the attempt, so that
+// the first endpoint can't read or write what the second one handles.
 //
 // URLs of the earlier format, with an HMAC of the task ID in the path
 // (<public URL>/storage/v1/t/<task ID>/<HMAC>/<bucket>/<key>, task-wide),
@@ -140,12 +164,27 @@ type Config struct {
 	// Buckets the gateway serves; requests for others are refused. With
 	// SetRunStorage, each task's run's bucket replaces them.
 	Buckets []string
-	// PresignExpiry bounds each redirect's presigned URL (default 15m).
+	// PresignExpiry bounds each redirect's presigned URL (default 15m, at
+	// most MaxPresignExpiry).
 	PresignExpiry time.Duration
 	// Grace is how long after a task ends its URLs keep working
-	// (default 10m), for uploads racing the end-of-task report.
+	// (default 10m), for uploads racing the end-of-task report; not for
+	// canceled tasks.
 	Grace time.Duration
+	// MaxLifetime is how long after a task was created its URLs work at
+	// most, whatever its state (default 168h, 7 days).
+	MaxLifetime time.Duration
 }
+
+// Defaults and bounds of the lifetimes in Config.
+const (
+	DefaultPresignExpiry = 15 * time.Minute
+	DefaultGrace         = 10 * time.Minute
+	DefaultMaxLifetime   = 7 * 24 * time.Hour
+	// MaxPresignExpiry is the longest expiry of an S3 presigned URL
+	// (Signature Version 4).
+	MaxPresignExpiry = 7 * 24 * time.Hour
+)
 
 // signingKey is a secret and the ID tokens name it by; until, if set, ends
 // its validity.
@@ -193,11 +232,22 @@ func New(cfg Config, tasks TaskLookup, presign Presigner, log *slog.Logger) (*Ga
 		return nil, err
 	}
 	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
-	if cfg.PresignExpiry <= 0 {
-		cfg.PresignExpiry = 15 * time.Minute
+	switch {
+	case cfg.PresignExpiry < 0 || cfg.PresignExpiry > MaxPresignExpiry:
+		return nil, fmt.Errorf("storage gateway presign expiry %s must not be negative and at most %s", cfg.PresignExpiry, MaxPresignExpiry)
+	case cfg.Grace < 0:
+		return nil, fmt.Errorf("storage gateway grace period %s must not be negative", cfg.Grace)
+	case cfg.MaxLifetime < 0:
+		return nil, fmt.Errorf("storage gateway maximum lifetime %s must not be negative", cfg.MaxLifetime)
 	}
-	if cfg.Grace <= 0 {
-		cfg.Grace = 10 * time.Minute
+	if cfg.PresignExpiry == 0 {
+		cfg.PresignExpiry = DefaultPresignExpiry
+	}
+	if cfg.Grace == 0 {
+		cfg.Grace = DefaultGrace
+	}
+	if cfg.MaxLifetime == 0 {
+		cfg.MaxLifetime = DefaultMaxLifetime
 	}
 	if u.Scheme == "http" {
 		log.Warn("storage gateway URLs use plain HTTP: capability and presigned URLs can be read on the network; use only on trusted networks")
@@ -629,15 +679,25 @@ func (g *Gateway) list(w http.ResponseWriter, r *http.Request, lister Lister, ta
 	}{keys})
 }
 
+// active reports whether a task's capabilities work now: within its
+// maximum lifetime, and while it is active or within the grace period after
+// it ended, unless it was canceled.
 func (g *Gateway) active(task *domain.Task) bool {
-	if !task.State.IsTerminal() {
+	now := g.now()
+	if task.CreatedAt.IsZero() || !now.Before(task.CreatedAt.Add(g.cfg.MaxLifetime)) {
+		return false // no creation time: the cap can't be checked
+	}
+	switch {
+	case task.State == domain.StateCanceling || task.State == domain.StateCanceled:
+		return false
+	case !task.State.IsTerminal():
 		return true
 	}
 	end := task.UpdatedAt
 	if task.FinishedAt != nil {
 		end = *task.FinishedAt
 	}
-	return g.now().Sub(end) <= g.cfg.Grace
+	return now.Sub(end) <= g.cfg.Grace
 }
 
 // authorize parses the request's URL and checks its capability: the query's
