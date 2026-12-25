@@ -564,3 +564,27 @@ func TestChart_StorageGatewayKeys(t *testing.T) {
 		}
 	}
 }
+
+// storageGateway.presignExpiry, .grace and .maxLifetime set the gateway's
+// lifetimes, with storage isolation too; unset by default (the server's
+// defaults apply).
+func TestChart_StorageGatewayLifetimes(t *testing.T) {
+	keys := []string{"CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", "CONQUEST_STORAGE_GATEWAY_GRACE", "CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME"}
+	gateway := []string{"storageGateway.enabled=true", "storageGateway.publicURL=https://conquest.example.org"}
+	env := serverEnv(t, mustRender(t, gateway...))
+	for _, k := range keys {
+		if v, ok := env[k]; ok {
+			t.Errorf("default %s = %q, want unset", k, v)
+		}
+	}
+	lifetimes := []string{"storageGateway.presignExpiry=2m", "storageGateway.grace=30m", "storageGateway.maxLifetime=336h"}
+	for name, sets := range map[string][]string{
+		"gateway":   append(slices.Clone(gateway), lifetimes...),
+		"isolation": append([]string{"storageIsolation.enabled=true"}, lifetimes...),
+	} {
+		env = serverEnv(t, mustRender(t, sets...))
+		if env[keys[0]] != "2m" || env[keys[1]] != "30m" || env[keys[2]] != "336h" {
+			t.Errorf("%s: %s = %q, %s = %q, %s = %q", name, keys[0], env[keys[0]], keys[1], env[keys[1]], keys[2], env[keys[2]])
+		}
+	}
+}

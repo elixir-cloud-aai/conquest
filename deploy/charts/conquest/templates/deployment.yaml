@@ -368,6 +368,18 @@ spec:
             - name: CONQUEST_STORAGE_GATEWAY_KEY_ID
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.storageGateway.presignExpiry }}
+            - name: CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.storageGateway.grace }}
+            - name: CONQUEST_STORAGE_GATEWAY_GRACE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.storageGateway.maxLifetime }}
+            - name: CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.storageGateway.previousSecret }}
             {{- if and (not .existingSecret) (or .until .keyID) }}
             {{- fail "storageGateway.previousSecret.until and .keyID need storageGateway.previousSecret.existingSecret" }}

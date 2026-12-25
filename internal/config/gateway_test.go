@@ -65,3 +65,51 @@ func TestLoad_StorageGatewayKeyRotationRefusals(t *testing.T) {
 		})
 	}
 }
+
+// The gateway's lifetimes are unset by default (the gateway's defaults
+// apply) and parsed as durations above 0.
+func TestLoad_StorageGatewayLifetimes(t *testing.T) {
+	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StorageGatewayPresignExpiry != 0 || cfg.StorageGatewayGrace != 0 || cfg.StorageGatewayMaxLifetime != 0 {
+		t.Errorf("defaults = %s, %s, %s; want unset", cfg.StorageGatewayPresignExpiry, cfg.StorageGatewayGrace, cfg.StorageGatewayMaxLifetime)
+	}
+
+	t.Setenv("CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", "2m")
+	t.Setenv("CONQUEST_STORAGE_GATEWAY_GRACE", "30m")
+	t.Setenv("CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME", "336h")
+	if cfg, err = Load(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StorageGatewayPresignExpiry != 2*time.Minute || cfg.StorageGatewayGrace != 30*time.Minute ||
+		cfg.StorageGatewayMaxLifetime != 336*time.Hour {
+		t.Errorf("parsed = %s, %s, %s", cfg.StorageGatewayPresignExpiry, cfg.StorageGatewayGrace, cfg.StorageGatewayMaxLifetime)
+	}
+
+	t.Setenv("CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", "168h")
+	if _, err = Load(); err != nil {
+		t.Errorf("presign expiry at the S3 maximum: %v", err)
+	}
+}
+
+func TestLoad_StorageGatewayLifetimeRefusals(t *testing.T) {
+	for _, key := range []string{"CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", "CONQUEST_STORAGE_GATEWAY_GRACE", "CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME"} {
+		for _, v := range []string{"0", "0s", "-1m", "soon", "10"} {
+			t.Run(key+"="+v, func(t *testing.T) {
+				t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+				t.Setenv(key, v)
+				if _, err := Load(); err == nil || !strings.Contains(err.Error(), key) {
+					t.Errorf("err = %v, want one naming %s", err, key)
+				}
+			})
+		}
+	}
+	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+	t.Setenv("CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", "168h1s")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY") {
+		t.Errorf("presign expiry above the S3 maximum: err = %v", err)
+	}
+}
