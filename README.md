@@ -80,8 +80,8 @@ Nextflow versions use the upstream [`nf-ga4gh`][nf-ga4gh] plugin to submit
 tasks to Conquest's TES API.
 
 A Nextflow run's `workflow_engine_parameters` take a `revision` (a full
-commit SHA, required) and optionally `entry`, `profiles` and
-`main_script`. `main_script` is the path of the workflow's main script in
+commit SHA, required) and optionally `entry`, `profiles`,
+`main_script` and `co2footprint` (a preset's name; see below). `main_script` is the path of the workflow's main script in
 the repository, for example `workflows/qc/main.nf` for a repository with
 one workflow per folder: a relative path of letters, digits, `.`, `_` and
 `-` segments, without `.` or `..` segments, ending in `.nf` (a leading
@@ -101,24 +101,41 @@ configuration declares any other plugin.
 
 Optional plugins can be allowed on top, each pinned to one version per
 Nextflow version: today only `nf-co2footprint@1.2.1` (estimates of the
-tasks' energy use and emissions) for Nextflow 25.10.4. A deployment turns
-it on with `nextflow.co2footprint.enabled: true` in the chart
-(`CONQUEST_NEXTFLOW_CO2FOOTPRINT`, off by default). Conquest then asks the
-runner for it (`CONQUEST_NEXTFLOW_OPTIONAL_PLUGINS`), and the runner adds
-it to `NXF_PLUGINS_ALLOWED` only where its image carries that version in
-`NXF_PLUGINS_DIR` outside `/.nextflow` (`<dir>/nf-co2footprint-1.2.1`, with
-that `Plugin-Version` in its manifest); otherwise it logs why and leaves
-the plugin out. The runner image of `docker/nf-ga4gh-eoc/` carries it,
-checked against a SHA-512 pinned in its Dockerfile; the regular runner
-images don't, as their plugins live in `/.nextflow`, which runner pods
-replace with an empty volume. A workflow loads it with `id
-'nf-co2footprint@1.2.1'` in its configuration. `NXF_PLUGINS_ALLOWED` names
-plugins, not versions: a workflow that declares another version, or none,
-makes Nextflow fetch one from the plugin registry, unchecked, as for any
-allowed plugin the image doesn't carry. Without a `location` in its
-configuration the plugin looks for an AWS region (environment, the instance
-metadata address, the `aws` CLI); set one. Every figure it writes is an
-estimate.
+tasks' energy use and emissions) for Nextflow 25.10.4, for runs that pick
+one of the operator's presets. A deployment turns it on with
+`nextflow.co2footprint.enabled: true` in the chart
+(`CONQUEST_NEXTFLOW_CO2FOOTPRINT`, off by default) and defines presets in
+`nextflow.co2footprint.presets` (`CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS`,
+a JSON object): per name, the site's Electricity Maps zone (`location`, for
+example `FI` or `US-CAL-CISO`), its PUE (`pue`, 1.0 to 3.0) and the
+plugin's machine type (`machineType`: `local`, `compute cluster` or
+`cloud`). Names are lowercase letters, digits and dashes (at most 63). The
+server refuses to start on an invalid preset, an unknown field, or presets
+without the switch.
+
+A run picks a preset with `"co2footprint": "<name>"` in its
+`workflow_engine_parameters`. An unknown name, a deployment without presets
+or a Nextflow version without the plugin gets `400`. Conquest then asks the
+runner for the plugin (`CONQUEST_NEXTFLOW_OPTIONAL_PLUGINS`) and hands it
+the preset (`CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESET`). The runner adds the
+plugin to `NXF_PLUGINS_ALLOWED` only where its image carries the pinned
+version in `NXF_PLUGINS_DIR` outside `/.nextflow`
+(`<dir>/nf-co2footprint-1.2.1`, with that `Plugin-Version` in its
+manifest); otherwise the run fails, with the reason in its log, rather than
+run without the footprint it asked for. Conquest's own config then declares
+`id 'nf-co2footprint@1.2.1'` next to the platform plugins: Nextflow merges
+it after the workflow's config, and its plugins replace the workflow's, so
+the run gets the pinned version whatever version the workflow declares. It
+also sets the preset's `location`, `pue` and `machineType` and writes the
+plugin's trace, summary, report and data files (all on) to
+`/workspace/co2footprint/`; other plugin settings stay as the workflow's
+config sets them. Runs without a preset never get the plugin: Nextflow
+refuses a workflow that declares it.
+
+The runner image of `docker/nf-ga4gh-eoc/` carries the plugin, checked
+against a SHA-512 pinned in its Dockerfile; the regular runner images
+don't, as their plugins live in `/.nextflow`, which runner pods replace
+with an empty volume. Every figure the plugin writes is an estimate.
 
 The platform plugins are pinned per Nextflow version (`nf-ga4gh@1.4.0`
 and `nf-amazon@2.9.0` for 25.10.x). A runner image can pin other versions
@@ -1689,7 +1706,8 @@ No config files.
 | `CONQUEST_TASK_PROVENANCE`          | `true`               | Store remote tasks' provenance under their runs' outputs (see Remote tasks in WES task logs and their provenance) |
 | `CONQUEST_TASK_USAGE`               | `true`               | Store remote tasks' usage under their runs' outputs (see Remote tasks in WES task logs and their provenance) |
 | `CONQUEST_TASK_LOGS`                | `true`               | Store tasks' executor stdout and stderr under their runs' logs (see Remote tasks in WES task logs and their provenance) |
-| `CONQUEST_NEXTFLOW_CO2FOOTPRINT`    | `false`              | Allow the optional Nextflow plugin nf-co2footprint where the runner image carries it (see Supported Engines) |
+| `CONQUEST_NEXTFLOW_CO2FOOTPRINT`    | `false`              | Allow nf-co2footprint for runs with a preset, where the runner image carries it (see Supported Engines) |
+| `CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS`| (none)               | nf-co2footprint presets that runs pick by name, a JSON object (see Supported Engines) |
 | `CONQUEST_SERVICE_INFO_*`           | —                    | GA4GH service-info base fields (see Service info) |
 | `CONQUEST_RECONCILER_INTERVAL`      | `5s`                 | How often reconcilers poll K8s    |
 | `CONQUEST_ASYNC_DISPATCH`           | `true`               | Submit TES tasks in the background |

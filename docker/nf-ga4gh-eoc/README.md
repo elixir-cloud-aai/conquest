@@ -98,6 +98,13 @@ patches 0002 and 0003 come from the workflow tests of
   carries outside its `NXF_PLUGINS_ALLOWED`, are named in `plugin_optional`
   (`CHECK_OPTIONAL_PLUGINS`): the check allows them, as the runner does
   where a deployment allows them.
+- [`check-co2footprint.sh`](check-co2footprint.sh): checks in the image,
+  offline, that a run with Conquest's preset config
+  ([`co2footprint.config`](co2footprint.config), which a Go test keeps
+  equal to what Conquest renders) starts the pinned nf-co2footprint, not
+  another version that the workflow's config declares, and that the plugin
+  writes its files under `/workspace/co2footprint`. The `ghcr` workflow
+  runs it for matrix entries with `co2footprint_check`.
 
 ## Using it
 
