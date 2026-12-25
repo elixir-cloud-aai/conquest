@@ -13,6 +13,7 @@ import (
 	"github.com/anuragxxd/conquest/internal/runlog"
 	"github.com/anuragxxd/conquest/internal/runnerauth"
 	"github.com/anuragxxd/conquest/internal/storage"
+	"github.com/anuragxxd/conquest/internal/storagegw"
 )
 
 // MaxRunFilesURLExpiry caps CONQUEST_RUN_FILES_URL_EXPIRY: a presigned
@@ -174,6 +175,20 @@ type Config struct {
 	// before the upgrade (CONQUEST_STORAGE_GATEWAY_LEGACY_URLS, default
 	// true for now; a later release turns it off by default).
 	StorageGatewayLegacyURLs bool
+	// StorageGatewayPresignExpiry bounds each presigned URL the gateway's
+	// redirects hand out (CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY, from
+	// storagegw.MinPresignExpiry to storagegw.MaxPresignExpiry); zero: the
+	// gateway's default (15m).
+	StorageGatewayPresignExpiry time.Duration
+	// StorageGatewayGrace is how long after a task ends, unless it was
+	// canceled, its gateway URLs keep working
+	// (CONQUEST_STORAGE_GATEWAY_GRACE); zero: the gateway's default (10m).
+	StorageGatewayGrace time.Duration
+	// StorageGatewayMaxLifetime is how long after a task was created its
+	// gateway URLs work at most, whatever its state
+	// (CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME); zero: the gateway's default
+	// (168h).
+	StorageGatewayMaxLifetime time.Duration
 	// S3PublicEndpoint is the S3 endpoint as remote endpoints reach it, used
 	// in the gateway's presigned URLs. Default: S3Endpoint.
 	S3PublicEndpoint string
@@ -412,6 +427,29 @@ func Load() (*Config, error) {
 		if c.StorageGatewayPreviousSecret == "" {
 			return nil, fmt.Errorf("CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL needs CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET")
 		}
+	}
+	for _, d := range []struct {
+		key      string
+		min, max time.Duration // 0: none
+		dst      *time.Duration
+	}{
+		{"CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", storagegw.MinPresignExpiry, storagegw.MaxPresignExpiry, &c.StorageGatewayPresignExpiry},
+		{"CONQUEST_STORAGE_GATEWAY_GRACE", 0, 0, &c.StorageGatewayGrace},
+		{"CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME", 0, 0, &c.StorageGatewayMaxLifetime},
+	} {
+		v := strings.TrimSpace(os.Getenv(d.key))
+		if v == "" {
+			continue
+		}
+		parsed, err := time.ParseDuration(v)
+		if err != nil || parsed <= 0 || parsed < d.min || (d.max > 0 && parsed > d.max) {
+			limit := "above 0"
+			if d.max > 0 {
+				limit = fmt.Sprintf("from %s to %s", d.min, d.max)
+			}
+			return nil, fmt.Errorf("%s must be a duration %s, such as 30m, got %q", d.key, limit, v)
+		}
+		*d.dst = parsed
 	}
 	if c.StorageGatewayPreviousKeyID != "" && c.StorageGatewayPreviousSecret == "" {
 		return nil, fmt.Errorf("CONQUEST_STORAGE_GATEWAY_PREVIOUS_KEY_ID needs CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET")

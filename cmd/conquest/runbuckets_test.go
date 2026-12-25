@@ -188,10 +188,10 @@ func gatewayTest(t *testing.T) (*config.Config, http.Handler, func(taskID, bucke
 		{"url": "s3://conquest/v1/workflow-runs/stub/in.txt", "path": "/work/stub.txt"}
 	]}`)
 	tasks := taskByID{
-		"t1": {TaskID: "t1", RunID: "a", State: domain.StateRunning, TaskRequestPayload: payload},
-		"t0": {TaskID: "t0", State: domain.StateRunning, TaskRequestPayload: payload},
+		"t1": {TaskID: "t1", RunID: "a", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now()},
+		"t0": {TaskID: "t0", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now()},
 		// standalone TES task: its stub run has no run root
-		"t2": {TaskID: "t2", RunID: "stub", State: domain.StateRunning, TaskRequestPayload: payload},
+		"t2": {TaskID: "t2", RunID: "stub", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now()},
 	}
 	gw, st, err := newStorageGateway(cfg, storage.Layout{Bucket: "conquest", Version: "v1"}, tasks, access,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -292,4 +292,40 @@ func TestGatewayScopes(t *testing.T) {
 		}
 	}()
 	gatewayScope(remote.Scope(99))
+}
+
+// The server hands the gateway its lifetime settings: a task older than
+// CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME is refused while it still runs.
+func TestStorageGateway_MaxLifetimeSetting(t *testing.T) {
+	cfg := &config.Config{
+		S3Bucket:                  "conquest",
+		S3Endpoint:                "http://s3.internal:8333",
+		S3Region:                  "us-east-1",
+		StorageIsolation:          true,
+		StorageGatewaySecret:      strings.Repeat("s", 32),
+		StorageGatewayMaxLifetime: time.Hour,
+		InternalBaseURL:           "http://conquest.internal:8080",
+	}
+	t.Setenv("AWS_ACCESS_KEY_ID", testCreds.AccessKeyID)
+	t.Setenv("AWS_SECRET_ACCESS_KEY", testCreds.SecretAccessKey)
+	payload := []byte(`{"inputs": [{"url": "s3://conquest/v1/workflow-runs/a/in.txt", "path": "/work/in.txt"}]}`)
+	tasks := taskByID{
+		"young": {TaskID: "young", RunID: "a", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now().Add(-59 * time.Minute)},
+		"old":   {TaskID: "old", RunID: "a", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now().Add(-61 * time.Minute)},
+	}
+	gw, _, err := newStorageGateway(cfg, storage.Layout{Bucket: "conquest", Version: "v1"}, tasks, nil,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	gw.Routes(router)
+	for taskID, want := range map[string]int{"young": http.StatusTemporaryRedirect, "old": http.StatusGone} {
+		root, query, _ := strings.Cut(gw.TaskRoot("", taskID), "?")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, root+"/conquest/v1/workflow-runs/a/in.txt?"+query, nil))
+		if rec.Code != want {
+			t.Errorf("%s: status = %d, want %d: %s", taskID, rec.Code, want, rec.Body)
+		}
+	}
 }

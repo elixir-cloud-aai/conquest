@@ -664,6 +664,9 @@ func newStorageGateway(cfg *config.Config, layout storage.Layout, tasks storageg
 		PreviousUntil:  cfg.StorageGatewayPreviousUntil,
 		LegacyURLs:     cfg.StorageGatewayLegacyURLs,
 		Buckets:        []string{cfg.S3Bucket},
+		PresignExpiry:  cfg.StorageGatewayPresignExpiry,
+		Grace:          cfg.StorageGatewayGrace,
+		MaxLifetime:    cfg.StorageGatewayMaxLifetime,
 	}, tasks, presigner, log)
 	if err != nil {
 		return nil, nil, err
