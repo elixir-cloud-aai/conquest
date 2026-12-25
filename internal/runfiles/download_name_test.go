@@ -3,6 +3,8 @@ package runfiles
 import (
 	"net/http"
 	"testing"
+
+	"github.com/anuragxxd/conquest/internal/storage"
 )
 
 // Records and task logs that every task stores under the same base name
@@ -30,6 +32,15 @@ func TestDownloadName(t *testing.T) {
 		if got := downloadName(c.runID, c.rel); got != c.want {
 			t.Errorf("downloadName(%q, %q) = %q, want %q", c.runID, c.rel, got, c.want)
 		}
+	}
+}
+
+// Task log keys as storage builds them get the run-and-task name, so a
+// change of the key format can't silently drop it.
+func TestDownloadNameOfTaskLogKey(t *testing.T) {
+	rel := storage.TaskLogKey("t1", 2, 1, storage.StreamStderr)
+	if got, want := downloadName("r1", rel), "r1_t1_attempt-002_executor-1.stderr.log"; got != want {
+		t.Errorf("downloadName(%q) = %q, want %q", rel, got, want)
 	}
 }
 

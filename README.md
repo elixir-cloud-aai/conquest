@@ -1041,10 +1041,10 @@ needed.
   | `outputs/usage/<task ID>/attempt-<NNN>.json` | `<run ID>_<task ID>_usage_attempt-<NNN>.json` |
   | `logs/tasks/<task ID>/attempt-<NNN>/<file>` | `<run ID>_<task ID>_attempt-<NNN>_<file>` |
 
-  The file name follows RFC 6266: a quoted string of printable ASCII (`"` and `\`
-  escaped, other characters `_`), plus `filename*` (RFC 8187) with the
-  real UTF-8 name whenever a character was replaced. Names longer than 200
-  characters are shortened (an extension of up to 16 characters is
+  The file name follows RFC 6266: a quoted string of printable ASCII
+  (`"` and `\` escaped, other characters `_`), plus `filename*` (RFC
+  8187) with the real UTF-8 name whenever a character was replaced.
+  Names longer than 200 characters are shortened (an extension of up to 16 characters is
   kept, a longer one is cut with the rest), invalid UTF-8 becomes
   `_`, and an empty name becomes `download`. A script that reads the URL
   with `fetch()` gets the content as before. The S3 endpoint must honour

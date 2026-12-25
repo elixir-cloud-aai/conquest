@@ -216,6 +216,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "run storage unavailable")
 		return
 	}
+	// names and keys use the stored run's ID (equal to the path's here)
 	if inline {
 		s.serveInline(ctx, w, r, client, bucket, key, run.RunID, rel)
 		return
