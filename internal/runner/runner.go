@@ -69,6 +69,10 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	for _, note := range notes {
 		log.Warn("nextflow optional plugin not allowed", "reason", note)
 	}
+	co2Preset, err := runCO2Preset(os.Getenv, pluginsAllowed, notes)
+	if err != nil {
+		return err
+	}
 
 	// Generate Nextflow config.
 	nfCfg := adapter.NextflowRunConfig{
@@ -86,6 +90,7 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		S3Region:        cfg.S3Region,
 		WorkflowParams:  workflowParams,
 		RunnerToken:     os.Getenv(runnerauth.EnvToken),
+		CO2Footprint:    co2Preset,
 	}
 
 	gen, err := adapter.GenerateNextflowConfig(nfCfg)
@@ -109,6 +114,14 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		"config_file", workspaceDir+"/nextflow.config",
 		"cli_args", gen.CLIArgs,
 	)
+
+	if co2Preset != nil {
+		// the plugin writes its files there, not to s3:// (Path.of)
+		if err := os.MkdirAll(nfengine.CO2FootprintDir, 0o755); err != nil {
+			return fmt.Errorf("create %s: %w", nfengine.CO2FootprintDir, err)
+		}
+		log.Info("nf-co2footprint preset", "location", co2Preset.Location, "pue", co2Preset.PUE, "machine_type", co2Preset.MachineType)
+	}
 
 	// Create run log file.
 	logFile, err := os.Create(workspaceDir + "/run.log")
@@ -177,6 +190,29 @@ func nextflowEnv(environ []string, pluginsAllowed string) []string {
 		env = append(env, "NXF_PLUGINS_ALLOWED="+pluginsAllowed)
 	}
 	return env
+}
+
+// runCO2Preset returns the run's nf-co2footprint preset (nfengine.
+// EnvCO2Preset; nil: none), checked again here. A run with a preset needs
+// the plugin in allowed (from optionalPluginsAllowed, whose notes say why
+// it isn't): it fails rather than run without the footprint it asked for.
+func runCO2Preset(getenv func(string) string, allowed string, notes []string) (*nfengine.CO2Preset, error) {
+	raw := getenv(nfengine.EnvCO2Preset)
+	if raw == "" {
+		return nil, nil
+	}
+	preset, err := nfengine.ParseCO2Preset(raw)
+	if err != nil {
+		return nil, fmt.Errorf("co2footprint preset: %w", err)
+	}
+	if !slices.Contains(strings.Split(allowed, ","), nfengine.PluginCO2Footprint) {
+		why := "not allowed"
+		if len(notes) > 0 {
+			why = strings.Join(notes, "; ")
+		}
+		return nil, fmt.Errorf("co2footprint preset: %s: %s", nfengine.PluginCO2Footprint, why)
+	}
+	return &preset, nil
 }
 
 // optionalPluginsAllowed returns NXF_PLUGINS_ALLOWED for Nextflow: the

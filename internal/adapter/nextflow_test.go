@@ -304,3 +304,53 @@ func TestWriteAuthConfig(t *testing.T) {
 		t.Fatalf("mode %v, want 0600", info.Mode().Perm())
 	}
 }
+
+// With a preset, the run's config declares the pinned plugin version next
+// to the platform plugins (Conquest's -c config is merged last, and its
+// plugins replace the workflow's) and the preset's block; without, neither.
+func TestGenerateNextflowConfig_CO2Preset(t *testing.T) {
+	runtime, err := nfengine.ResolveRuntime("25.10.4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := NextflowRunConfig{
+		RunID:           "019d1234",
+		Runtime:         runtime,
+		RepoURL:         "https://github.com/org/repo",
+		Revision:        "a3f5c8e1b2d4f6a8c0e2d4f6a8b0c2d4e6f8a0b2",
+		WorkDirURI:      "s3://bucket/work/",
+		InternalTESBase: "http://conquest.svc/internal/runs/019d1234",
+		S3Endpoint:      "http://minio:9000",
+		CO2Footprint:    &nfengine.CO2Preset{Location: "FI", PUE: 1.4, MachineType: "compute cluster"},
+	}
+	gen, err := GenerateNextflowConfig(cfg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	plugins := gen.ConfigContent[strings.Index(gen.ConfigContent, "plugins {"):]
+	plugins = plugins[:strings.Index(plugins, "}")]
+	if !strings.Contains(plugins, "  id 'nf-co2footprint@1.2.1'\n") || !strings.Contains(plugins, "id 'nf-ga4gh@") {
+		t.Errorf("plugins block %q: want the platform plugins and nf-co2footprint@1.2.1", plugins)
+	}
+	if !strings.HasSuffix(gen.ConfigContent, nfengine.CO2FootprintConfig(*cfg.CO2Footprint)) {
+		t.Errorf("config doesn't end with the preset's block:\n%s", gen.ConfigContent)
+	}
+
+	cfg.CO2Footprint = nil
+	if gen, err = GenerateNextflowConfig(cfg); err != nil || strings.Contains(gen.ConfigContent, "co2footprint") {
+		t.Errorf("without a preset: err %v, config:\n%s", err, gen.ConfigContent)
+	}
+
+	// a runtime without the plugin, or an invalid preset: refused
+	other, _ := nfengine.ResolveRuntime("25.10.2")
+	cfg.Runtime = other
+	cfg.CO2Footprint = &nfengine.CO2Preset{Location: "FI", PUE: 1.4, MachineType: "local"}
+	if _, err := GenerateNextflowConfig(cfg); err == nil {
+		t.Error("25.10.2 with a preset: accepted")
+	}
+	cfg.Runtime = runtime
+	cfg.CO2Footprint = &nfengine.CO2Preset{Location: "FI'}\nprocess.executor='local", PUE: 1.4, MachineType: "local"}
+	if _, err := GenerateNextflowConfig(cfg); err == nil {
+		t.Error("invalid preset: accepted")
+	}
+}

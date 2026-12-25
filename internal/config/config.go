@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/anuragxxd/conquest/internal/cors"
+	nfengine "github.com/anuragxxd/conquest/internal/engine/nextflow"
 	"github.com/anuragxxd/conquest/internal/runbucket"
 	"github.com/anuragxxd/conquest/internal/runlog"
 	"github.com/anuragxxd/conquest/internal/runnerauth"
@@ -136,6 +137,10 @@ type Config struct {
 	// image carries that version (CONQUEST_NEXTFLOW_CO2FOOTPRINT, default
 	// false; see internal/engine/nextflow, OptionalPlugins).
 	NextflowCO2Footprint bool
+	// NextflowCO2Presets are the operator's nf-co2footprint settings that
+	// runs pick by name (CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS, a JSON
+	// object; needs NextflowCO2Footprint). Empty: runs can't use the plugin.
+	NextflowCO2Presets map[string]nfengine.CO2Preset
 	// TaskLogs stores the executors' stdout and stderr of each task that
 	// ends, where its backend reports them (remote TES endpoints), under
 	// its run's logs (CONQUEST_TASK_LOGS, default true; see
@@ -277,6 +282,13 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	nextflowCO2Presets, err := nfengine.ParseCO2Presets(os.Getenv("CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS"))
+	if err != nil {
+		return nil, fmt.Errorf("parse CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS: %w", err)
+	}
+	if len(nextflowCO2Presets) > 0 && !nextflowCO2Footprint {
+		return nil, fmt.Errorf("CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS needs CONQUEST_NEXTFLOW_CO2FOOTPRINT=true")
+	}
 
 	nextflowRunnerImages := map[string]string{}
 	if raw := strings.TrimSpace(os.Getenv("CONQUEST_NEXTFLOW_RUNNER_IMAGES")); raw != "" {
@@ -321,6 +333,7 @@ func Load() (*Config, error) {
 		TaskUsage:                     taskUsage,
 		TaskLogs:                      taskLogs,
 		NextflowCO2Footprint:          nextflowCO2Footprint,
+		NextflowCO2Presets:            nextflowCO2Presets,
 		PublicURL:                     strings.TrimSpace(os.Getenv("CONQUEST_PUBLIC_URL")),
 		StorageGatewaySecret:          os.Getenv("CONQUEST_STORAGE_GATEWAY_SECRET"),
 		StorageGatewayKeyID:           strings.TrimSpace(os.Getenv("CONQUEST_STORAGE_GATEWAY_KEY_ID")),

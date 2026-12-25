@@ -164,3 +164,31 @@ func TestOptionalPluginsAllowedOtherRuntime(t *testing.T) {
 		t.Fatalf("got %q, notes %v; want nf-ga4gh and a note", got, notes)
 	}
 }
+
+// A run with a preset gets it only where the runner allowed the plugin;
+// otherwise the run fails, never runs without the footprint it asked for.
+func TestRunCO2Preset(t *testing.T) {
+	const preset = `{"location":"FI","pue":1.4,"machineType":"compute cluster"}`
+	got, err := runCO2Preset(env(map[string]string{nfengine.EnvCO2Preset: preset}), "nf-ga4gh,nf-co2footprint", nil)
+	if err != nil || got == nil || *got != (nfengine.CO2Preset{Location: "FI", PUE: 1.4, MachineType: "compute cluster"}) {
+		t.Fatalf("preset %v, err %v", got, err)
+	}
+	if got, err := runCO2Preset(env(nil), "nf-ga4gh", nil); err != nil || got != nil {
+		t.Fatalf("no preset: %v, %v", got, err)
+	}
+	for name, c := range map[string]struct {
+		preset, allowed string
+		notes           []string
+		wantErr         string
+	}{
+		"not allowed":   {preset, "nf-ga4gh", []string{"nf-co2footprint@1.2.1: the image doesn't carry it"}, "image doesn't carry it"},
+		"no allow list": {preset, "", nil, "not allowed"},
+		"invalid":       {`{"location":"FI","pue":7,"machineType":"local"}`, "nf-ga4gh,nf-co2footprint", nil, "pue"},
+		"extra field":   {`{"location":"FI","pue":1.4,"machineType":"local","emApiKey":"x"}`, "nf-ga4gh,nf-co2footprint", nil, "emApiKey"},
+	} {
+		_, err := runCO2Preset(env(map[string]string{nfengine.EnvCO2Preset: c.preset}), c.allowed, c.notes)
+		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+			t.Errorf("%s: err %v, want one containing %q", name, err, c.wantErr)
+		}
+	}
+}

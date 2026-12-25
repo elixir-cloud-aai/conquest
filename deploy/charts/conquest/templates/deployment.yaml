@@ -320,6 +320,15 @@ spec:
             {{- $co2footprint := (.Values.nextflow | default dict).co2footprint | default dict }}
             - name: CONQUEST_NEXTFLOW_CO2FOOTPRINT
               value: {{ ternary "true" "false" (eq (toString $co2footprint.enabled) "true") | quote }}
+            {{- with $co2footprint.presets }}
+            {{- /* pue as a number: --set gives strings */}}
+            {{- $presets := dict }}
+            {{- range $name, $preset := . }}
+            {{- $_ := set $presets $name (set (deepCopy ($preset | default dict)) "pue" (float64 ($preset | default dict).pue)) }}
+            {{- end }}
+            - name: CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS
+              value: {{ toJson $presets | quote }}
+            {{- end }}
             {{- /* toString: an unquoted 0 (off) is a value too */}}
             {{- $runLogInterval := (.Values.runLog | default dict).interval }}
             {{- if and (not (kindIs "invalid" $runLogInterval)) (ne (toString $runLogInterval) "") }}

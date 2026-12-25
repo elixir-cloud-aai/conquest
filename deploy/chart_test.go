@@ -456,6 +456,31 @@ func TestChart_NextflowCO2Footprint(t *testing.T) {
 	}
 }
 
+// nextflow.co2footprint.presets sets CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS
+// (JSON); unset without presets.
+func TestChart_NextflowCO2Presets(t *testing.T) {
+	if v, ok := serverEnv(t, mustRender(t))["CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS"]; ok {
+		t.Errorf("default CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS = %q, want unset", v)
+	}
+	v := serverEnv(t, mustRender(t,
+		"nextflow.co2footprint.enabled=true",
+		"nextflow.co2footprint.presets.tesk-fi.location=FI",
+		"nextflow.co2footprint.presets.tesk-fi.pue=1.4",
+		"nextflow.co2footprint.presets.tesk-fi.machineType=compute cluster",
+	))["CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS"]
+	if v != `{"tesk-fi":{"location":"FI","machineType":"compute cluster","pue":1.4}}` {
+		t.Errorf("CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS = %q", v)
+	}
+	v = serverEnv(t, mustRender(t,
+		"nextflow.co2footprint.presets.site-b.location=DE",
+		"nextflow.co2footprint.presets.site-b.pue=1",
+		"nextflow.co2footprint.presets.site-b.machineType=cloud",
+	))["CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS"]
+	if v != `{"site-b":{"location":"DE","machineType":"cloud","pue":1}}` {
+		t.Errorf("integer PUE: CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS = %q", v)
+	}
+}
+
 // runLog.interval sets CONQUEST_RUN_LOG_INTERVAL; unset by default
 // (the server's default, 30s).
 func TestChart_RunLogInterval(t *testing.T) {
