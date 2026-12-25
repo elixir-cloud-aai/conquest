@@ -2,8 +2,10 @@ package adapter
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
+	nfengine "github.com/anuragxxd/conquest/internal/engine/nextflow"
 	"github.com/anuragxxd/conquest/internal/storage"
 )
 
@@ -197,4 +199,53 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatalf("marshal: %v", err)
 	}
 	return string(b)
+}
+
+// With CO2Footprint on, a run of a runtime with nf-co2footprint as an
+// optional plugin asks its runner for it (nfengine.EnvOptionalPlugins);
+// the runner allows it only where the image carries it.
+func TestNextflowRunAdapter_PrepareRun_OptionalCO2Footprint(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		on      bool
+		version string
+		want    bool
+	}{
+		{"on, 25.10.4", true, "25.10.4", true},
+		{"off, 25.10.4", false, "25.10.4", false},
+		{"on, 25.10.2", true, "25.10.2", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := NewNextflowRunAdapter(NextflowRunAdapterConfig{
+				DefaultRunnerImage:    "example.com/conquest-nf-24.10.4-runner:latest",
+				RunnerImagesByVersion: map[string]string{"25.10.2": "example.com/r:25.10.2", "25.10.4": "example.com/r:25.10.4"},
+				InternalBaseURL:       "http://conquest.services.svc.cluster.local",
+				S3Endpoint:            "http://minio:9000",
+				S3Region:              "us-east-1",
+				CO2Footprint:          c.on,
+			})
+			prepared, err := a.PrepareRun("run-123", SubmissionRequest{
+				WorkflowType:             "NFL",
+				WorkflowTypeVersion:      "DSL2",
+				WorkflowURL:              "https://github.com/nf-core/rnaseq",
+				WorkflowEngineVersion:    c.version,
+				WorkflowEngineParameters: json.RawMessage(`{"revision":"13328f73915ceda9bb794caee2f662230c5a33b6"}`),
+			}, storage.Layout{Bucket: "conquest", Version: "v1"})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			got := ""
+			for _, e := range prepared.RunnerSpec.Env {
+				if e.Name == nfengine.EnvOptionalPlugins {
+					got = e.Value
+				}
+				if e.Name == "NXF_PLUGINS_ALLOWED" && strings.Contains(e.Value, nfengine.PluginCO2Footprint) {
+					t.Fatalf("NXF_PLUGINS_ALLOWED = %q: only the runner may add the plugin", e.Value)
+				}
+			}
+			if (got == nfengine.PluginCO2Footprint) != c.want || (!c.want && got != "") {
+				t.Fatalf("%s = %q, want set: %v", nfengine.EnvOptionalPlugins, got, c.want)
+			}
+		})
+	}
 }

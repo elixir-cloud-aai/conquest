@@ -131,6 +131,11 @@ type Config struct {
 	// TaskUsage does the same with each remote task's usage record
 	// (CONQUEST_TASK_USAGE, default true).
 	TaskUsage bool
+	// NextflowCO2Footprint allows the optional Nextflow plugin
+	// nf-co2footprint where the Nextflow runtime pins it and the runner
+	// image carries that version (CONQUEST_NEXTFLOW_CO2FOOTPRINT, default
+	// false; see internal/engine/nextflow, OptionalPlugins).
+	NextflowCO2Footprint bool
 	// TaskLogs stores the executors' stdout and stderr of each task that
 	// ends, where its backend reports them (remote TES endpoints), under
 	// its run's logs (CONQUEST_TASK_LOGS, default true; see
@@ -268,6 +273,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	nextflowCO2Footprint, err := envBoolStrict("CONQUEST_NEXTFLOW_CO2FOOTPRINT", false)
+	if err != nil {
+		return nil, err
+	}
 
 	nextflowRunnerImages := map[string]string{}
 	if raw := strings.TrimSpace(os.Getenv("CONQUEST_NEXTFLOW_RUNNER_IMAGES")); raw != "" {
@@ -311,6 +320,7 @@ func Load() (*Config, error) {
 		TaskProvenance:                taskProvenance,
 		TaskUsage:                     taskUsage,
 		TaskLogs:                      taskLogs,
+		NextflowCO2Footprint:          nextflowCO2Footprint,
 		PublicURL:                     strings.TrimSpace(os.Getenv("CONQUEST_PUBLIC_URL")),
 		StorageGatewaySecret:          os.Getenv("CONQUEST_STORAGE_GATEWAY_SECRET"),
 		StorageGatewayKeyID:           strings.TrimSpace(os.Getenv("CONQUEST_STORAGE_GATEWAY_KEY_ID")),

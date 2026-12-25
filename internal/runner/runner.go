@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/anuragxxd/conquest/internal/adapter"
@@ -63,6 +65,10 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		return fmt.Errorf("resolve nextflow runtime: %w", err)
 	}
 	log.Info("nextflow platform plugins", "plugins", pluginIdentifiers(runtime.PlatformPlugins))
+	pluginsAllowed, notes := optionalPluginsAllowed(runtime, os.Getenv)
+	for _, note := range notes {
+		log.Warn("nextflow optional plugin not allowed", "reason", note)
+	}
 
 	// Generate Nextflow config.
 	nfCfg := adapter.NextflowRunConfig{
@@ -115,9 +121,14 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	nfCmd := exec.CommandContext(ctx, "nextflow", gen.CLIArgs...)
 	nfCmd.Dir = workspaceDir
 	nfCmd.Env = append(os.Environ(),
-		"NXF_HOME=/.nextflow",
+		"NXF_HOME="+nxfHome,
 		"NXF_ANSI_LOG=false",
 	)
+	if pluginsAllowed != os.Getenv("NXF_PLUGINS_ALLOWED") {
+		// the last value of a duplicate key wins (os/exec)
+		nfCmd.Env = append(nfCmd.Env, "NXF_PLUGINS_ALLOWED="+pluginsAllowed)
+		log.Info("nextflow plugins allowed", "plugins", pluginsAllowed)
+	}
 
 	// Tee stdout/stderr to both the log file and our stdout.
 	multiOut := io.MultiWriter(os.Stdout, logFile)
@@ -148,6 +159,68 @@ func resolveRuntime(version string, getenv func(string) string) (nfengine.Runtim
 		return nfengine.Runtime{}, err
 	}
 	return runtime.WithPluginPins(getenv(nfengine.EnvPluginPins))
+}
+
+// nxfHome is the NXF_HOME of Nextflow in the runner; runner pods mount an
+// empty volume there (internal/backend/k8s), so nothing an image installs
+// below it reaches Nextflow.
+const nxfHome = "/.nextflow"
+
+// optionalPluginsAllowed returns NXF_PLUGINS_ALLOWED for Nextflow: the
+// runner's own (set by Conquest) with each optional plugin of the runtime
+// that Conquest asks for (nfengine.EnvOptionalPlugins) and that the image
+// carries in its pinned version, as <NXF_PLUGINS_DIR>/<id>-<version>, with
+// NXF_PLUGINS_DIR absolute and outside NXF_HOME. Only a version the image
+// carries is allowed, never one Nextflow would download. notes say why a
+// plugin that was asked for isn't allowed. Without an allow list, Nextflow
+// allows every plugin, and the list stays empty.
+func optionalPluginsAllowed(runtime nfengine.Runtime, getenv func(string) string) (string, []string) {
+	base := strings.TrimSpace(getenv("NXF_PLUGINS_ALLOWED"))
+	asked := strings.TrimSpace(getenv(nfengine.EnvOptionalPlugins))
+	if asked == "" || base == "" {
+		return base, nil
+	}
+	allowed := strings.Split(base, ",")
+	var notes []string
+	for _, id := range strings.Split(asked, ",") {
+		id = strings.TrimSpace(id)
+		if id == "" || slices.Contains(allowed, id) {
+			continue
+		}
+		p, ok := runtime.OptionalPlugin(id)
+		if !ok {
+			notes = append(notes, fmt.Sprintf("%s is no optional plugin of Nextflow %s", id, runtime.Version))
+			continue
+		}
+		if err := bundled(p, getenv); err != nil {
+			notes = append(notes, fmt.Sprintf("%s: %v", p.Identifier(), err))
+			continue
+		}
+		allowed = append(allowed, id)
+	}
+	return strings.Join(allowed, ","), notes
+}
+
+// bundled checks that the image carries plugin p in NXF_PLUGINS_DIR, an
+// absolute directory outside NXF_HOME.
+func bundled(p nfengine.Plugin, getenv func(string) string) error {
+	dir := getenv("NXF_PLUGINS_DIR")
+	if dir == "" || !filepath.IsAbs(dir) {
+		return fmt.Errorf("NXF_PLUGINS_DIR %q is not an absolute directory of the image", dir)
+	}
+	home := getenv("NXF_HOME")
+	if home == "" {
+		home = nxfHome
+	}
+	if rel, err := filepath.Rel(filepath.Clean(home), filepath.Clean(dir)); err == nil &&
+		(rel == "." || !strings.HasPrefix(rel, "..")) {
+		return fmt.Errorf("NXF_PLUGINS_DIR %s is inside NXF_HOME %s, which runner pods replace", dir, home)
+	}
+	path := filepath.Join(dir, p.ID+"-"+p.Version)
+	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
+		return fmt.Errorf("the image doesn't carry it (no directory %s)", path)
+	}
+	return nil
 }
 
 func pluginIdentifiers(plugins []nfengine.Plugin) []string {

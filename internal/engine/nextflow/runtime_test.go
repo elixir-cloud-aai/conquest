@@ -184,3 +184,39 @@ func TestWithPluginPins_RejectsInvalidPins(t *testing.T) {
 		}
 	}
 }
+
+// Optional plugins are pinned per runtime and never allowed by default:
+// nf-co2footprint 1.2.1 (built for Nextflow 25.10) only for 25.10.4.
+func TestResolveRuntime_OptionalPlugins(t *testing.T) {
+	for _, version := range SupportedVersions() {
+		rt, err := ResolveRuntime(version)
+		if err != nil {
+			t.Fatalf("ResolveRuntime(%q): %v", version, err)
+		}
+		p, ok := rt.OptionalPlugin(PluginCO2Footprint)
+		if version == "25.10.4" {
+			if !ok || p.Identifier() != "nf-co2footprint@1.2.1" {
+				t.Fatalf("25.10.4 optional nf-co2footprint = %+v, %v; want nf-co2footprint@1.2.1", p, ok)
+			}
+		} else if ok {
+			t.Fatalf("Nextflow %s has optional nf-co2footprint %+v, want none", version, p)
+		}
+		if slices.Contains(rt.AllowedPlugins, PluginCO2Footprint) {
+			t.Fatalf("Nextflow %s allows nf-co2footprint by default", version)
+		}
+	}
+}
+
+// The optional plugins of a resolved runtime are a copy: changing them
+// doesn't change the policy.
+func TestResolveRuntime_OptionalPluginsAreCopied(t *testing.T) {
+	rt, err := ResolveRuntime("25.10.4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.OptionalPlugins[0].Version = "9.9.9"
+	again, _ := ResolveRuntime("25.10.4")
+	if p, _ := again.OptionalPlugin(PluginCO2Footprint); p.Version != "1.2.1" {
+		t.Fatalf("policy changed through a copy: %+v", p)
+	}
+}

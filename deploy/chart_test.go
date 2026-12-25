@@ -438,6 +438,24 @@ func TestChart_TaskRecords(t *testing.T) {
 	}
 }
 
+// nextflow.co2footprint.enabled sets CONQUEST_NEXTFLOW_CO2FOOTPRINT; off
+// by default, on only when given as true.
+func TestChart_NextflowCO2Footprint(t *testing.T) {
+	if v := serverEnv(t, mustRender(t))["CONQUEST_NEXTFLOW_CO2FOOTPRINT"]; v != "false" {
+		t.Errorf("default CONQUEST_NEXTFLOW_CO2FOOTPRINT = %q, want false", v)
+	}
+	for set, want := range map[string]string{
+		"nextflow.co2footprint.enabled=true":         "true",
+		"string:nextflow.co2footprint.enabled=true":  "true",
+		"nextflow.co2footprint.enabled=false":        "false",
+		"string:nextflow.co2footprint.enabled=false": "false",
+	} {
+		if v := serverEnv(t, mustRender(t, set))["CONQUEST_NEXTFLOW_CO2FOOTPRINT"]; v != want {
+			t.Errorf("%s: CONQUEST_NEXTFLOW_CO2FOOTPRINT = %q, want %q", set, v, want)
+		}
+	}
+}
+
 // runLog.interval sets CONQUEST_RUN_LOG_INTERVAL; unset by default
 // (the server's default, 30s).
 func TestChart_RunLogInterval(t *testing.T) {

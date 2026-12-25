@@ -317,6 +317,9 @@ spec:
             {{- $taskUsage := .Values.taskUsage | default dict }}
             - name: CONQUEST_TASK_USAGE
               value: {{ ternary "false" "true" (eq (toString $taskUsage.enabled) "false") | quote }}
+            {{- $co2footprint := (.Values.nextflow | default dict).co2footprint | default dict }}
+            - name: CONQUEST_NEXTFLOW_CO2FOOTPRINT
+              value: {{ ternary "true" "false" (eq (toString $co2footprint.enabled) "true") | quote }}
             {{- /* toString: an unquoted 0 (off) is a value too */}}
             {{- $runLogInterval := (.Values.runLog | default dict).interval }}
             {{- if and (not (kindIs "invalid" $runLogInterval)) (ne (toString $runLogInterval) "") }}

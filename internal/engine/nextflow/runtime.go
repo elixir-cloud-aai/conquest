@@ -26,6 +26,34 @@ type Runtime struct {
 	Version         string
 	PlatformPlugins []Plugin
 	AllowedPlugins  []string
+	// OptionalPlugins are plugins that a deployment may allow in addition
+	// to AllowedPlugins, each in exactly this version: Conquest asks the
+	// runner for them (EnvOptionalPlugins), and the runner allows one only
+	// where its image carries that version (internal/runner). None is
+	// allowed by default.
+	OptionalPlugins []Plugin
+}
+
+// PluginCO2Footprint is nf-co2footprint, which estimates the energy use and
+// emissions of a run's tasks: an optional plugin, allowed with the
+// deployment's switch (CONQUEST_NEXTFLOW_CO2FOOTPRINT).
+const PluginCO2Footprint = "nf-co2footprint"
+
+// EnvOptionalPlugins is the environment variable that Conquest sets on a
+// Nextflow runner pod: the comma-separated IDs of the runtime's optional
+// plugins that the deployment allows. The runner adds each to
+// NXF_PLUGINS_ALLOWED only where its image carries the pinned version
+// outside NXF_HOME.
+const EnvOptionalPlugins = "CONQUEST_NEXTFLOW_OPTIONAL_PLUGINS"
+
+// OptionalPlugin returns the optional plugin with the ID id, if rt has one.
+func (rt Runtime) OptionalPlugin(id string) (Plugin, bool) {
+	for _, p := range rt.OptionalPlugins {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Plugin{}, false
 }
 
 var (
@@ -38,6 +66,12 @@ var (
 	platformPlugins25_10 = []Plugin{
 		{ID: "nf-ga4gh", Version: "1.4.0"},
 		{ID: "nf-amazon", Version: "2.9.0"},
+	}
+	// nf-co2footprint 1.2.1 is the newest release for Nextflow 25.10 (1.3.0
+	// and later need 26.04); only 25.10.4 has a runner image that carries
+	// it (docker/nf-ga4gh-eoc)
+	optionalPlugins25_10_4 = []Plugin{
+		{ID: PluginCO2Footprint, Version: "1.2.1"},
 	}
 	allowedPlugins = []string{
 		"nf-ga4gh",
@@ -68,6 +102,7 @@ var (
 			Version:         "25.10.4",
 			PlatformPlugins: clonePlugins(platformPlugins25_10),
 			AllowedPlugins:  allowedPlugins,
+			OptionalPlugins: clonePlugins(optionalPlugins25_10_4),
 		},
 	}
 )
@@ -105,6 +140,7 @@ func ResolveRuntime(requested string) (Runtime, error) {
 	}
 	rt.PlatformPlugins = clonePlugins(rt.PlatformPlugins)
 	rt.AllowedPlugins = append([]string(nil), rt.AllowedPlugins...)
+	rt.OptionalPlugins = clonePlugins(rt.OptionalPlugins)
 
 	return rt, nil
 }
@@ -132,6 +168,7 @@ func (rt Runtime) WithPluginPins(pins string) (Runtime, error) {
 	out := rt
 	out.PlatformPlugins = clonePlugins(rt.PlatformPlugins)
 	out.AllowedPlugins = append([]string(nil), rt.AllowedPlugins...)
+	out.OptionalPlugins = clonePlugins(rt.OptionalPlugins)
 
 	seen := map[string]bool{}
 	for _, entry := range strings.Fields(pins) {

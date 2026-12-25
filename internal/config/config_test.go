@@ -492,6 +492,23 @@ func TestLoad_TaskUsage(t *testing.T) {
 	}
 }
 
+func TestLoad_NextflowCO2Footprint(t *testing.T) {
+	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+	t.Setenv("CONQUEST_NEXTFLOW_CO2FOOTPRINT", "")
+	cfg, err := Load()
+	if err != nil || cfg.NextflowCO2Footprint {
+		t.Fatalf("nf-co2footprint %v, err %v; want off by default", cfg != nil && cfg.NextflowCO2Footprint, err)
+	}
+	t.Setenv("CONQUEST_NEXTFLOW_CO2FOOTPRINT", "true")
+	if cfg, err = Load(); err != nil || !cfg.NextflowCO2Footprint {
+		t.Fatalf("nf-co2footprint %v, err %v; want on", cfg != nil && cfg.NextflowCO2Footprint, err)
+	}
+	t.Setenv("CONQUEST_NEXTFLOW_CO2FOOTPRINT", "nope")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_NEXTFLOW_CO2FOOTPRINT") {
+		t.Fatalf("err %v, want one naming CONQUEST_NEXTFLOW_CO2FOOTPRINT", err)
+	}
+}
+
 func TestLoad_RunLogInterval(t *testing.T) {
 	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
 	t.Setenv("CONQUEST_RUN_LOG_INTERVAL", "")

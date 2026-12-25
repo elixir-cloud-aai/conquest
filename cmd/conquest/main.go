@@ -138,6 +138,7 @@ func run(log *slog.Logger) error {
 			InternalBaseURL:       cfg.InternalBaseURL,
 			S3Endpoint:            cfg.S3Endpoint,
 			S3Region:              cfg.S3Region,
+			CO2Footprint:          cfg.NextflowCO2Footprint,
 		}),
 	}
 	if cfg.WDLRunnerImage != "" || len(cfg.WDLRunnerImages) > 0 {
