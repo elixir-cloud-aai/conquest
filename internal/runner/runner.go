@@ -146,10 +146,16 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 
 	log.Info("executing nextflow", "cmd", "nextflow "+strings.Join(gen.CLIArgs, " "))
 
-	nfErr := runWithRunLogUploads(ctx, runLogTarget{
-		Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
-		RunID: cfg.RunID, Key: cfg.RunLogKey, Path: workspaceDir + "/run.log",
-	}, log, nfCmd.Run)
+	run := func() error {
+		return runWithRunLogUploads(ctx, runLogTarget{
+			Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
+			RunID: cfg.RunID, Key: cfg.RunLogKey, Path: workspaceDir + "/run.log",
+		}, log, nfCmd.Run)
+	}
+	// after the run log, whatever Nextflow's outcome
+	nfErr := withCO2Upload(run, co2Preset != nil, func() {
+		uploadCO2Footprint(ctx, cfg, nfengine.CO2FootprintDir, log)
+	})()
 
 	if nfErr != nil {
 		return fmt.Errorf("nextflow execution failed: %w", nfErr)

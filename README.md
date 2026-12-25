@@ -199,8 +199,9 @@ whatever version the workflow declares, or none. The config also sets the
 preset's `location`, `pue` and `machineType`, and turns on the plugin's
 trace, summary, report and data files, written to
 `/workspace/co2footprint/` in the runner pod. Other plugin settings stay as
-the workflow's config sets them. These files are not yet among the run's
-outputs: they stay in the runner pod and go with it.
+the workflow's config sets them. When Nextflow exits, also after a
+failed run, the runner uploads these files to the run's
+`outputs/co2footprint/` (see Run files).
 
 Runs without a preset never get the plugin: Conquest's config replaces the
 workflow's `plugins` block without it, and `NXF_PLUGINS_ALLOWED` leaves it
@@ -982,6 +983,23 @@ needed.
   stays older. In a bucket with versioning, each upload leaves a version
   of the whole log behind: expire noncurrent versions with a lifecycle
   rule.
+- **nf-co2footprint files:** for a run with an nf-co2footprint preset (see
+  nf-co2footprint presets), the runner uploads the plugin's files from
+  `/workspace/co2footprint/` to `outputs/co2footprint/`
+  (`co2footprint_trace.txt`, `co2footprint_summary.txt`,
+  `co2footprint_report.html`, `co2footprint_data.yaml`) when Nextflow
+  exits, also after a failed run, after the run log's last upload (giving
+  up after 2 minutes, or 5 s once the runner is stopped). These keys belong
+  to the runner: they replace objects that the workflow published under the
+  same names. When the runner is stopped, Nextflow is killed before the
+  plugin finishes, so a stopped run gets at most a partial trace. As the
+  run's own code (local processes) can write that folder, the runner reads
+  only these names, never through a symlink (also not for the folder
+  itself) and never from a FIFO or another non-regular file, and only files
+  of at most 16 MiB; it logs and skips anything else. A failed upload
+  doesn't change the run's outcome, and a file the plugin didn't write is
+  missing from the outputs. The files are the run's own data, not attested:
+  the run's code can change them, so they are no evidence for accounting.
 - **Who:** the route sits with the WES API: the same authentication (no or
   an invalid token: `401`), ownership (another caller's run: `404`, see Run
   owners) and CORS as the run.
