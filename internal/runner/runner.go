@@ -156,19 +156,18 @@ func resolveRuntime(version string, getenv func(string) string) (nfengine.Runtim
 	return runtime.WithPluginPins(getenv(nfengine.EnvPluginPins))
 }
 
-// nxfHome is the NXF_HOME of Nextflow in the runner; runner pods mount an
-// empty volume there (internal/backend/k8s), so nothing an image installs
-// below it reaches Nextflow.
-const nxfHome = "/.nextflow"
+// nxfHome is the NXF_HOME of Nextflow in the runner (nfengine.Home).
+const nxfHome = nfengine.Home
 
-// nextflowEnv is the environment of Nextflow: the runner's own, without
-// the variables it sets itself, with NXF_HOME, plain logs and
-// NXF_PLUGINS_ALLOWED (from optionalPluginsAllowed; left out if empty).
+// nextflowEnv is the environment of Nextflow: the runner's own, with
+// NXF_HOME, plain logs and NXF_PLUGINS_ALLOWED from optionalPluginsAllowed
+// in place of the runner's values. An empty pluginsAllowed keeps the
+// runner's NXF_PLUGINS_ALLOWED as it is, set but empty included.
 func nextflowEnv(environ []string, pluginsAllowed string) []string {
 	env := make([]string, 0, len(environ)+3)
 	for _, kv := range environ {
 		k, _, _ := strings.Cut(kv, "=")
-		if k == "NXF_HOME" || k == "NXF_ANSI_LOG" || k == "NXF_PLUGINS_ALLOWED" {
+		if k == "NXF_HOME" || k == "NXF_ANSI_LOG" || (k == "NXF_PLUGINS_ALLOWED" && pluginsAllowed != "") {
 			continue
 		}
 		env = append(env, kv)
@@ -197,7 +196,7 @@ func optionalPluginsAllowed(runtime nfengine.Runtime, getenv func(string) string
 		return base, nil
 	}
 	if base == "" {
-		return "", []string{"no NXF_PLUGINS_ALLOWED: Nextflow allows every plugin, " + asked + " included"}
+		return "", []string{"no NXF_PLUGINS_ALLOWED list: " + asked + " left to Nextflow's default"}
 	}
 	allowed := strings.Split(base, ",")
 	var notes []string

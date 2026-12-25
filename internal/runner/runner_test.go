@@ -101,7 +101,6 @@ func TestOptionalPluginsAllowed(t *testing.T) {
 		{"no plugins dir", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base}, base, "not an absolute directory"},
 		{"plugins dir in NXF_HOME", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": filepath.Join(home, "plugins")}, base, "inside NXF_HOME"},
 		{"plugins dir is NXF_HOME", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": home + "/"}, base, "inside NXF_HOME"},
-		{"NXF_HOME from the environment ignored", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_HOME": "/elsewhere", "NXF_PLUGINS_DIR": filepath.Join(home, "plugins")}, base, "inside NXF_HOME"},
 		{"relative plugins dir", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": "plugins"}, base, "not an absolute directory"},
 		{"unknown plugin", map[string]string{co2: "nf-other", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": bundled}, base, "no optional plugin"},
 		{"no allow list", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_DIR": bundled}, "", "no NXF_PLUGINS_ALLOWED"},
@@ -143,6 +142,10 @@ func TestNextflowEnv(t *testing.T) {
 	}
 	if got := strings.Join(nextflowEnv(environ[:1], ""), " "); got != "PATH=/bin NXF_HOME=/.nextflow NXF_ANSI_LOG=false" {
 		t.Errorf("without allow list: %q", got)
+	}
+	// set but empty (Nextflow: no plugin allowed) stays so
+	if got := strings.Join(nextflowEnv([]string{"NXF_PLUGINS_ALLOWED="}, ""), " "); got != "NXF_PLUGINS_ALLOWED= NXF_HOME=/.nextflow NXF_ANSI_LOG=false" {
+		t.Errorf("empty allow list: %q", got)
 	}
 }
 

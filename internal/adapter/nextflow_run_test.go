@@ -209,11 +209,11 @@ func TestNextflowRunAdapter_PrepareRun_OptionalCO2Footprint(t *testing.T) {
 		name    string
 		on      bool
 		version string
-		want    bool
+		want    string
 	}{
-		{"on, 25.10.4", true, "25.10.4", true},
-		{"off, 25.10.4", false, "25.10.4", false},
-		{"on, 25.10.2", true, "25.10.2", false},
+		{"on, 25.10.4", true, "25.10.4", nfengine.PluginCO2Footprint},
+		{"off, 25.10.4", false, "25.10.4", ""},
+		{"on, 25.10.2", true, "25.10.2", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a := NewNextflowRunAdapter(NextflowRunAdapterConfig{
@@ -243,8 +243,8 @@ func TestNextflowRunAdapter_PrepareRun_OptionalCO2Footprint(t *testing.T) {
 					t.Fatalf("NXF_PLUGINS_ALLOWED = %q: only the runner may add the plugin", e.Value)
 				}
 			}
-			if (got == nfengine.PluginCO2Footprint) != c.want || (!c.want && got != "") {
-				t.Fatalf("%s = %q, want set: %v", nfengine.EnvOptionalPlugins, got, c.want)
+			if got != c.want {
+				t.Fatalf("%s = %q, want %q", nfengine.EnvOptionalPlugins, got, c.want)
 			}
 		})
 	}

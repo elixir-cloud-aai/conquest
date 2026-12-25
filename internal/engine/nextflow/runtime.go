@@ -39,6 +39,11 @@ type Runtime struct {
 // deployment's switch (CONQUEST_NEXTFLOW_CO2FOOTPRINT).
 const PluginCO2Footprint = "nf-co2footprint"
 
+// Home is Nextflow's NXF_HOME in runner pods: the runner sets it, and the
+// Kubernetes backend mounts an empty volume there, so nothing an image
+// installs below it reaches Nextflow.
+const Home = "/.nextflow"
+
 // EnvOptionalPlugins is the environment variable that Conquest sets on a
 // Nextflow runner pod: the comma-separated IDs of the runtime's optional
 // plugins that the deployment allows. The runner adds each to
