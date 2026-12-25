@@ -139,8 +139,9 @@ jobs:
           # only, not in images.yaml). Its runtime base has no nf-ga4gh and
           # caches in a scope of its own; plugin_check runs
           # docker/nf-ga4gh-eoc/check-plugins.sh in the image, offline and as
-          # in a runner pod, and plugin_expect must start there (the
-          # Dockerfile's NF_GA4GH_LOCAL_VERSION; both change together).
+          # in a runner pod, and each plugin of plugin_expect must start
+          # there (the Dockerfile's NF_GA4GH_LOCAL_VERSION and
+          # NF_CO2FOOTPRINT_VERSION; they change together).
           - name: conquest-nf-25.10.4-nf-ga4gh-eoc-runner
             file: docker/nf-ga4gh-eoc/Dockerfile
             nxf_version: "25.10.4"
@@ -148,7 +149,11 @@ jobs:
             scan_fail: "false"
             nxf_plugins: "nf-amazon@2.9.0"
             plugin_check: "true"
-            plugin_expect: "nf-ga4gh@1.6.1-eoc.3"
+            plugin_expect: "nf-ga4gh@1.6.1-eoc.3 nf-co2footprint@1.2.1"
+            # optional plugins the image carries outside its allow list
+            # (check-plugins.sh allows them, as the runner does when a
+            # deployment allows them)
+            plugin_optional: "nf-co2footprint"
     steps:
       - &checkout
         name: Check out repository
@@ -238,25 +243,31 @@ jobs:
       # Nextflow starts exactly the plugins the image carries and fetches
       # none (docker/nf-ga4gh-eoc): offline, and as in a runner pod (empty
       # volumes on /.nextflow and /tmp; online, as the launcher then fetches
-      # its framework jar); each run must start the plugin of plugin_expect
+      # its framework jar); each run must start every plugin of
+      # plugin_expect (space-separated <id>@<version>)
       - name: Check Nextflow plugins
         if: matrix.plugin_check == 'true'
         env:
           IMAGE: ci/${{ matrix.name }}:pr
           EXPECT: ${{ matrix.plugin_expect }}
+          OPTIONAL: ${{ matrix.plugin_optional }}
         run: |
           set -o pipefail
           test -n "${EXPECT}" || { echo "::error::plugin_expect is empty"; exit 1; }
-          # expect <name>: the check's output (also in the log) must name EXPECT
+          # expect <name>: the check's output (also in the log) must name
+          # every plugin of EXPECT
           expect() {
             tee "${RUNNER_TEMP}/plugins-$1.out"
-            grep -qxF "[ok] started: ${EXPECT}" "${RUNNER_TEMP}/plugins-$1.out" \
-              || { echo "::error::plugin ${EXPECT} did not start ($1)"; exit 1; }
+            for p in ${EXPECT}; do
+              grep -qxF "[ok] started: ${p}" "${RUNNER_TEMP}/plugins-$1.out" \
+                || { echo "::error::plugin ${p} did not start ($1)"; exit 1; }
+            done
           }
-          docker run --rm --network none -e NXF_OFFLINE=true \
+          docker run --rm --network none -e NXF_OFFLINE=true -e CHECK_OPTIONAL_PLUGINS="${OPTIONAL}" \
             -v "${GITHUB_WORKSPACE}/docker/nf-ga4gh-eoc:/check:ro" \
             --entrypoint bash "${IMAGE}" /check/check-plugins.sh | expect offline
           docker run --rm --tmpfs /.nextflow:uid=1000,gid=1000 --tmpfs /tmp:uid=1000,gid=1000 \
+            -e CHECK_OPTIONAL_PLUGINS="${OPTIONAL}" \
             -v "${GITHUB_WORKSPACE}/docker/nf-ga4gh-eoc:/check:ro" \
             --entrypoint bash "${IMAGE}" /check/check-plugins.sh | expect pod
 

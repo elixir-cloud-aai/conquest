@@ -15,11 +15,17 @@
 #     --entrypoint bash <image> /check/check-plugins.sh
 #
 # Every plugin installed in NXF_PLUGINS_DIR (default $NXF_HOME/plugins) goes into a config, as the
-# runner's platform plugins do; a trivial workflow then runs with the local
-# executor. Each plugin must start in exactly its installed version, every
+# runner's platform plugins do; a workflow with one trivial task then runs
+# with the local executor. Each plugin must start in exactly its installed version, every
 # pin of CONQUEST_NEXTFLOW_PLUGIN_PINS must be one of them, and Nextflow must
 # install no other plugin. Offline, a plugin Nextflow would fetch from the
 # registry fails the run.
+#
+# Optional plugins (internal/engine/nextflow, OptionalPlugins), which the
+# image carries but its NXF_PLUGINS_ALLOWED leaves out: name them in
+# CHECK_OPTIONAL_PLUGINS (comma-separated IDs), and the check adds them to
+# NXF_PLUGINS_ALLOWED, as Conquest's runner does where a deployment allows
+# them. Without that, Nextflow refuses them.
 set -euo pipefail
 
 stop() {
@@ -43,6 +49,10 @@ for pin in ${CONQUEST_NEXTFLOW_PLUGIN_PINS:-}; do
   [[ " ${installed[*]} " == *" $pin "* ]] || stop "pin $pin is not installed (installed: ${installed[*]})"
 done
 
+if [[ -n ${CHECK_OPTIONAL_PLUGINS:-} && -n ${NXF_PLUGINS_ALLOWED:-} ]]; then
+  export NXF_PLUGINS_ALLOWED="${NXF_PLUGINS_ALLOWED},${CHECK_OPTIONAL_PLUGINS}"
+fi
+
 before=$(listing)
 work=$(mktemp -d)
 cd "$work"
@@ -51,9 +61,15 @@ cd "$work"
   for p in "${installed[@]}"; do echo "  id '$p'"; done
   echo "}"
 } >nextflow.config
+# one task: plugins that observe tasks (nf-co2footprint) fail on a run
+# without any
 cat >main.nf <<'EOF'
+process CHECK {
+  output: stdout
+  script: 'echo plugin check'
+}
 workflow {
-  println "plugin check"
+  CHECK() | view
 }
 EOF
 nextflow -log "$work/nextflow.log" run main.nf >"$work/run.out" 2>&1 \

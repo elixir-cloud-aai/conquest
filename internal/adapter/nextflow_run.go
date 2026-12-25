@@ -17,6 +17,10 @@ type NextflowRunAdapterConfig struct {
 	InternalBaseURL       string
 	S3Endpoint            string
 	S3Region              string
+	// CO2Footprint allows nf-co2footprint where the runtime has it as an
+	// optional plugin (CONQUEST_NEXTFLOW_CO2FOOTPRINT): the runner then
+	// allows it if its image carries the pinned version.
+	CO2Footprint bool
 }
 
 type NextflowRunAdapter struct {
@@ -147,6 +151,9 @@ func (a *NextflowRunAdapter) PrepareRun(runID string, req SubmissionRequest, lay
 	if len(runtime.AllowedPlugins) > 0 {
 		env = append(env, backend.EnvVar{Name: "NXF_PLUGINS_ALLOWED", Value: strings.Join(runtime.AllowedPlugins, ",")})
 	}
+	if optional := a.optionalPlugins(runtime); len(optional) > 0 {
+		env = append(env, backend.EnvVar{Name: nfengine.EnvOptionalPlugins, Value: strings.Join(optional, ",")})
+	}
 
 	return &PreparedRun{
 		WorkflowEngine:        a.Name(),
@@ -160,6 +167,18 @@ func (a *NextflowRunAdapter) PrepareRun(runID string, req SubmissionRequest, lay
 			Env:     env,
 		},
 	}, nil
+}
+
+// optionalPlugins returns the IDs of the runtime's optional plugins that
+// the deployment allows; the runner checks that its image carries them.
+func (a *NextflowRunAdapter) optionalPlugins(runtime nfengine.Runtime) []string {
+	var ids []string
+	if a.cfg.CO2Footprint {
+		if _, ok := runtime.OptionalPlugin(nfengine.PluginCO2Footprint); ok {
+			ids = append(ids, nfengine.PluginCO2Footprint)
+		}
+	}
+	return ids
 }
 
 func (a *NextflowRunAdapter) resolveRunnerImage(version string) string {

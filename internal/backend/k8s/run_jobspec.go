@@ -10,6 +10,7 @@ import (
 
 	"github.com/anuragxxd/conquest/internal/backend"
 	"github.com/anuragxxd/conquest/internal/domain"
+	nfengine "github.com/anuragxxd/conquest/internal/engine/nextflow"
 	"github.com/anuragxxd/conquest/internal/runlog"
 	"github.com/anuragxxd/conquest/internal/runnerauth"
 )
@@ -82,7 +83,7 @@ func buildRunnerJobSpec(
 
 	if run.WorkflowEngine == "nextflow" {
 		volumes = append(volumes, corev1.Volume{Name: "engine-home", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
-		volumeMounts = append(volumeMounts, corev1.VolumeMount{Name: "engine-home", MountPath: "/.nextflow"})
+		volumeMounts = append(volumeMounts, corev1.VolumeMount{Name: "engine-home", MountPath: nfengine.Home})
 	}
 
 	ephemeralRequest := cfg.EphemeralStorageRequest

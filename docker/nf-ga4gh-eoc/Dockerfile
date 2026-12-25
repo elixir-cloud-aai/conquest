@@ -26,6 +26,13 @@ ARG NXF_BASE_IMAGE=docker.io/anurag1201/conquest-nf-runtime:nf-25.10.4
 # here only (part of the recipe below)
 ARG NF_GA4GH_LOCAL_VERSION=1.6.1-eoc.3
 ARG NF_GA4GH_LOCAL_ZIP_SHA256=c1ea76c4f8a414b48c00d93d8097eb6420b8ed34321c7094041e54faff3c1cc2
+# nf-co2footprint, an optional plugin (internal/engine/nextflow,
+# OptionalPlugins): the version that Conquest pins for Nextflow 25.10.4 and
+# the SHA-512 of its zip in the Nextflow plugin registry; both change
+# together with that pin. Source: sha512sum of the registry's zip,
+# 2026-12-24.
+ARG NF_CO2FOOTPRINT_VERSION=1.2.1
+ARG NF_CO2FOOTPRINT_ZIP_SHA512=1a7fda6a2c70d553b0cd05f43fe954cf814ec6e00d773a3845301ee6e34760ee8553538884a1e4e4928def42aaa2d4956ddeb1432b3065958e97d9f25708ccae
 
 # ---- Build the plugin ----
 # Ubuntu's OpenJDK 21 build: the recipe's SHA-256 pin is reproducible with it
@@ -81,6 +88,8 @@ FROM ${NXF_BASE_IMAGE}
 
 ARG NF_GA4GH_LOCAL_VERSION
 ARG NF_GA4GH_LOCAL_ZIP_SHA256
+ARG NF_CO2FOOTPRINT_VERSION
+ARG NF_CO2FOOTPRINT_ZIP_SHA512
 
 USER root
 
@@ -104,6 +113,24 @@ RUN set -eux; \
     chown -R 1000:0 /opt/nextflow; \
     chmod -R g=u /opt/nextflow
 
+# nf-co2footprint, unpacked next to the other plugins, checked against its
+# SHA-512 and its manifest. Nextflow loads it only where Conquest allows it
+# (CONQUEST_NEXTFLOW_CO2FOOTPRINT) and a workflow declares this version.
+# Its builds target Java 21: the runtime base must run 21 or later.
+RUN set -eux; \
+    java -version 2>&1 | head -n1 | grep -Eq 'version "(2[1-9]|[3-9][0-9])'; \
+    curl -fsSL -o /tmp/nf-co2footprint.zip \
+        "https://registry.nextflow.io/api/v1/plugins/nf-co2footprint/${NF_CO2FOOTPRINT_VERSION}/download/nf-co2footprint-${NF_CO2FOOTPRINT_VERSION}.zip"; \
+    echo "${NF_CO2FOOTPRINT_ZIP_SHA512}  /tmp/nf-co2footprint.zip" | sha512sum -c -; \
+    dir="${NXF_PLUGINS_DIR}/nf-co2footprint-${NF_CO2FOOTPRINT_VERSION}"; \
+    python3 -I -m zipfile -e /tmp/nf-co2footprint.zip "$dir"; \
+    manifest="$dir/classes/META-INF/MANIFEST.MF"; \
+    test -r "$manifest" || manifest="$dir/META-INF/MANIFEST.MF"; \
+    tr -d '\r' < "$manifest" | grep -qx "Plugin-Version: ${NF_CO2FOOTPRINT_VERSION}"; \
+    rm -f /tmp/nf-co2footprint.zip; \
+    chown -R 1000:0 "$dir"; \
+    chmod -R g=u "$dir"
+
 COPY --from=go-builder --chmod=755 /conquest /usr/local/bin/conquest
 
 ENV CONQUEST_NEXTFLOW_PLUGIN_PINS="nf-ga4gh@${NF_GA4GH_LOCAL_VERSION}"
@@ -112,7 +139,8 @@ ARG NXF_PLUGINS_ALLOWED="nf-ga4gh,nf-amazon,nf-schema,nf-validation,nf-core-util
 ENV NXF_PLUGINS_ALLOWED=${NXF_PLUGINS_ALLOWED}
 ENV NXF_ANSI_LOG=false
 
-LABEL nextflow.plugin.nf-ga4gh="${NF_GA4GH_LOCAL_VERSION}"
+LABEL nextflow.plugin.nf-ga4gh="${NF_GA4GH_LOCAL_VERSION}" \
+      nextflow.plugin.nf-co2footprint="${NF_CO2FOOTPRINT_VERSION}"
 
 USER 1000:1000
 WORKDIR /workspace

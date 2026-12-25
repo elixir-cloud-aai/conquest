@@ -370,6 +370,23 @@ taskProvenance:
 taskUsage:
   enabled: true
 
+# Optional Nextflow plugins: plugins a deployment may allow in addition to
+# the built-in allow list, each pinned per Nextflow version
+# (internal/engine/nextflow, OptionalPlugins). The runner allows one only
+# where its image carries that version in NXF_PLUGINS_DIR outside
+# /.nextflow. Nextflow's allow list names plugins, not versions: a
+# workflow that declares another version gets it from the plugin registry,
+# unchecked (README, Supported Engines).
+nextflow:
+  # nf-co2footprint (estimates of the tasks' energy use and emissions):
+  # 1.2.1 for Nextflow 25.10.4, carried by the runner image of
+  # docker/nf-ga4gh-eoc (CONQUEST_NEXTFLOW_CO2FOOTPRINT). A workflow loads it
+  # with `id 'nf-co2footprint@1.2.1'` in its config. Off by default. Needs
+  # this repository's server and runner images; the chart's default
+  # upstream images ignore it.
+  co2footprint:
+    enabled: false
+
 # Run log: runners upload the run log (logs/run.log) at this interval while
 # the workflow engine runs, so that run_log.stdout serves the log so far,
 # and once more at the end (CONQUEST_RUN_LOG_INTERVAL), a Go duration of at

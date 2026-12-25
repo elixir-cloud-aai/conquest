@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/anuragxxd/conquest/internal/adapter"
@@ -63,6 +65,10 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		return fmt.Errorf("resolve nextflow runtime: %w", err)
 	}
 	log.Info("nextflow platform plugins", "plugins", pluginIdentifiers(runtime.PlatformPlugins))
+	pluginsAllowed, notes := optionalPluginsAllowed(runtime, os.Getenv, nxfHome)
+	for _, note := range notes {
+		log.Warn("nextflow optional plugin not allowed", "reason", note)
+	}
 
 	// Generate Nextflow config.
 	nfCfg := adapter.NextflowRunConfig{
@@ -114,10 +120,10 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	// Execute Nextflow.
 	nfCmd := exec.CommandContext(ctx, "nextflow", gen.CLIArgs...)
 	nfCmd.Dir = workspaceDir
-	nfCmd.Env = append(os.Environ(),
-		"NXF_HOME=/.nextflow",
-		"NXF_ANSI_LOG=false",
-	)
+	nfCmd.Env = nextflowEnv(os.Environ(), pluginsAllowed)
+	if pluginsAllowed != os.Getenv("NXF_PLUGINS_ALLOWED") {
+		log.Info("nextflow plugins allowed", "plugins", pluginsAllowed)
+	}
 
 	// Tee stdout/stderr to both the log file and our stdout.
 	multiOut := io.MultiWriter(os.Stdout, logFile)
@@ -148,6 +154,97 @@ func resolveRuntime(version string, getenv func(string) string) (nfengine.Runtim
 		return nfengine.Runtime{}, err
 	}
 	return runtime.WithPluginPins(getenv(nfengine.EnvPluginPins))
+}
+
+// nxfHome is the NXF_HOME of Nextflow in the runner (nfengine.Home).
+const nxfHome = nfengine.Home
+
+// nextflowEnv is the environment of Nextflow: the runner's own, with
+// NXF_HOME, plain logs and NXF_PLUGINS_ALLOWED from optionalPluginsAllowed
+// in place of the runner's values. An empty pluginsAllowed keeps the
+// runner's NXF_PLUGINS_ALLOWED as it is, set but empty included.
+func nextflowEnv(environ []string, pluginsAllowed string) []string {
+	env := make([]string, 0, len(environ)+3)
+	for _, kv := range environ {
+		k, _, _ := strings.Cut(kv, "=")
+		if k == "NXF_HOME" || k == "NXF_ANSI_LOG" || (k == "NXF_PLUGINS_ALLOWED" && pluginsAllowed != "") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env, "NXF_HOME="+nxfHome, "NXF_ANSI_LOG=false")
+	if pluginsAllowed != "" {
+		env = append(env, "NXF_PLUGINS_ALLOWED="+pluginsAllowed)
+	}
+	return env
+}
+
+// optionalPluginsAllowed returns NXF_PLUGINS_ALLOWED for Nextflow: the
+// runner's own (set by Conquest) with each optional plugin of the runtime
+// that Conquest asks for (nfengine.EnvOptionalPlugins) and that the image
+// carries in its pinned version, as <NXF_PLUGINS_DIR>/<id>-<version>, with
+// NXF_PLUGINS_DIR absolute and outside NXF_HOME. NXF_PLUGINS_ALLOWED
+// names plugins, not versions: the workflow's configuration picks the
+// version, and only the pinned one is the image's. home is the
+// NXF_HOME that Nextflow gets (nxfHome). notes say why a plugin that was
+// asked for isn't allowed. Without an allow list, Nextflow allows every
+// plugin, and the list stays empty.
+func optionalPluginsAllowed(runtime nfengine.Runtime, getenv func(string) string, home string) (string, []string) {
+	base := strings.TrimSpace(getenv("NXF_PLUGINS_ALLOWED"))
+	asked := strings.TrimSpace(getenv(nfengine.EnvOptionalPlugins))
+	if asked == "" {
+		return base, nil
+	}
+	if base == "" {
+		return "", []string{"no NXF_PLUGINS_ALLOWED list: " + asked + " left to Nextflow's default"}
+	}
+	allowed := strings.Split(base, ",")
+	var notes []string
+	for _, id := range strings.Split(asked, ",") {
+		id = strings.TrimSpace(id)
+		if id == "" || slices.Contains(allowed, id) {
+			continue
+		}
+		p, ok := runtime.OptionalPlugin(id)
+		if !ok {
+			notes = append(notes, fmt.Sprintf("%s is no optional plugin of Nextflow %s", id, runtime.Version))
+			continue
+		}
+		if err := bundled(p, getenv("NXF_PLUGINS_DIR"), home); err != nil {
+			notes = append(notes, fmt.Sprintf("%s: %v", p.Identifier(), err))
+			continue
+		}
+		allowed = append(allowed, id)
+	}
+	return strings.Join(allowed, ","), notes
+}
+
+// bundled checks that the image carries plugin p in dir (NXF_PLUGINS_DIR),
+// an absolute directory outside home (NXF_HOME).
+func bundled(p nfengine.Plugin, dir, home string) error {
+	if dir == "" || !filepath.IsAbs(dir) {
+		return fmt.Errorf("NXF_PLUGINS_DIR %q is not an absolute directory of the image", dir)
+	}
+	if rel, err := filepath.Rel(filepath.Clean(home), filepath.Clean(dir)); err == nil &&
+		rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("NXF_PLUGINS_DIR %s is inside NXF_HOME %s, which runner pods replace", dir, home)
+	}
+	path := filepath.Join(dir, p.ID+"-"+p.Version)
+	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
+		return fmt.Errorf("the image doesn't carry it (no directory %s)", path)
+	}
+	for _, m := range []string{"classes/META-INF/MANIFEST.MF", "META-INF/MANIFEST.MF"} {
+		b, err := os.ReadFile(filepath.Join(path, m))
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.TrimSpace(line) == "Plugin-Version: "+p.Version {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("the image doesn't carry it (no manifest with Plugin-Version %s in %s)", p.Version, path)
 }
 
 func pluginIdentifiers(plugins []nfengine.Plugin) []string {
