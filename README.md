@@ -1514,6 +1514,13 @@ endpoint, where only Conquest owns the task, nor here.
   is stored but not named in the task log; the server logs it.
 - The `provenance:` line needs run files (see Run files), the only route
   that checks the run's owner; without it, no line.
+- **Digest:** the task log also says `provenance sha256: <hex>`, the
+  SHA-256 of the record as Conquest stored it, kept in Conquest's database
+  with the task. A run's own workflow code can write the run's bucket, so
+  it could change the stored object; a client that compares the object's
+  SHA-256 with this line knows that it reads what Conquest stored. The line
+  follows the `provenance:` line and appears only with it. Records stored
+  before this line existed have none.
 - **Lifetime:** the copy is the record at the time the task ended, and it
   is deleted with the run's data (see Run retention).
 - **Off:** `CONQUEST_TASK_PROVENANCE=false` stops fetching records; task
@@ -1542,6 +1549,7 @@ What is said of provenance above applies, except:
   `usage not attached: <reason>`.
 - A record must name the remote task (`task_id`), so that no other JSON
   answer is stored as its usage.
+- Its digest line is `usage sha256: <hex>`.
 - Provenance is fetched first, then usage; the 10 s limit covers both, so
   usage doesn't make a task's end take longer than that. If provenance
   uses it up, usage is not attached (`endpoint unreachable`).
@@ -1923,6 +1931,11 @@ After the upgrade to a version with task usage, runs also get
 `outputs/usage/` for remote tasks whose endpoint records it, with one more
 request per ended remote task to every endpoint (`taskUsage.enabled: false`
 turns it off).
+After the upgrade to a version with record digests, task logs show
+`provenance sha256:` and `usage sha256:` after the `provenance:` and
+`usage:` lines, for records stored after the upgrade; older records have
+none. No database migration (the digests are kept in the tasks' backend
+details).
 After the upgrade to a version with task output, task logs name a task's
 `stdout` and `stderr` only where they were stored (remote tasks that end
 after the upgrade); before, `stdout` named a key nothing wrote

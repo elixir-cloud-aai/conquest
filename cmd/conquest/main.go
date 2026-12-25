@@ -413,6 +413,8 @@ func run(log *slog.Logger) error {
 	if taskProvenance != nil {
 		wesHandler.SetTaskInfo(taskProvenance)
 	}
+	// task logs name the records' digests only with this
+	var _ wes.RecordDigests = taskProvenance
 	// Task logs: executors' stdout and stderr stored with their runs.
 	var logObjects tasklogs.Objects
 	if runAccess != nil {
