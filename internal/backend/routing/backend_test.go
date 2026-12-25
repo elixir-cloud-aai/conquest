@@ -28,12 +28,14 @@ type fakeBackend struct {
 	cancelled []string
 	owners    []string            // run owner in each Submit's context
 	runTags   []map[string]string // run tags in each Submit's context
+	attempts  []int64             // the task's capability attempt in each Submit
 }
 
 func (f *fakeBackend) Submit(ctx context.Context, task *domain.Task) error {
 	f.submitted = append(f.submitted, task.TaskID)
 	f.owners = append(f.owners, remote.RunOwnerFromContext(ctx))
 	f.runTags = append(f.runTags, remote.RunTagsFromContext(ctx))
+	f.attempts = append(f.attempts, task.CapAttempt)
 	if f.submitErr != nil {
 		return f.submitErr
 	}
