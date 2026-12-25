@@ -20,6 +20,12 @@
 # pin of CONQUEST_NEXTFLOW_PLUGIN_PINS must be one of them, and Nextflow must
 # install no other plugin. Offline, a plugin Nextflow would fetch from the
 # registry fails the run.
+#
+# Optional plugins (internal/engine/nextflow, OptionalPlugins), which the
+# image carries but its NXF_PLUGINS_ALLOWED leaves out: name them in
+# CHECK_OPTIONAL_PLUGINS (comma-separated IDs), and the check adds them to
+# NXF_PLUGINS_ALLOWED, as Conquest's runner does where a deployment allows
+# them. Without that, Nextflow refuses them.
 set -euo pipefail
 
 stop() {
@@ -42,6 +48,10 @@ done
 for pin in ${CONQUEST_NEXTFLOW_PLUGIN_PINS:-}; do
   [[ " ${installed[*]} " == *" $pin "* ]] || stop "pin $pin is not installed (installed: ${installed[*]})"
 done
+
+if [[ -n ${CHECK_OPTIONAL_PLUGINS:-} && -n ${NXF_PLUGINS_ALLOWED:-} ]]; then
+  export NXF_PLUGINS_ALLOWED="${NXF_PLUGINS_ALLOWED},${CHECK_OPTIONAL_PLUGINS}"
+fi
 
 before=$(listing)
 work=$(mktemp -d)
