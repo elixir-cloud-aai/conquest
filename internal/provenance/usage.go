@@ -9,6 +9,9 @@ const (
 	// DetailUsageError says why no record was attached; unset where the
 	// endpoint has none.
 	DetailUsageError = "usage_error"
+	// DetailUsageDigest is the SHA-256 (hex) of the record as stored (see
+	// DetailDigest).
+	DetailUsageDigest = "usage_sha256"
 )
 
 // usageRecord is the record of the resources that a task used (GET
@@ -17,7 +20,7 @@ const (
 // stores it before the task's final state, so that it is there when the
 // task is seen to end; a 404 is final, not "not yet".
 var usageRecord = kind{
-	name: "usage", prefix: "outputs/usage/", detailKey: DetailUsageKey, detailError: DetailUsageError,
+	name: "usage", prefix: "outputs/usage/", detailKey: DetailUsageKey, detailError: DetailUsageError, detailDigest: DetailUsageDigest,
 	optional: true, read: Endpoint.Usage, valid: isUsageOf,
 }
 

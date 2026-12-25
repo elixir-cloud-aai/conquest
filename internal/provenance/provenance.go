@@ -18,6 +18,8 @@ package provenance
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +41,10 @@ const (
 	DetailKey = "provenance"
 	// DetailError says why no record was attached.
 	DetailError = "provenance_error"
+	// DetailDigest is the SHA-256 (hex) of the record as stored. The task's
+	// details live in Conquest's database, which a run's own code can't
+	// write, unlike the run's bucket: the digest tells an untouched record.
+	DetailDigest = "provenance_sha256"
 )
 
 // prefix is where records go, relative to the run's root: below the
@@ -130,9 +136,9 @@ type kind struct {
 	name string // in logs and reasons
 	// prefix is where the records go, relative to the run's root
 	prefix string
-	// detailKey and detailError are the keys of the outcome in a task's
-	// backend details
-	detailKey, detailError string
+	// detailKey, detailError and detailDigest are the keys of the outcome
+	// in a task's backend details
+	detailKey, detailError, detailDigest string
 	// optional: an endpoint without the record is not worth a note
 	optional bool
 	read     func(ep Endpoint, ctx context.Context, remoteTaskID string) ([]byte, int, error)
@@ -141,7 +147,7 @@ type kind struct {
 }
 
 var provenanceRecord = kind{
-	name: "provenance", prefix: prefix, detailKey: DetailKey, detailError: DetailError,
+	name: "provenance", prefix: prefix, detailKey: DetailKey, detailError: DetailError, detailDigest: DetailDigest,
 	read: Endpoint.Provenance,
 }
 
@@ -174,16 +180,17 @@ func (a *Attacher) TaskEnded(ctx context.Context, task *domain.Task, status *bac
 	ep, run, targetErr := a.target(ctx, task)
 	for _, k := range kinds {
 		log := a.log.With("task_id", task.TaskID, "run_id", task.RunID, "endpoint", task.BackendName)
-		var key string
+		var key, digest string
 		err := targetErr
 		if err == nil {
-			key, err = a.attach(ctx, k, ep, run, task)
+			key, digest, err = a.attach(ctx, k, ep, run, task)
 		}
 		var f *failure
 		switch {
 		case err == nil:
 			status.Details[k.detailKey] = key
-			log.Info("task "+k.name+" attached", "key", key)
+			status.Details[k.detailDigest] = digest
+			log.Info("task "+k.name+" attached", "key", key, "sha256", digest)
 		case k.optional && errors.As(err, &f) && f.notOffered:
 			log.Debug("task "+k.name+" not offered", "err", err)
 		default:
@@ -255,22 +262,23 @@ func (a *Attacher) target(ctx context.Context, task *domain.Task) (Endpoint, *do
 }
 
 // attach fetches one record and stores it; it returns the record's key,
-// relative to the run's root.
-func (a *Attacher) attach(ctx context.Context, k kind, ep Endpoint, run *domain.Run, task *domain.Task) (string, error) {
+// relative to the run's root, and the SHA-256 (hex) of what it stored.
+func (a *Attacher) attach(ctx context.Context, k kind, ep Endpoint, run *domain.Run, task *domain.Task) (string, string, error) {
 	body, err := a.fetch(ctx, k, ep, task.BackendRef)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	bucket, client, err := a.objects.Client(ctx, run.RunID)
 	if err != nil {
-		return "", &failure{reason: "run storage unavailable", cause: err}
+		return "", "", &failure{reason: "run storage unavailable", cause: err}
 	}
 	key := k.key(task)
 	full := a.runs.LayoutOf(run).RunRoot(run.RunID) + key
 	if err := client.Put(ctx, bucket, full, bytes.NewReader(body), int64(len(body))); err != nil {
-		return "", &failure{reason: "run storage unavailable", cause: err}
+		return "", "", &failure{reason: "run storage unavailable", cause: err}
 	}
-	return key, nil
+	sum := sha256.Sum256(body)
+	return key, hex.EncodeToString(sum[:]), nil
 }
 
 // fetch reads the record, with one retry after a failure that may pass
@@ -360,6 +368,30 @@ func (a *Attacher) DescribeTask(task *domain.Task) (tesURI string, systemLogs []
 	usageKey, note = usageRecord.stored(details)
 	systemLogs = append(systemLogs, note...)
 	return tesURI, systemLogs, provenanceKey, usageKey
+}
+
+// RecordDigests returns the SHA-256 (hex) of the task's stored provenance
+// and usage records, from its backend details ("" where no record was
+// stored or the digest is malformed).
+func (a *Attacher) RecordDigests(task *domain.Task) (provenanceDigest, usageDigest string) {
+	var details map[string]any
+	if len(task.BackendState) == 0 || json.Unmarshal(task.BackendState, &details) != nil {
+		return "", ""
+	}
+	return provenanceRecord.digest(details), usageRecord.digest(details)
+}
+
+// digest returns a stored record's digest from its task's backend details:
+// only with the record's key, and only as 64 lowercase hex digits.
+func (k kind) digest(details map[string]any) string {
+	if key, _ := k.stored(details); key == "" {
+		return ""
+	}
+	d, _ := details[k.detailDigest].(string)
+	if len(d) != sha256.Size*2 || strings.Trim(d, "0123456789abcdef") != "" {
+		return ""
+	}
+	return d
 }
 
 // stored returns a record's key from its task's backend details, or the

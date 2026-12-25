@@ -105,7 +105,8 @@ func withKey(t *testing.T, capURL, bucket, key string) string {
 }
 
 func activeTask() *domain.Task {
-	return &domain.Task{TaskID: "t1", State: domain.StateRunning, TaskRequestPayload: json.RawMessage(request)}
+	return &domain.Task{TaskID: "t1", State: domain.StateRunning, TaskRequestPayload: json.RawMessage(request),
+		CreatedAt: time.Now().Add(-time.Minute)}
 }
 
 func do(t *testing.T, h http.Handler, method, rawURL string) *httptest.ResponseRecorder {

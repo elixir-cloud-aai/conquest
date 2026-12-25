@@ -59,6 +59,12 @@ type TaskInfo interface {
 	DescribeTask(t *domain.Task) (tesURI string, systemLogs []string, provenanceKey, usageKey string)
 }
 
+// RecordDigests is implemented by task info that knows the SHA-256 (hex)
+// of a task's stored provenance and usage records ("" if not known).
+type RecordDigests interface {
+	RecordDigests(t *domain.Task) (provenanceDigest, usageDigest string)
+}
+
 // ExecutorLogs names the stored output of tasks' executors;
 // tasklogs.Store satisfies it.
 type ExecutorLogs interface {
@@ -365,11 +371,24 @@ func (h *Handler) taskLog(t *domain.Task, run *domain.Run, layout storage.Layout
 		l.SystemLogs = logs
 		// the records only through run files, which check the run's owner
 		if run != nil && !deleted && h.files != nil {
+			// each record's SHA-256 as Conquest stored it, where known:
+			// the run's own code can write its bucket, not Conquest's
+			// database
+			var provenanceDigest, usageDigest string
+			if d, ok := h.taskInfo.(RecordDigests); ok {
+				provenanceDigest, usageDigest = d.RecordDigests(t)
+			}
 			if provenanceKey != "" {
 				l.SystemLogs = append(l.SystemLogs, "provenance: "+h.fileURL(run, layout, layout.RunRootURI(t.RunID)+provenanceKey))
+				if provenanceDigest != "" {
+					l.SystemLogs = append(l.SystemLogs, "provenance sha256: "+provenanceDigest)
+				}
 			}
 			if usageKey != "" {
 				l.SystemLogs = append(l.SystemLogs, "usage: "+h.fileURL(run, layout, layout.RunRootURI(t.RunID)+usageKey))
+				if usageDigest != "" {
+					l.SystemLogs = append(l.SystemLogs, "usage sha256: "+usageDigest)
+				}
 			}
 		}
 	}
