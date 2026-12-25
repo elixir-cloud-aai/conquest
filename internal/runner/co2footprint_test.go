@@ -229,7 +229,7 @@ func TestCO2UploadContext(t *testing.T) {
 	stopped, cancelStopped := context.WithCancel(context.Background())
 	cancelStopped()
 	ctx, cancel := co2UploadContext(stopped, time.Hour, time.Minute)
-	if d, _ := ctx.Deadline(); ctx.Err() != nil || time.Until(d) > time.Minute {
+	if d, ok := ctx.Deadline(); !ok || ctx.Err() != nil || time.Until(d) > time.Minute || time.Until(d) < 50*time.Second {
 		t.Errorf("stopped runner: err %v, deadline in %v, want about a minute", ctx.Err(), time.Until(d))
 	}
 	cancel()
@@ -237,7 +237,7 @@ func TestCO2UploadContext(t *testing.T) {
 	parent, stop := context.WithCancel(context.Background())
 	ctx, cancel = co2UploadContext(parent, time.Hour, 50*time.Millisecond)
 	defer cancel()
-	if d, _ := ctx.Deadline(); time.Until(d) < 59*time.Minute {
+	if d, ok := ctx.Deadline(); !ok || time.Until(d) < 59*time.Minute {
 		t.Errorf("running: deadline in %v, want about an hour", time.Until(d))
 	}
 	time.Sleep(100 * time.Millisecond)
