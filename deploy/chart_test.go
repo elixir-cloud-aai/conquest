@@ -587,4 +587,13 @@ func TestChart_StorageGatewayLifetimes(t *testing.T) {
 			t.Errorf("%s: %s = %q, %s = %q, %s = %q", name, keys[0], env[keys[0]], keys[1], env[keys[1]], keys[2], env[keys[2]])
 		}
 	}
+	// a numeric 0 reaches the server, which refuses it, instead of
+	// silently meaning the default
+	env = serverEnv(t, mustRender(t, append(slices.Clone(gateway),
+		"storageGateway.presignExpiry=0", "storageGateway.grace=0", "storageGateway.maxLifetime=0")...))
+	for _, k := range keys {
+		if env[k] != "0" {
+			t.Errorf("%s = %q with a numeric 0, want \"0\"", k, env[k])
+		}
+	}
 }
