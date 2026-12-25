@@ -86,3 +86,35 @@ func TestInlineTaskLogNamedByRunAndTask(t *testing.T) {
 		t.Errorf("Content-Disposition %q, want %q", got, want)
 	}
 }
+
+// Both endpoints escape the run-and-task name: a task ID with a quote and
+// non-ASCII characters can't break the header of the presigned URL or of
+// the inline answer.
+func TestEndpointsEscapeRunAndTaskName(t *testing.T) {
+	rel := "outputs/provenance/t\"ä/attempt-000.json"
+	escaped := "outputs/provenance/t%22%C3%A4/attempt-000.json"
+	key := "v1/workflow-runs/" + runID + "/" + rel
+	want := `attachment; filename="` + runID + `_t\"__provenance_attempt-000.json"; filename*=UTF-8''` +
+		runID + `_t%22%C3%A4_provenance_attempt-000.json`
+	for _, accept := range []string{"", "application/json"} {
+		f := newFixture(t, "conquest")
+		f.objects.keys[key] = true
+		rec := f.getAccept(files+escaped, "alice", accept)
+		if rec.Code != http.StatusFound && rec.Code != http.StatusOK {
+			t.Fatalf("Accept %q: %d %s", accept, rec.Code, rec.Body)
+		}
+		if got := f.objects.params[0].Get("response-content-disposition"); got != want {
+			t.Errorf("Accept %q: content disposition %q, want %q", accept, got, want)
+		}
+	}
+	f := inlineFixture(t, "", 0)
+	f.objects.keys[key] = true
+	f.objects.content[key] = []byte("{}")
+	rec := f.getInline(files+escaped+"?inline=1", "alice")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("inline: %d %s", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get("Content-Disposition"); got != want {
+		t.Errorf("inline: Content-Disposition %q, want %q", got, want)
+	}
+}
