@@ -1242,7 +1242,7 @@ their task decide how long they work, and requests outside that get `410`:
   pods too) and fails: raise the setting for workloads with longer tasks.
 - A presigned S3 URL that a redirect hands out stays valid for
   `CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY` (chart
-  `storageGateway.presignExpiry`, default `15m`, at most `1h`), for GET
+  `storageGateway.presignExpiry`, default `15m`, from `1s` to `1h`), for GET
   and PUT alike, but never past the task's maximum lifetime, whatever
   happens to the task meanwhile: access can outlive a cancel by this
   long. S3 checks the expiry when a request starts, not when an upload
@@ -1698,7 +1698,7 @@ No config files.
 | `CONQUEST_STORAGE_GATEWAY_PREVIOUS_KEY_ID` | derived from the previous secret | Names the previous secret |
 | `CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL` | —       | End of the overlap, RFC 3339 (required with the previous secret) |
 | `CONQUEST_STORAGE_GATEWAY_LEGACY_URLS` | `true`            | Also accept gateway URLs of the path format of earlier releases (see Storage gateway) |
-| `CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY` | `15m`          | Validity of the presigned URLs of gateway redirects, at most `1h` (see Storage gateway) |
+| `CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY` | `15m`          | Validity of the presigned URLs of gateway redirects, `1s` to `1h` (see Storage gateway) |
 | `CONQUEST_STORAGE_GATEWAY_GRACE`    | `10m`                | How long a task's gateway URLs work after it ends; none after a cancel (see Storage gateway) |
 | `CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME` | `168h`           | How long after a task was created its gateway URLs work at most, whatever its state (see Storage gateway) |
 | `CONQUEST_RUNNER_SECRET`            | —                    | Derives runner tokens (>= 32 bytes; see Runner callbacks) |

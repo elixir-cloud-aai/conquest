@@ -191,10 +191,11 @@ func TestPresignExpiry(t *testing.T) {
 func TestNewRefusesNegativeLifetimes(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for name, cfg := range map[string]Config{
-		"presign expiry":   {PresignExpiry: -time.Minute},
-		"presign too long": {PresignExpiry: MaxPresignExpiry + time.Second},
-		"grace":            {Grace: -time.Minute},
-		"maximum lifetime": {MaxLifetime: -time.Minute},
+		"presign expiry":    {PresignExpiry: -time.Minute},
+		"presign too long":  {PresignExpiry: MaxPresignExpiry + time.Second},
+		"presign too short": {PresignExpiry: 500 * time.Millisecond},
+		"grace":             {Grace: -time.Minute},
+		"maximum lifetime":  {MaxLifetime: -time.Minute},
 	} {
 		cfg.PublicURL, cfg.Secret, cfg.Buckets = "https://x", secret, []string{"b"}
 		if _, err := New(cfg, tasks{}, &presigner{}, log); err == nil {

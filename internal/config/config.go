@@ -176,8 +176,9 @@ type Config struct {
 	// true for now; a later release turns it off by default).
 	StorageGatewayLegacyURLs bool
 	// StorageGatewayPresignExpiry bounds each presigned URL the gateway's
-	// redirects hand out (CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY, at most
-	// storagegw.MaxPresignExpiry); zero: the gateway's default (15m).
+	// redirects hand out (CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY, from
+	// storagegw.MinPresignExpiry to storagegw.MaxPresignExpiry); zero: the
+	// gateway's default (15m).
 	StorageGatewayPresignExpiry time.Duration
 	// StorageGatewayGrace is how long after a task ends, unless it was
 	// canceled, its gateway URLs keep working
@@ -428,25 +429,25 @@ func Load() (*Config, error) {
 		}
 	}
 	for _, d := range []struct {
-		key string
-		max time.Duration // 0: none
-		dst *time.Duration
+		key      string
+		min, max time.Duration // 0: none
+		dst      *time.Duration
 	}{
-		{"CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", storagegw.MaxPresignExpiry, &c.StorageGatewayPresignExpiry},
-		{"CONQUEST_STORAGE_GATEWAY_GRACE", 0, &c.StorageGatewayGrace},
-		{"CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME", 0, &c.StorageGatewayMaxLifetime},
+		{"CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", storagegw.MinPresignExpiry, storagegw.MaxPresignExpiry, &c.StorageGatewayPresignExpiry},
+		{"CONQUEST_STORAGE_GATEWAY_GRACE", 0, 0, &c.StorageGatewayGrace},
+		{"CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME", 0, 0, &c.StorageGatewayMaxLifetime},
 	} {
 		v := strings.TrimSpace(os.Getenv(d.key))
 		if v == "" {
 			continue
 		}
 		parsed, err := time.ParseDuration(v)
-		if err != nil || parsed <= 0 || (d.max > 0 && parsed > d.max) {
-			limit := ""
+		if err != nil || parsed <= 0 || parsed < d.min || (d.max > 0 && parsed > d.max) {
+			limit := "above 0"
 			if d.max > 0 {
-				limit = fmt.Sprintf(" and at most %s", d.max)
+				limit = fmt.Sprintf("from %s to %s", d.min, d.max)
 			}
-			return nil, fmt.Errorf("%s must be a duration above 0%s, such as 30m, got %q", d.key, limit, v)
+			return nil, fmt.Errorf("%s must be a duration %s, such as 30m, got %q", d.key, limit, v)
 		}
 		*d.dst = parsed
 	}

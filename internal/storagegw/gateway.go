@@ -185,6 +185,8 @@ const (
 	// MaxPresignExpiry caps PresignExpiry: a redirect is followed at once,
 	// so an hour covers any clock skew, and a presigned URL can't be revoked.
 	MaxPresignExpiry = time.Hour
+	// MinPresignExpiry is the shortest expiry S3 presigned URLs take.
+	MinPresignExpiry = time.Second
 )
 
 // signingKey is a secret and the ID tokens name it by; until, if set, ends
@@ -234,8 +236,8 @@ func New(cfg Config, tasks TaskLookup, presign Presigner, log *slog.Logger) (*Ga
 	}
 	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
 	switch {
-	case cfg.PresignExpiry < 0 || cfg.PresignExpiry > MaxPresignExpiry:
-		return nil, fmt.Errorf("storage gateway presign expiry %s must not be negative and at most %s", cfg.PresignExpiry, MaxPresignExpiry)
+	case cfg.PresignExpiry < 0 || (cfg.PresignExpiry > 0 && cfg.PresignExpiry < MinPresignExpiry) || cfg.PresignExpiry > MaxPresignExpiry:
+		return nil, fmt.Errorf("storage gateway presign expiry %s must be 0 (the default) or from %s to %s", cfg.PresignExpiry, MinPresignExpiry, MaxPresignExpiry)
 	case cfg.Grace < 0:
 		return nil, fmt.Errorf("storage gateway grace period %s must not be negative", cfg.Grace)
 	case cfg.MaxLifetime < 0:
@@ -688,7 +690,7 @@ func (g *Gateway) presignExpiry(task *domain.Task) time.Duration {
 	if remaining >= g.cfg.PresignExpiry {
 		return g.cfg.PresignExpiry
 	}
-	return max(remaining.Truncate(time.Second), time.Second)
+	return max(remaining.Truncate(time.Second), MinPresignExpiry)
 }
 
 // active reports whether a task's capabilities work now: within its

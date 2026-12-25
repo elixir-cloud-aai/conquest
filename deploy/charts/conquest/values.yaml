@@ -253,7 +253,7 @@ storageGateway:
   legacyURLs: true
   # Lifetimes of capability URLs (Go durations; empty: the defaults), also
   # for the task-wide URLs of storage isolation (README: Storage gateway).
-  # How long each presigned URL of a redirect stays valid, at most 1h
+  # How long each presigned URL of a redirect stays valid, 1s to 1h
   # (CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY). Default: 15m.
   presignExpiry: ""
   # How long a task's URLs keep working after it ends, for uploads racing

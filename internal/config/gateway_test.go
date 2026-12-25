@@ -108,6 +108,10 @@ func TestLoad_StorageGatewayLifetimeRefusals(t *testing.T) {
 		}
 	}
 	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+	t.Setenv("CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", "500ms")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY") {
+		t.Errorf("presign expiry under a second: err = %v", err)
+	}
 	t.Setenv("CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY", "1h0m1s")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY") {
 		t.Errorf("presign expiry above the maximum: err = %v", err)
