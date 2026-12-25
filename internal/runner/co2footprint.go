@@ -20,12 +20,19 @@ import (
 // uploads (16 MiB); larger ones are skipped.
 const maxCO2FootprintFile = 16 << 20
 
-// afterEngine returns run followed by after, whatever run's outcome: the
-// plugin's files are uploaded also after a failed run.
-func afterEngine(run func() error, after func()) func() error {
+// The runner runs on Linux only (runner pods): the upload relies on
+// openat and O_NOFOLLOW/O_DIRECTORY.
+
+// withCO2Upload returns run, followed by upload whatever run's outcome
+// when the run has an nf-co2footprint preset: the plugin's files are
+// uploaded also after a failed run.
+func withCO2Upload(run func() error, preset bool, upload func()) func() error {
+	if !preset {
+		return run
+	}
 	return func() error {
 		err := run()
-		after()
+		upload()
 		return err
 	}
 }
@@ -33,23 +40,27 @@ func afterEngine(run func() error, after func()) func() error {
 // outputsKeyPrefix returns the key prefix of the run's outputs from their
 // URI (s3://<bucket>/<prefix>/), which must be in bucket.
 func outputsKeyPrefix(outputsURI, bucket string) (string, error) {
-	rest, ok := strings.CutPrefix(outputsURI, "s3://"+bucket+"/")
-	if !ok || rest == "" || strings.Contains(rest, "..") {
+	rest, err := s3KeyFromURI(outputsURI, bucket)
+	if err != nil {
+		return "", err
+	}
+	if rest == "" || strings.Contains(rest, "..") {
 		return "", fmt.Errorf("outputs %q are not a prefix in bucket %s", outputsURI, bucket)
 	}
 	return strings.TrimSuffix(rest, "/") + "/", nil
 }
 
 // co2UploadTimeout bounds the upload of the plugin's files, which runs
-// after the final run log upload, also after the runner was cancelled:
-// with that upload and stopGrace it fits within Kubernetes' default
-// termination grace period of 30s.
-const co2UploadTimeout = 10 * time.Second
+// after the final run log upload, also after the runner was cancelled.
+// With that upload (finalUploadTimeout) and stopGrace it leaves a few
+// seconds of Kubernetes' default termination grace period of 30s for
+// creating the client and exiting.
+const co2UploadTimeout = 30*time.Second - stopGrace - finalUploadTimeout - 5*time.Second
 
 // uploadCO2Footprint uploads the plugin's files to the run's outputs
 // (<outputs>/co2footprint/), with the runner's credentials, as for the run
 // log. Failures are logged; the run's outcome doesn't change.
-func uploadCO2Footprint(ctx context.Context, cfg Config, log *slog.Logger) {
+func uploadCO2Footprint(ctx context.Context, cfg Config, dir string, log *slog.Logger) {
 	prefix, err := outputsKeyPrefix(cfg.OutputDirPrefix, cfg.S3Bucket)
 	if err != nil {
 		log.Error("failed to upload nf-co2footprint files", "err", err)
@@ -62,7 +73,7 @@ func uploadCO2Footprint(ctx context.Context, cfg Config, log *slog.Logger) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), co2UploadTimeout)
 	defer cancel()
-	uploadCO2FootprintFiles(ctx, client, cfg.S3Bucket, prefix+"co2footprint/", nfengine.CO2FootprintDir, log)
+	uploadCO2FootprintFiles(ctx, client, cfg.S3Bucket, prefix+"co2footprint/", dir, log)
 }
 
 // uploadCO2FootprintFiles uploads the plugin's files (nfengine.
@@ -84,6 +95,10 @@ func uploadCO2FootprintFiles(ctx context.Context, client putter, bucket, keyPref
 	}
 	defer syscall.Close(dirfd)
 	for _, f := range nfengine.CO2FootprintFiles {
+		if ctx.Err() != nil {
+			log.Error("nf-co2footprint files not uploaded", "from", f.Name, "err", ctx.Err())
+			return
+		}
 		body, err := readCO2FootprintFile(dirfd, f.Name)
 		if errors.Is(err, fs.ErrNotExist) {
 			log.Info("nf-co2footprint file not written", "file", f.Name)

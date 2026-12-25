@@ -31,7 +31,8 @@ func newS3Client(endpoint, region string) (objstore.Client, error) {
 	})
 }
 
-// putter is the part of objstore.Client that putRunLog needs.
+// putter is the part of objstore.Client that the runner's uploads (run
+// log, nf-co2footprint files) need.
 type putter interface {
 	Put(ctx context.Context, bucket, key string, r io.Reader, size int64) error
 }

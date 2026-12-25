@@ -152,11 +152,10 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 			RunID: cfg.RunID, Key: cfg.RunLogKey, Path: workspaceDir + "/run.log",
 		}, log, nfCmd.Run)
 	}
-	if co2Preset != nil {
-		// after the run log, whatever Nextflow's outcome
-		run = afterEngine(run, func() { uploadCO2Footprint(ctx, cfg, log) })
-	}
-	nfErr := run()
+	// after the run log, whatever Nextflow's outcome
+	nfErr := withCO2Upload(run, co2Preset != nil, func() {
+		uploadCO2Footprint(ctx, cfg, nfengine.CO2FootprintDir, log)
+	})()
 
 	if nfErr != nil {
 		return fmt.Errorf("nextflow execution failed: %w", nfErr)

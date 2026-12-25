@@ -8,15 +8,16 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
 )
 
 // objects records what was uploaded, by bucket/key.
-type objects map[string]string
+type co2Objects map[string]string
 
-func (o objects) Put(_ context.Context, bucket, key string, r io.Reader, size int64) error {
+func (o co2Objects) Put(_ context.Context, bucket, key string, r io.Reader, size int64) error {
 	b, err := io.ReadAll(r)
 	if err != nil {
 		return err
@@ -28,11 +29,11 @@ func (o objects) Put(_ context.Context, bucket, key string, r io.Reader, size in
 	return nil
 }
 
-func logTo(buf *bytes.Buffer) *slog.Logger {
+func co2Log(buf *bytes.Buffer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(buf, nil))
 }
 
-const prefix = "v1/workflow-runs/run-1/outputs/co2footprint/"
+const co2KeyPrefix = "v1/workflow-runs/run-1/outputs/co2footprint/"
 
 // The plugin's files go to the run's outputs; only regular files of at
 // most maxCO2FootprintFile, never through a symlink or from a FIFO, and
@@ -58,11 +59,11 @@ func TestUploadCO2FootprintFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	objs := objects{}
+	objs := co2Objects{}
 	var logs bytes.Buffer
-	uploadCO2FootprintFiles(context.Background(), objs, "bucket", prefix, dir, logTo(&logs))
-	want := objects{"bucket/" + prefix + "co2footprint_trace.txt": "trace", "bucket/" + prefix + "co2footprint_summary.txt": "summary"}
-	if len(objs) != len(want) || objs["bucket/"+prefix+"co2footprint_trace.txt"] != "trace" || objs["bucket/"+prefix+"co2footprint_summary.txt"] != "summary" {
+	uploadCO2FootprintFiles(context.Background(), objs, "bucket", co2KeyPrefix, dir, co2Log(&logs))
+	want := co2Objects{"bucket/" + co2KeyPrefix + "co2footprint_trace.txt": "trace", "bucket/" + co2KeyPrefix + "co2footprint_summary.txt": "summary"}
+	if !reflect.DeepEqual(objs, want) {
 		t.Errorf("uploaded %v, want %v", objs, want)
 	}
 	for _, s := range []string{"co2footprint_report.html", "co2footprint_data.yaml"} {
@@ -85,13 +86,13 @@ func TestUploadCO2FootprintFilesTooLarge(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "co2footprint_trace.txt"), bytes.Repeat([]byte("x"), maxCO2FootprintFile), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	objs := objects{}
+	objs := co2Objects{}
 	var logs bytes.Buffer
-	uploadCO2FootprintFiles(context.Background(), objs, "bucket", prefix, dir, logTo(&logs))
-	if _, ok := objs["bucket/"+prefix+"co2footprint_report.html"]; ok {
+	uploadCO2FootprintFiles(context.Background(), objs, "bucket", co2KeyPrefix, dir, co2Log(&logs))
+	if _, ok := objs["bucket/"+co2KeyPrefix+"co2footprint_report.html"]; ok {
 		t.Error("oversized file uploaded")
 	}
-	if len(objs["bucket/"+prefix+"co2footprint_trace.txt"]) != maxCO2FootprintFile {
+	if len(objs["bucket/"+co2KeyPrefix+"co2footprint_trace.txt"]) != maxCO2FootprintFile {
 		t.Error("file of exactly the limit not uploaded")
 	}
 	if !strings.Contains(logs.String(), "co2footprint_report.html") {
@@ -101,9 +102,9 @@ func TestUploadCO2FootprintFilesTooLarge(t *testing.T) {
 
 // Without the directory (the plugin wrote nothing), nothing is uploaded.
 func TestUploadCO2FootprintFilesNone(t *testing.T) {
-	objs := objects{}
+	objs := co2Objects{}
 	var logs bytes.Buffer
-	uploadCO2FootprintFiles(context.Background(), objs, "bucket", prefix, filepath.Join(t.TempDir(), "missing"), logTo(&logs))
+	uploadCO2FootprintFiles(context.Background(), objs, "bucket", co2KeyPrefix, filepath.Join(t.TempDir(), "missing"), co2Log(&logs))
 	if len(objs) != 0 {
 		t.Errorf("uploaded %v", objs)
 	}
@@ -119,9 +120,9 @@ func TestUploadCO2FootprintFilesDirSymlink(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	objs := objects{}
+	objs := co2Objects{}
 	var logs bytes.Buffer
-	uploadCO2FootprintFiles(context.Background(), objs, "bucket", prefix, link, logTo(&logs))
+	uploadCO2FootprintFiles(context.Background(), objs, "bucket", co2KeyPrefix, link, co2Log(&logs))
 	if len(objs) != 0 || !strings.Contains(logs.String(), "symlink") {
 		t.Errorf("uploaded %v; log:\n%s", objs, logs.String())
 	}
@@ -135,7 +136,7 @@ func TestUploadCO2FootprintFilesPutFails(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	objs := objects{}
+	objs := co2Objects{}
 	failing := putterFunc(func(ctx context.Context, bucket, key string, r io.Reader, size int64) error {
 		if strings.HasSuffix(key, "trace.txt") {
 			return errors.New("denied")
@@ -143,22 +144,68 @@ func TestUploadCO2FootprintFilesPutFails(t *testing.T) {
 		return objs.Put(ctx, bucket, key, r, size)
 	})
 	var logs bytes.Buffer
-	uploadCO2FootprintFiles(context.Background(), failing, "bucket", prefix, dir, logTo(&logs))
+	uploadCO2FootprintFiles(context.Background(), failing, "bucket", co2KeyPrefix, dir, co2Log(&logs))
 	if len(objs) != 1 || !strings.Contains(logs.String(), "denied") {
 		t.Errorf("uploaded %v; log:\n%s", objs, logs.String())
 	}
 }
 
-// The files are uploaded after the engine ends, also when it failed.
-func TestAfterEngine(t *testing.T) {
+// The upload runs only for a run with a preset, after the engine ends,
+// also when it failed; the engine's error is returned.
+func TestWithCO2Upload(t *testing.T) {
 	uploaded := 0
+	upload := func() { uploaded++ }
 	runErr := errors.New("nextflow failed")
-	err := afterEngine(func() error { return runErr }, func() { uploaded++ })()
-	if !errors.Is(err, runErr) || uploaded != 1 {
-		t.Errorf("err %v, uploaded %d times", err, uploaded)
+	if err := withCO2Upload(func() error { return runErr }, true, upload)(); !errors.Is(err, runErr) || uploaded != 1 {
+		t.Errorf("failed run: err %v, uploaded %d times", err, uploaded)
 	}
-	if err := afterEngine(func() error { return nil }, func() { uploaded++ })(); err != nil || uploaded != 2 {
-		t.Errorf("err %v, uploaded %d times", err, uploaded)
+	if err := withCO2Upload(func() error { return nil }, true, upload)(); err != nil || uploaded != 2 {
+		t.Errorf("run: err %v, uploaded %d times", err, uploaded)
+	}
+	if err := withCO2Upload(func() error { return runErr }, false, upload)(); !errors.Is(err, runErr) || uploaded != 2 {
+		t.Errorf("no preset: err %v, uploaded %d times", err, uploaded)
+	}
+}
+
+// uploadCO2Footprint uploads to <outputs>/co2footprint/ in the run's bucket
+// with the runner's client, and nothing for outputs outside it.
+func TestUploadCO2Footprint(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "co2footprint_trace.txt"), []byte("trace"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	objs := co2Objects{}
+	orig := newRunLogClient
+	t.Cleanup(func() { newRunLogClient = orig })
+	newRunLogClient = func(string, string) (putter, error) { return objs, nil }
+	cfg := Config{S3Bucket: "bucket", OutputDirPrefix: "s3://bucket/v1/workflow-runs/run-1/outputs/"}
+	var logs bytes.Buffer
+	uploadCO2Footprint(context.Background(), cfg, dir, co2Log(&logs))
+	if want := (co2Objects{"bucket/" + co2KeyPrefix + "co2footprint_trace.txt": "trace"}); !reflect.DeepEqual(objs, want) {
+		t.Errorf("uploaded %v, want %v", objs, want)
+	}
+
+	objs = co2Objects{}
+	cfg.OutputDirPrefix = "s3://other/v1/workflow-runs/run-1/outputs/"
+	uploadCO2Footprint(context.Background(), cfg, dir, co2Log(&logs))
+	if len(objs) != 0 || !strings.Contains(logs.String(), "failed to upload nf-co2footprint files") {
+		t.Errorf("uploaded %v; log:\n%s", objs, logs.String())
+	}
+}
+
+// A cancelled context stops the upload before the next file.
+func TestUploadCO2FootprintFilesCancelled(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "co2footprint_trace.txt"), []byte("trace"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	objs := co2Objects{}
+	var logs bytes.Buffer
+	uploadCO2FootprintFiles(ctx, objs, "bucket", co2KeyPrefix, dir, co2Log(&logs))
+	if len(objs) != 0 || !strings.Contains(logs.String(), "not uploaded") {
+		t.Errorf("uploaded %v; log:\n%s", objs, logs.String())
 	}
 }
 
@@ -167,7 +214,7 @@ func TestOutputsKeyPrefix(t *testing.T) {
 	if err != nil || got != "v1/workflow-runs/run-1/outputs/" {
 		t.Errorf("%q, %v", got, err)
 	}
-	for _, bad := range []string{"s3://other/v1/x/", "file:///tmp/", "s3://bucket", "s3://bucket/../x/"} {
+	for _, bad := range []string{"s3://other/v1/x/", "file:///tmp/", "s3://bucket", "s3://bucket/", "s3://bucket/../x/"} {
 		if _, err := outputsKeyPrefix(bad, "bucket"); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

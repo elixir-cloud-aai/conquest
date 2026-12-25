@@ -975,14 +975,18 @@ needed.
   `/workspace/co2footprint/` to `outputs/co2footprint/`
   (`co2footprint_trace.txt`, `co2footprint_summary.txt`,
   `co2footprint_report.html`, `co2footprint_data.yaml`) when Nextflow
-  exits, also after a failed run or when the runner is stopped, after the
-  run log's last upload (giving up after 10 s). As the run's own code
-  (local processes) can write that folder, the runner reads only these
-  names, never through a symlink (also not for the folder itself) and never
-  from a FIFO or another non-regular file, and only files of at most 16
-  MiB; it logs and skips anything else. A failed upload doesn't change the
-  run's outcome, and a file the plugin didn't write is missing from the
-  outputs.
+  exits, also after a failed run, after the run log's last upload (giving
+  up after 5 s). These keys belong to the runner: they replace objects that
+  the workflow published under the same names. When the runner is stopped,
+  Nextflow is killed before the plugin finishes, so a stopped run gets at
+  most a partial trace. As the run's own code (local processes) can write
+  that folder, the runner reads only these names, never through a symlink
+  (also not for the folder itself) and never from a FIFO or another
+  non-regular file, and only files of at most 16 MiB; it logs and skips
+  anything else. A failed upload doesn't change the run's outcome, and a
+  file the plugin didn't write is missing from the outputs. The files are
+  the run's own data, not attested: the run's code can change them, so they
+  are no evidence for accounting.
 - **Who:** the route sits with the WES API: the same authentication (no or
   an invalid token: `401`), ownership (another caller's run: `404`, see Run
   owners) and CORS as the run.
