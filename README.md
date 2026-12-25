@@ -1026,15 +1026,25 @@ needed.
   link or by a client outside the browser need nothing more.
 - **Downloads, never rendered:** every presigned URL, from the redirect
   and from the JSON mode, carries signed response overrides, so the object
-  store answers with `Content-Disposition: attachment; filename="<base name
-  of the key>"` and `Content-Type: application/octet-stream`, whatever type
+  store answers with `Content-Disposition: attachment; filename="<file
+  name>"` and `Content-Type: application/octet-stream`, whatever type
   the object was stored with. A browser that opens the URL saves the file
   instead of rendering it, so an HTML or SVG output that a workflow wrote
   can't run script on the store's origin (generic-issues#202). The file
-  name follows RFC 6266: a quoted string of printable ASCII (`"` and `\`
-  escaped, other characters `_`), plus `filename*` (RFC 8187) with the
-  real UTF-8 name whenever a character was replaced. Names longer than 200
-  characters are shortened (an extension of up to 16 characters is
+  name is the base name of the key, except for files that every task
+  stores under the same base name, which get the run and task ID in front
+  (generic-issues#211; the keys stay as they are):
+
+  | Key (relative to the run's root) | File name |
+  | --- | --- |
+  | `outputs/provenance/<task ID>/attempt-<NNN>.json` | `<run ID>_<task ID>_provenance_attempt-<NNN>.json` |
+  | `outputs/usage/<task ID>/attempt-<NNN>.json` | `<run ID>_<task ID>_usage_attempt-<NNN>.json` |
+  | `logs/tasks/<task ID>/attempt-<NNN>/<file>` | `<run ID>_<task ID>_attempt-<NNN>_<file>` |
+
+  The file name follows RFC 6266: a quoted string of printable ASCII
+  (`"` and `\` escaped, other characters `_`), plus `filename*` (RFC
+  8187) with the real UTF-8 name whenever a character was replaced.
+  Names longer than 200 characters are shortened (an extension of up to 16 characters is
   kept, a longer one is cut with the rest), invalid UTF-8 becomes
   `_`, and an empty name becomes `download`. A script that reads the URL
   with `fetch()` gets the content as before. The S3 endpoint must honour

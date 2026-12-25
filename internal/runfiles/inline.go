@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path"
 	"strconv"
 	"strings"
 
@@ -229,7 +228,7 @@ func (s *Server) serveInline(ctx context.Context, w http.ResponseWriter, r *http
 	h.Set("Content-Type", "application/octet-stream")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	h.Set("Content-Disposition", contentDisposition(path.Base(rel)))
+	h.Set("Content-Disposition", contentDisposition(downloadName(runID, rel)))
 	h.Set("Accept-Ranges", "bytes")
 	if info.ETag != "" {
 		h.Set("ETag", `"`+info.ETag+`"`)
