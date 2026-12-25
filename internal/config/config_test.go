@@ -509,6 +509,30 @@ func TestLoad_NextflowCO2Footprint(t *testing.T) {
 	}
 }
 
+func TestLoad_NextflowCO2Presets(t *testing.T) {
+	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
+	t.Setenv("CONQUEST_NEXTFLOW_CO2FOOTPRINT", "true")
+	t.Setenv("CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS", "")
+	cfg, err := Load()
+	if err != nil || len(cfg.NextflowCO2Presets) != 0 {
+		t.Fatalf("presets %v, err %v; want none by default", cfg, err)
+	}
+	t.Setenv("CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS", `{"tesk-fi":{"location":"FI","pue":1.4,"machineType":"compute cluster"}}`)
+	if cfg, err = Load(); err != nil || cfg.NextflowCO2Presets["tesk-fi"].Location != "FI" {
+		t.Fatalf("presets %v, err %v", cfg, err)
+	}
+	t.Setenv("CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS", `{"tesk-fi":{"location":"FI","pue":9,"machineType":"compute cluster"}}`)
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS") {
+		t.Fatalf("err %v, want one naming CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS", err)
+	}
+	// presets without the plugin allowed: refused, not ignored
+	t.Setenv("CONQUEST_NEXTFLOW_CO2FOOTPRINT", "false")
+	t.Setenv("CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS", `{"tesk-fi":{"location":"FI","pue":1.4,"machineType":"local"}}`)
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CONQUEST_NEXTFLOW_CO2FOOTPRINT") {
+		t.Fatalf("err %v, want a refusal of presets without the switch", err)
+	}
+}
+
 func TestLoad_RunLogInterval(t *testing.T) {
 	t.Setenv("CONQUEST_POSTGRES_DSN", "postgres://example")
 	t.Setenv("CONQUEST_RUN_LOG_INTERVAL", "")

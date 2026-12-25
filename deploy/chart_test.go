@@ -456,6 +456,43 @@ func TestChart_NextflowCO2Footprint(t *testing.T) {
 	}
 }
 
+// nextflow.co2footprint.presets sets CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS
+// (JSON); unset without presets.
+func TestChart_NextflowCO2Presets(t *testing.T) {
+	if v, ok := serverEnv(t, mustRender(t))["CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS"]; ok {
+		t.Errorf("default CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS = %q, want unset", v)
+	}
+	v := serverEnv(t, mustRender(t,
+		"nextflow.co2footprint.enabled=true",
+		"nextflow.co2footprint.presets.tesk-fi.location=FI",
+		"nextflow.co2footprint.presets.tesk-fi.pue=1.4",
+		"nextflow.co2footprint.presets.tesk-fi.machineType=compute cluster",
+	))["CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS"]
+	if v != `{"tesk-fi":{"location":"FI","machineType":"compute cluster","pue":1.4}}` {
+		t.Errorf("CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS = %q", v)
+	}
+	v = serverEnv(t, mustRender(t,
+		"nextflow.co2footprint.presets.site-b.location=DE",
+		"nextflow.co2footprint.presets.site-b.pue=1",
+		"nextflow.co2footprint.presets.site-b.machineType=cloud",
+	))["CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS"]
+	if v != `{"site-b":{"location":"DE","machineType":"cloud","pue":1}}` {
+		t.Errorf("integer PUE: CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS = %q", v)
+	}
+	// toJson can't write NaN or Inf: the chart fails instead of starting
+	// the server without presets
+	for _, pue := range []string{"NaN", "Inf"} {
+		if _, err := render(t,
+			"nextflow.co2footprint.enabled=true",
+			"nextflow.co2footprint.presets.a.location=FI",
+			"nextflow.co2footprint.presets.a.pue="+pue,
+			"nextflow.co2footprint.presets.a.machineType=cloud",
+		); err == nil || !strings.Contains(err.Error(), "nextflow.co2footprint.presets") {
+			t.Errorf("pue %s: err %v, want the chart to fail", pue, err)
+		}
+	}
+}
+
 // runLog.interval sets CONQUEST_RUN_LOG_INTERVAL; unset by default
 // (the server's default, 30s).
 func TestChart_RunLogInterval(t *testing.T) {

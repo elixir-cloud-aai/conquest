@@ -139,6 +139,7 @@ func run(log *slog.Logger) error {
 			S3Endpoint:            cfg.S3Endpoint,
 			S3Region:              cfg.S3Region,
 			CO2Footprint:          cfg.NextflowCO2Footprint,
+			CO2Presets:            cfg.NextflowCO2Presets,
 		}),
 	}
 	if cfg.WDLRunnerImage != "" || len(cfg.WDLRunnerImages) > 0 {

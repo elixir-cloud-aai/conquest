@@ -48,6 +48,9 @@ func (a *WDLRunAdapter) PrepareRun(runID string, req SubmissionRequest, layout s
 		if err := json.Unmarshal(req.WorkflowEngineParameters, &wdlParams); err != nil {
 			return nil, &ValidationError{Field: "workflow_engine_parameters", Msg: "invalid JSON: " + err.Error()}
 		}
+		if err := refuseCO2Footprint(req.WorkflowEngineParameters, "WDL"); err != nil {
+			return nil, err
+		}
 	}
 
 	runtime, err := wdlengine.ResolveRuntime(req.WorkflowEngineVersion)

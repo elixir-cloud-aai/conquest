@@ -39,6 +39,11 @@ type Runtime struct {
 // deployment's switch (CONQUEST_NEXTFLOW_CO2FOOTPRINT).
 const PluginCO2Footprint = "nf-co2footprint"
 
+// OptionalPluginIDs are the IDs of all optional plugins, of any runtime: a
+// runner allows them only as Conquest asks, never from its image's own
+// allow list.
+var OptionalPluginIDs = []string{PluginCO2Footprint}
+
 // Home is Nextflow's NXF_HOME in runner pods: the runner sets it, and the
 // Kubernetes backend mounts an empty volume there, so nothing an image
 // installs below it reaches Nextflow.

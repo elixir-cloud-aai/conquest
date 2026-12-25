@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -204,48 +205,85 @@ func mustJSON(t *testing.T, v any) string {
 // With CO2Footprint on, a run of a runtime with nf-co2footprint as an
 // optional plugin asks its runner for it (nfengine.EnvOptionalPlugins);
 // the runner allows it only where the image carries it.
-func TestNextflowRunAdapter_PrepareRun_OptionalCO2Footprint(t *testing.T) {
-	for _, c := range []struct {
-		name    string
-		on      bool
-		version string
-		want    string
-	}{
-		{"on, 25.10.4", true, "25.10.4", nfengine.PluginCO2Footprint},
-		{"off, 25.10.4", false, "25.10.4", ""},
-		{"on, 25.10.2", true, "25.10.2", ""},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			a := NewNextflowRunAdapter(NextflowRunAdapterConfig{
-				DefaultRunnerImage:    "example.com/conquest-nf-24.10.4-runner:latest",
-				RunnerImagesByVersion: map[string]string{"25.10.2": "example.com/r:25.10.2", "25.10.4": "example.com/r:25.10.4"},
-				InternalBaseURL:       "http://conquest.services.svc.cluster.local",
-				S3Endpoint:            "http://minio:9000",
-				S3Region:              "us-east-1",
-				CO2Footprint:          c.on,
-			})
-			prepared, err := a.PrepareRun("run-123", SubmissionRequest{
-				WorkflowType:             "NFL",
-				WorkflowTypeVersion:      "DSL2",
-				WorkflowURL:              "https://github.com/nf-core/rnaseq",
-				WorkflowEngineVersion:    c.version,
-				WorkflowEngineParameters: json.RawMessage(`{"revision":"13328f73915ceda9bb794caee2f662230c5a33b6"}`),
-			}, storage.Layout{Bucket: "conquest", Version: "v1"})
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			got := ""
-			for _, e := range prepared.RunnerSpec.Env {
-				if e.Name == nfengine.EnvOptionalPlugins {
-					got = e.Value
-				}
-				if e.Name == "NXF_PLUGINS_ALLOWED" && strings.Contains(e.Value, nfengine.PluginCO2Footprint) {
-					t.Fatalf("NXF_PLUGINS_ALLOWED = %q: only the runner may add the plugin", e.Value)
-				}
-			}
-			if got != c.want {
-				t.Fatalf("%s = %q, want %q", nfengine.EnvOptionalPlugins, got, c.want)
-			}
+// The plugin is asked for only for a run that picks a preset, which goes
+// to the runner; the runner, not the server, allows the plugin.
+func TestNextflowRunAdapter_PrepareRun_CO2Preset(t *testing.T) {
+	presets := map[string]nfengine.CO2Preset{"tesk-fi": {Location: "FI", PUE: 1.4, MachineType: "compute cluster"}}
+	newAdapter := func(on bool, presets map[string]nfengine.CO2Preset) *NextflowRunAdapter {
+		return NewNextflowRunAdapter(NextflowRunAdapterConfig{
+			DefaultRunnerImage:    "example.com/conquest-nf-24.10.4-runner:latest",
+			RunnerImagesByVersion: map[string]string{"25.10.2": "example.com/r:25.10.2", "25.10.4": "example.com/r:25.10.4"},
+			InternalBaseURL:       "http://conquest.services.svc.cluster.local",
+			S3Endpoint:            "http://minio:9000",
+			S3Region:              "us-east-1",
+			CO2Footprint:          on,
+			CO2Presets:            presets,
 		})
+	}
+	prepare := func(a *NextflowRunAdapter, version, params string) (*PreparedRun, error) {
+		return a.PrepareRun("run-123", SubmissionRequest{
+			WorkflowType:             "NFL",
+			WorkflowTypeVersion:      "DSL2",
+			WorkflowURL:              "https://github.com/nf-core/rnaseq",
+			WorkflowEngineVersion:    version,
+			WorkflowEngineParameters: json.RawMessage(params),
+		}, storage.Layout{Bucket: "conquest", Version: "v1"})
+	}
+	envOf := func(p *PreparedRun) map[string]string {
+		env := map[string]string{}
+		for _, e := range p.RunnerSpec.Env {
+			env[e.Name] = e.Value
+		}
+		return env
+	}
+	const rev = `"revision":"13328f73915ceda9bb794caee2f662230c5a33b6"`
+
+	prepared, err := prepare(newAdapter(true, presets), "25.10.4", `{`+rev+`,"co2footprint":"tesk-fi"}`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	env := envOf(prepared)
+	if env[nfengine.EnvOptionalPlugins] != nfengine.PluginCO2Footprint ||
+		env[nfengine.EnvCO2Preset] != `{"location":"FI","pue":1.4,"machineType":"compute cluster"}` {
+		t.Fatalf("env %v", env)
+	}
+	if strings.Contains(env["NXF_PLUGINS_ALLOWED"], nfengine.PluginCO2Footprint) {
+		t.Fatalf("NXF_PLUGINS_ALLOWED = %q: only the runner may add the plugin", env["NXF_PLUGINS_ALLOWED"])
+	}
+	var stored struct {
+		Params map[string]any `json:"workflow_engine_parameters"`
+	}
+	if err := json.Unmarshal(prepared.RequestPayload, &stored); err != nil || stored.Params["co2footprint"] != "tesk-fi" {
+		t.Fatalf("stored request %s: want the preset's name", prepared.RequestPayload)
+	}
+
+	// without a preset: no plugin, whatever the switch
+	for _, on := range []bool{true, false} {
+		prepared, err := prepare(newAdapter(on, presets), "25.10.4", `{`+rev+`}`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if env := envOf(prepared); env[nfengine.EnvOptionalPlugins] != "" || env[nfengine.EnvCO2Preset] != "" {
+			t.Fatalf("switch %v, no preset: env %v", on, env)
+		}
+	}
+
+	for name, c := range map[string]struct {
+		a       *NextflowRunAdapter
+		version string
+		preset  string
+	}{
+		"unknown preset":        {newAdapter(true, presets), "25.10.4", `"tesk-cz"`},
+		"switch off":            {newAdapter(false, presets), "25.10.4", `"tesk-fi"`},
+		"no presets":            {newAdapter(true, nil), "25.10.4", `"tesk-fi"`},
+		"runtime without it":    {newAdapter(true, presets), "25.10.2", `"tesk-fi"`},
+		"not a name":            {newAdapter(true, presets), "25.10.4", `{"location":"FI"}`},
+		"inline config refused": {newAdapter(true, presets), "25.10.4", `"tesk-fi\nprocess.executor='local'"`},
+	} {
+		_, err := prepare(c.a, c.version, `{`+rev+`,"co2footprint":`+c.preset+`}`)
+		var ve *ValidationError
+		if !errors.As(err, &ve) || ve.Field != "workflow_engine_parameters" {
+			t.Errorf("%s: err %v, want a validation error of workflow_engine_parameters", name, err)
+		}
 	}
 }

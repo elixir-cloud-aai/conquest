@@ -18,9 +18,13 @@ type NextflowRunAdapterConfig struct {
 	S3Endpoint            string
 	S3Region              string
 	// CO2Footprint allows nf-co2footprint where the runtime has it as an
-	// optional plugin (CONQUEST_NEXTFLOW_CO2FOOTPRINT): the runner then
-	// allows it if its image carries the pinned version.
+	// optional plugin (CONQUEST_NEXTFLOW_CO2FOOTPRINT), for runs that pick
+	// one of CO2Presets: the runner then allows it if its image carries the
+	// pinned version, and declares that version with the preset.
 	CO2Footprint bool
+	// CO2Presets are the operator's nf-co2footprint settings by name, valid
+	// (nfengine.ParseCO2Presets).
+	CO2Presets map[string]nfengine.CO2Preset
 }
 
 type NextflowRunAdapter struct {
@@ -61,6 +65,11 @@ func (a *NextflowRunAdapter) PrepareRun(runID string, req SubmissionRequest, lay
 	runtime, err := nfengine.ResolveRuntime(req.WorkflowEngineVersion)
 	if err != nil {
 		return nil, &ValidationError{Field: "workflow_engine_version", Msg: err.Error()}
+	}
+
+	co2Preset, err := a.co2Preset(nfParams.CO2Footprint, runtime)
+	if err != nil {
+		return nil, &ValidationError{Field: "workflow_engine_parameters", Msg: err.Error()}
 	}
 
 	runnerImage := a.resolveRunnerImage(runtime.Version)
@@ -151,8 +160,15 @@ func (a *NextflowRunAdapter) PrepareRun(runID string, req SubmissionRequest, lay
 	if len(runtime.AllowedPlugins) > 0 {
 		env = append(env, backend.EnvVar{Name: "NXF_PLUGINS_ALLOWED", Value: strings.Join(runtime.AllowedPlugins, ",")})
 	}
-	if optional := a.optionalPlugins(runtime); len(optional) > 0 {
-		env = append(env, backend.EnvVar{Name: nfengine.EnvOptionalPlugins, Value: strings.Join(optional, ",")})
+	if co2Preset != nil {
+		preset, err := json.Marshal(co2Preset)
+		if err != nil {
+			return nil, fmt.Errorf("marshal co2footprint preset: %w", err)
+		}
+		env = append(env,
+			backend.EnvVar{Name: nfengine.EnvOptionalPlugins, Value: nfengine.PluginCO2Footprint},
+			backend.EnvVar{Name: nfengine.EnvCO2Preset, Value: string(preset)},
+		)
 	}
 
 	return &PreparedRun{
@@ -169,16 +185,23 @@ func (a *NextflowRunAdapter) PrepareRun(runID string, req SubmissionRequest, lay
 	}, nil
 }
 
-// optionalPlugins returns the IDs of the runtime's optional plugins that
-// the deployment allows; the runner checks that its image carries them.
-func (a *NextflowRunAdapter) optionalPlugins(runtime nfengine.Runtime) []string {
-	var ids []string
-	if a.cfg.CO2Footprint {
-		if _, ok := runtime.OptionalPlugin(nfengine.PluginCO2Footprint); ok {
-			ids = append(ids, nfengine.PluginCO2Footprint)
-		}
+// co2Preset returns the preset that a run picks by name (nil: none), or
+// why it can't have it.
+func (a *NextflowRunAdapter) co2Preset(name string, runtime nfengine.Runtime) (*nfengine.CO2Preset, error) {
+	if name == "" {
+		return nil, nil
 	}
-	return ids
+	if !a.cfg.CO2Footprint || len(a.cfg.CO2Presets) == 0 {
+		return nil, fmt.Errorf("co2footprint: this deployment offers no nf-co2footprint presets")
+	}
+	if _, ok := runtime.OptionalPlugin(nfengine.PluginCO2Footprint); !ok {
+		return nil, fmt.Errorf("co2footprint: nf-co2footprint is not available for Nextflow %s", runtime.Version)
+	}
+	preset, ok := a.cfg.CO2Presets[name]
+	if !ok {
+		return nil, fmt.Errorf("co2footprint: unknown preset %q", name)
+	}
+	return &preset, nil
 }
 
 func (a *NextflowRunAdapter) resolveRunnerImage(version string) string {
@@ -189,4 +212,16 @@ func (a *NextflowRunAdapter) resolveRunnerImage(version string) string {
 		return strings.TrimSpace(a.cfg.DefaultRunnerImage)
 	}
 	return ""
+}
+
+// refuseCO2Footprint refuses an nf-co2footprint preset in another
+// engine's parameters (400), rather than running without a footprint.
+func refuseCO2Footprint(raw json.RawMessage, engine string) error {
+	var p struct {
+		CO2Footprint *json.RawMessage `json:"co2footprint"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &p) != nil || p.CO2Footprint == nil {
+		return nil
+	}
+	return &ValidationError{Field: "workflow_engine_parameters", Msg: "co2footprint (an nf-co2footprint preset) is for Nextflow runs only, not " + engine}
 }

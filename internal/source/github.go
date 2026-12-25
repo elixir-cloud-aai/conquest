@@ -31,6 +31,9 @@ type NextflowEngineParams struct {
 	Entry      string   `json:"entry,omitempty"`       // -entry workflow name
 	MainScript string   `json:"main_script,omitempty"` // main script path in the repository (relative, .nf)
 	Profiles   []string `json:"profiles,omitempty"`    // -profile values from the workflow's own nextflow.config
+	// CO2Footprint names an operator's nf-co2footprint preset
+	// (CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS); empty: none.
+	CO2Footprint string `json:"co2footprint,omitempty"`
 }
 
 type SnakemakeEngineParams struct {

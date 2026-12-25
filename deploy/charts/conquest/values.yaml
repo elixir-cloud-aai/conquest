@@ -374,18 +374,31 @@ taskUsage:
 # the built-in allow list, each pinned per Nextflow version
 # (internal/engine/nextflow, OptionalPlugins). The runner allows one only
 # where its image carries that version in NXF_PLUGINS_DIR outside
-# /.nextflow. Nextflow's allow list names plugins, not versions: a
-# workflow that declares another version gets it from the plugin registry,
-# unchecked (README, Supported Engines).
+# /.nextflow (README, nf-co2footprint presets).
 nextflow:
   # nf-co2footprint (estimates of the tasks' energy use and emissions):
   # 1.2.1 for Nextflow 25.10.4, carried by the runner image of
-  # docker/nf-ga4gh-eoc (CONQUEST_NEXTFLOW_CO2FOOTPRINT). A workflow loads it
-  # with `id 'nf-co2footprint@1.2.1'` in its config. Off by default. Needs
-  # this repository's server and runner images; the chart's default
-  # upstream images ignore it.
+  # docker/nf-ga4gh-eoc (CONQUEST_NEXTFLOW_CO2FOOTPRINT), for runs with a
+  # preset (below), whose config then declares that version. Off by
+  # default. Needs this repository's server and runner images; the chart's
+  # default upstream images ignore it.
   co2footprint:
     enabled: false
+    # Presets that runs pick by name (workflow_engine_parameters
+    # {"co2footprint": "<name>"}; CONQUEST_NEXTFLOW_CO2FOOTPRINT_PRESETS):
+    # the site's Electricity Maps zone (location), PUE (1.0 to 3.0) and the
+    # plugin's machineType (local, compute cluster or cloud). Names:
+    # lowercase letters, digits and dashes, starting with a letter or
+    # digit, at most 63 characters. Only runs with a preset load
+    # the plugin; the server refuses to start on an invalid preset, or on
+    # presets with enabled false. Empty: no run can use the plugin.
+    # Example:
+    #   presets:
+    #     site-a:
+    #       location: "FI"  # quoted: YAML reads some zones, such as NO, as booleans
+    #       pue: 1.4
+    #       machineType: compute cluster
+    presets: {}
 
 # Run log: runners upload the run log (logs/run.log) at this interval while
 # the workflow engine runs, so that run_log.stdout serves the log so far,

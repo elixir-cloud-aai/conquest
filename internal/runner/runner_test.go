@@ -92,7 +92,9 @@ func TestOptionalPluginsAllowed(t *testing.T) {
 	}{
 		{"not asked for", map[string]string{"NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": bundled}, base, ""},
 		{"bundled", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": bundled}, base + ",nf-co2footprint", ""},
-		{"already allowed", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base + ",nf-co2footprint", "NXF_PLUGINS_DIR": bundled}, base + ",nf-co2footprint", ""},
+		{"in the image's list, asked for", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base + ",nf-co2footprint", "NXF_PLUGINS_DIR": bundled}, base + ",nf-co2footprint", "removed from the image's"},
+		{"in the image's list, not asked for", map[string]string{"NXF_PLUGINS_ALLOWED": "nf-co2footprint," + base, "NXF_PLUGINS_DIR": bundled}, base, "removed from the image's"},
+		{"in the image's list, not bundled", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base + ",nf-co2footprint", "NXF_PLUGINS_DIR": other}, base, "doesn't carry it"},
 		{"manifest at the top", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": flat}, base + ",nf-co2footprint", ""},
 		{"manifest of another version", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": wrong}, base, "no manifest"},
 		{"no manifest", map[string]string{co2: "nf-co2footprint", "NXF_PLUGINS_ALLOWED": base, "NXF_PLUGINS_DIR": empty}, base, "no manifest"},
@@ -143,6 +145,11 @@ func TestNextflowEnv(t *testing.T) {
 	if got := strings.Join(nextflowEnv(environ[:1], ""), " "); got != "PATH=/bin NXF_HOME=/.nextflow NXF_ANSI_LOG=false" {
 		t.Errorf("without allow list: %q", got)
 	}
+	// a list of only optional plugins, all removed, becomes empty (no plugin
+	// allowed), never stays
+	if got := strings.Join(nextflowEnv([]string{"NXF_PLUGINS_ALLOWED=nf-co2footprint"}, ""), " "); got != "NXF_HOME=/.nextflow NXF_ANSI_LOG=false NXF_PLUGINS_ALLOWED=" {
+		t.Errorf("emptied allow list: %q", got)
+	}
 	// set but empty (Nextflow: no plugin allowed) stays so
 	if got := strings.Join(nextflowEnv([]string{"NXF_PLUGINS_ALLOWED="}, ""), " "); got != "NXF_PLUGINS_ALLOWED= NXF_HOME=/.nextflow NXF_ANSI_LOG=false" {
 		t.Errorf("empty allow list: %q", got)
@@ -162,5 +169,33 @@ func TestOptionalPluginsAllowedOtherRuntime(t *testing.T) {
 	}), nxfHome)
 	if got != "nf-ga4gh" || len(notes) == 0 {
 		t.Fatalf("got %q, notes %v; want nf-ga4gh and a note", got, notes)
+	}
+}
+
+// A run with a preset gets it only where the runner allowed the plugin;
+// otherwise the run fails, never runs without the footprint it asked for.
+func TestRunCO2Preset(t *testing.T) {
+	const preset = `{"location":"FI","pue":1.4,"machineType":"compute cluster"}`
+	got, err := runCO2Preset(env(map[string]string{nfengine.EnvCO2Preset: preset}), "nf-ga4gh,nf-co2footprint", nil)
+	if err != nil || got == nil || *got != (nfengine.CO2Preset{Location: "FI", PUE: 1.4, MachineType: "compute cluster"}) {
+		t.Fatalf("preset %v, err %v", got, err)
+	}
+	if got, err := runCO2Preset(env(nil), "nf-ga4gh", nil); err != nil || got != nil {
+		t.Fatalf("no preset: %v, %v", got, err)
+	}
+	for name, c := range map[string]struct {
+		preset, allowed string
+		notes           []string
+		wantErr         string
+	}{
+		"not allowed":   {preset, "nf-ga4gh", []string{"nf-co2footprint@1.2.1: the image doesn't carry it"}, "image doesn't carry it"},
+		"no allow list": {preset, "", nil, "not allowed"},
+		"invalid":       {`{"location":"FI","pue":7,"machineType":"local"}`, "nf-ga4gh,nf-co2footprint", nil, "pue"},
+		"extra field":   {`{"location":"FI","pue":1.4,"machineType":"local","emApiKey":"x"}`, "nf-ga4gh,nf-co2footprint", nil, "emApiKey"},
+	} {
+		_, err := runCO2Preset(env(map[string]string{nfengine.EnvCO2Preset: c.preset}), c.allowed, c.notes)
+		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+			t.Errorf("%s: err %v, want one containing %q", name, err, c.wantErr)
+		}
 	}
 }

@@ -98,6 +98,14 @@ patches 0002 and 0003 come from the workflow tests of
   carries outside its `NXF_PLUGINS_ALLOWED`, are named in `plugin_optional`
   (`CHECK_OPTIONAL_PLUGINS`): the check allows them, as the runner does
   where a deployment allows them.
+- [`check-co2footprint.sh`](check-co2footprint.sh): checks in the image,
+  offline, with Conquest's preset config
+  ([`co2footprint.config`](co2footprint.config), which a Go test keeps
+  equal to what Conquest renders), that a run with a preset starts the
+  pinned nf-co2footprint, whether the workflow's config declares another
+  version or none, and writes its files under `/workspace/co2footprint`;
+  and that a run without a preset doesn't load it. The `ghcr` workflow
+  runs it for matrix entries with `co2footprint_check`.
 
 ## Using it
 
@@ -116,9 +124,9 @@ Runs that ask for another Nextflow version keep the regular images.
 The image also carries the optional plugin nf-co2footprint (the version of
 `NF_CO2FOOTPRINT_VERSION`, 1.2.1, checked against
 `NF_CO2FOOTPRINT_ZIP_SHA512` and its manifest), in `/opt/nextflow/plugins`
-next to the others. Runs may load it only where the deployment allows it
-(chart `nextflow.co2footprint.enabled`; the main README, on the
-plugins the runner allows). Its version changes together with Conquest's pin in
+next to the others. Only runs with one of the deployment's presets load
+it (chart `nextflow.co2footprint`; the main README, "nf-co2footprint
+presets"). Its version changes together with Conquest's pin in
 `internal/engine/nextflow/runtime.go` and `plugin_expect` in the `ghcr`
 workflow.
 
