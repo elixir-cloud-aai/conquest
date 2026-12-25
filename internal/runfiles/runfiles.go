@@ -217,7 +217,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if inline {
-		s.serveInline(ctx, w, r, client, bucket, key, runID, rel)
+		s.serveInline(ctx, w, r, client, bucket, key, run.RunID, rel)
 		return
 	}
 	exists, err := client.Exists(ctx, bucket, key)
@@ -248,7 +248,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "presign failed")
 		return
 	}
-	target, err := dl.PresignGet(ctx, bucket, key, expiry, downloadParams(path.Base(rel)))
+	target, err := dl.PresignGet(ctx, bucket, key, expiry, downloadParams(downloadName(run.RunID, rel)))
 	if err != nil {
 		s.log.Error("run files: presign", "run_id", runID, "key", key, "err", err)
 		writeError(w, http.StatusBadGateway, "presign failed")
