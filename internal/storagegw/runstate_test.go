@@ -153,3 +153,11 @@ func TestRunStateReadOnlyWhenNeeded(t *testing.T) {
 		})
 	}
 }
+
+// A gateway that can't read run states would serve canceled runs: refused.
+func TestNewNeedsRunStates(t *testing.T) {
+	cfg := Config{PublicURL: "https://c.example.org", Secret: secret, Buckets: []string{"b"}}
+	if _, err := New(cfg, tasks{}, nil, &presigner{}, nil); err == nil {
+		t.Error("want an error without run states")
+	}
+}

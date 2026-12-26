@@ -1328,6 +1328,8 @@ work, and requests outside that get `410`:
 - Canceling a run (`CANCELING`, `CANCELED`) revokes the capabilities of all
   its tasks at once, whatever the tasks' own states: they are canceled one by
   one after the run, and a task whose backend can't cancel it stays active.
+  A request that the gateway is already answering when the cancel arrives may
+  still get its redirect (see the presigned URLs below).
   Uploads and retries of the run's tasks that start after the cancel fail,
   with storage isolation those of Conquest's own task pods too. The workflow
   runner doesn't use the gateway: it has S3 credentials of its own and still
@@ -2069,8 +2071,9 @@ before the upgrade if your tasks queue and run longer. Canceled tasks
 lose access at once instead of after the grace period.
 After the upgrade to a version that closes storage access with the run,
 all tasks of a canceled run lose access as soon as the run is `CANCELING`,
-also those of runs canceled before the upgrade. No new setting and no
-database migration.
+also those of runs canceled before the upgrade. During a rolling upgrade,
+replicas of the earlier version still serve such tasks until they are
+replaced. No new setting and no database migration.
 After the upgrade to a version with task usage, runs also get
 `outputs/usage/` for remote tasks whose endpoint records it, with one more
 request per ended remote task to every endpoint (`taskUsage.enabled: false`

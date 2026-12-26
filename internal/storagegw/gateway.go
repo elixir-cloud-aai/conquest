@@ -264,6 +264,9 @@ func New(cfg Config, tasks TaskLookup, runStates RunStates, presign Presigner, l
 	if len(cfg.Buckets) == 0 {
 		return nil, errors.New("storage gateway serves no bucket")
 	}
+	if runStates == nil {
+		return nil, errors.New("storage gateway needs the states of runs")
+	}
 	keys, err := signingKeys(cfg)
 	if err != nil {
 		return nil, err
