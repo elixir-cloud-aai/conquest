@@ -289,7 +289,23 @@ func (d *Dispatcher) markInitializing(ctx context.Context, task *domain.Task) bo
 // failed handles a failed submission: retry it later if nothing was
 // created and attempts remain, else fail the task.
 func (d *Dispatcher) failed(ctx context.Context, task *domain.Task, claim repository.DispatchClaim, err error) {
-	if task.Route != nil || task.BackendName != "" {
+	if _, ok := d.tasks.(repository.CapabilityAttempts); ok && task.CapAttempt != 0 {
+		// keep how the task was routed, for the audit trail, but only while
+		// this submission's attempt is current and no backend is recorded:
+		// otherwise another submission (a dispatcher whose lease took over)
+		// owns the task, and neither its backend nor its state is this
+		// claim's to change
+		failedRoute := *task
+		failedRoute.BackendRef = ""
+		recorded, recErr := repository.AssignBackend(ctx, d.tasks, &failedRoute)
+		if recErr != nil {
+			d.log.Warn("failed to record route of failed submission", "task_id", task.TaskID, "err", recErr)
+		} else if !recorded {
+			d.log.Info("submission failed, but another submission owns the task; leaving it",
+				"task_id", task.TaskID, "attempt", task.CapAttempt, "err", err)
+			return
+		}
+	} else if task.Route != nil || task.BackendName != "" {
 		// keep how the task was routed, for the audit trail
 		if recErr := d.tasks.SetBackendAssignment(ctx, task.TaskID, task.BackendName, "", task.Route); recErr != nil {
 			d.log.Warn("failed to record route of failed submission", "task_id", task.TaskID, "err", recErr)

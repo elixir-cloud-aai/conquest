@@ -129,6 +129,29 @@ func TestOvertakenClaimLeavesTheTask(t *testing.T) {
 	}
 }
 
+// A claim whose submission fails after another submission took the task
+// (it began a newer attempt and recorded its backend) leaves the task as it
+// is: neither the backend nor the state is the failed claim's to change.
+func TestFailedSubmissionOfAnOvertakenClaim(t *testing.T) {
+	s, be := newAttemptStore("t1"), &fakeBackend{}
+	be.results = []error{errors.New("endpoint x outcome unknown: timeout")}
+	be.onSubmit = func(task *domain.Task) {
+		n, _ := s.BeginCapabilityAttempt(context.Background(), task.TaskID)
+		task.CapAttempt, task.BackendName, task.Route = n, "x", json.RawMessage(`{"chosen":""}`)
+		// the other dispatcher begins attempt 2 and records y
+		m, _ := s.BeginCapabilityAttempt(context.Background(), task.TaskID)
+		_, _ = s.AssignBackendForAttempt(context.Background(), task.TaskID, "y", "y-ref", nil, m)
+	}
+	dispatchAll(t, New(s, s, &events{}, be, Config{}, discard()))
+
+	if got := s.tasks["t1"]; got.BackendName != "y" || got.BackendRef != "y-ref" {
+		t.Errorf("assignment = %s/%s, want the other submission's y/y-ref", got.BackendName, got.BackendRef)
+	}
+	if got := s.state("t1"); got != domain.StateQueued {
+		t.Errorf("state = %s: the failed claim changed a task it no longer owns", got)
+	}
+}
+
 // Once a backend is recorded, no later submission (a dispatcher whose lease
 // expired meanwhile) gets an attempt: the recorded backend's capabilities
 // stay current, and nothing is sent elsewhere.
