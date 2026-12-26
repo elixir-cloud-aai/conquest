@@ -34,6 +34,13 @@ type Task struct {
 	ExitCode           *int32            `json:"exit_code,omitempty"`    // from TES executor log, not .exitcode file
 	Attempt            int32             `json:"attempt"`                // 0-based retry counter
 	Workspace          *WorkspaceBinding `json:"workspace,omitempty"`
+	// CapAttempt is the task's current submission attempt: storage
+	// gateway capabilities minted for another attempt don't work
+	// (internal/storagegw). 0: no attempt yet.
+	CapAttempt int64 `json:"-"`
+	// CapAttemptAge is how long ago the current attempt began, by the
+	// task store's clock when the task was read; nil if none began.
+	CapAttemptAge *time.Duration `json:"-"`
 }
 
 // NewTask creates a Task in QUEUED state with a fresh UUIDv7 ID.

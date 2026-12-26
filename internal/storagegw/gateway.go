@@ -40,8 +40,8 @@
 // Conquest's own task pods get one task-wide token (grant "t", TaskRoot)
 // that allows what the stored request allows.
 //
-// Capabilities are not revoked one by one; their task's state and age decide
-// (Config):
+// Apart from revoking a refused submission attempt (below), capabilities
+// are not revoked one by one; their task's state and age decide (Config):
 //
 //   - URLs work while the task is active and for a grace period after it
 //     ends (Grace, default 10 minutes), for uploads racing the end-of-task
@@ -60,13 +60,25 @@
 //     and the store; the default leaves room for skew and slow clients, and
 //     operators who keep clocks in sync can lower it.
 //
-// Capabilities are per task, not per attempt. Routing tries the next
-// candidate when an endpoint refuses a task (internal/backend/routing), and
-// the refusing endpoint has already received the task's capability URLs:
-// they keep working for it until the task's capabilities end. Binding
-// capabilities to the attempt, so that only the endpoint holding the task
-// can use them, is still to do; any feature that moves an accepted task to
-// another endpoint (a failover, a forward-phase plugin) MUST do it first.
+// Entry capabilities are bound to a submission attempt (Grant.Attempt).
+// Routing begins an attempt (domain.Task.CapAttempt, a counter in the task
+// store) before each candidate's request leaves Conquest, and revokes it
+// when the candidate refuses the task (internal/backend/routing); the
+// backend that took the task is recorded only for the current attempt. Such
+// a token is
+//
+//	<key ID>.<grant>.<attempt>.<base64url(object)>.<base64url(HMAC)>
+//
+// with the attempt in decimal (1 or more) and in the HMAC (label v3). It
+// works only while its attempt is the task's current one, and, before a
+// backend is recorded, only within Config.SubmitWindow after the attempt
+// began (default 3 minutes, longer than a submission may take), so that an
+// endpoint may stage at once after accepting the task, before Conquest has
+// recorded that it did. Tokens without an attempt (four parts) and the
+// earlier path URLs work only for tasks that never had an attempt: those
+// submitted before attempts were recorded. Conquest's own task pods keep
+// their task-wide token whatever the attempt. A request with a token of
+// another attempt gets 410.
 //
 // URLs of the earlier format, with an HMAC of the task ID in the path
 // (<public URL>/storage/v1/t/<task ID>/<HMAC>/<bucket>/<key>, task-wide),
@@ -97,6 +109,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -177,6 +190,13 @@ type Config struct {
 	// MaxLifetime is how long after a task was created its URLs work at
 	// most, whatever its state (default 168h, 7 days).
 	MaxLifetime time.Duration
+	// SubmitWindow is how long after a submission attempt began its entry
+	// URLs work while the task has no recorded backend (default 3m): the
+	// longest a submission may take, plus a margin; Conquest derives it from
+	// its submission timeout. It lets the endpoint
+	// that accepts the task stage before Conquest records the acceptance,
+	// and ends a refused attempt whose revocation couldn't be written.
+	SubmitWindow time.Duration
 }
 
 // Defaults and bounds of the lifetimes in Config.
@@ -184,6 +204,7 @@ const (
 	DefaultPresignExpiry = 15 * time.Minute
 	DefaultGrace         = 10 * time.Minute
 	DefaultMaxLifetime   = 7 * 24 * time.Hour
+	DefaultSubmitWindow  = 3 * time.Minute
 	// MaxPresignExpiry caps PresignExpiry: a redirect is followed at once,
 	// so an hour covers any clock skew, and a presigned URL can't be revoked.
 	MaxPresignExpiry = time.Hour
@@ -244,6 +265,8 @@ func New(cfg Config, tasks TaskLookup, presign Presigner, log *slog.Logger) (*Ga
 		return nil, fmt.Errorf("storage gateway grace period %s must not be negative", cfg.Grace)
 	case cfg.MaxLifetime < 0:
 		return nil, fmt.Errorf("storage gateway maximum lifetime %s must not be negative", cfg.MaxLifetime)
+	case cfg.SubmitWindow < 0:
+		return nil, fmt.Errorf("storage gateway submit window %s must not be negative", cfg.SubmitWindow)
 	}
 	if cfg.PresignExpiry == 0 {
 		cfg.PresignExpiry = DefaultPresignExpiry
@@ -253,6 +276,9 @@ func New(cfg Config, tasks TaskLookup, presign Presigner, log *slog.Logger) (*Ga
 	}
 	if cfg.MaxLifetime == 0 {
 		cfg.MaxLifetime = DefaultMaxLifetime
+	}
+	if cfg.SubmitWindow == 0 {
+		cfg.SubmitWindow = DefaultSubmitWindow
 	}
 	if u.Scheme == "http" {
 		log.Warn("storage gateway URLs use plain HTTP: capability and presigned URLs can be read on the network; use only on trusted networks")
@@ -358,6 +384,11 @@ type Grant struct {
 	// remote filer reaches the entry below the URL's key, e.g. a FILE
 	// output sent as a single-file wildcard on its directory's URL.
 	Key string
+	// Attempt is the task's submission attempt the URL is minted for
+	// (domain.Task.CapAttempt); the URL works only while that attempt is
+	// the task's current one. 0: no attempt (the earlier format, for
+	// routing without attempt records).
+	Attempt int64
 }
 
 // EntryURL returns the capability URL of one TES input or output of a task:
@@ -391,8 +422,15 @@ func (g *Gateway) EntryURL(taskID, bucket, key string, grant Grant) string {
 	for i, s := range segments {
 		segments[i] = url.PathEscape(s)
 	}
+	token := g.token(taskID, name, object)
+	if grant.Attempt > 0 {
+		token = g.attemptToken(taskID, grant.Attempt, name, object)
+	} else if grant.Attempt < 0 {
+		// a programming error: never fall back to an unbound capability
+		panic(fmt.Sprintf("storage gateway: negative attempt %d", grant.Attempt))
+	}
 	return fmt.Sprintf("%s%s/%s/%s/%s?cap=%s", g.cfg.PublicURL, RoutePrefix, url.PathEscape(taskID),
-		url.PathEscape(bucket), strings.Join(segments, "/"), g.token(taskID, name, object))
+		url.PathEscape(bucket), strings.Join(segments, "/"), token)
 }
 
 // TaskRoot returns the task-wide capability URL of a task on the given base
@@ -410,12 +448,27 @@ func (g *Gateway) token(taskID, grant, object string) string {
 		base64.RawURLEncoding.EncodeToString(mac(k, taskID, grant, object))
 }
 
+// attemptToken signs a grant of one submission attempt with the current
+// key: <key ID>.<grant>.<attempt>.<object>.<HMAC>.
+func (g *Gateway) attemptToken(taskID string, attempt int64, grant, object string) string {
+	k := g.keys[0]
+	n := strconv.FormatInt(attempt, 10)
+	return k.id + "." + grant + "." + n + "." + base64.RawURLEncoding.EncodeToString([]byte(object)) + "." +
+		base64.RawURLEncoding.EncodeToString(macFields(k, "conquest-storage-gateway/v3", taskID, n, grant, object))
+}
+
 // mac is the HMAC of a grant; each field is length-prefixed, so no two
 // grants share an input.
 func mac(k signingKey, taskID, grant, object string) []byte {
+	return macFields(k, "conquest-storage-gateway/v2", taskID, grant, object)
+}
+
+// macFields is the HMAC of label and the length-prefixed fields; tokens of
+// different formats use different labels, so none verifies as another.
+func macFields(k signingKey, label string, fields ...string) []byte {
 	m := hmac.New(sha256.New, k.secret)
-	m.Write([]byte("conquest-storage-gateway/v2"))
-	for _, field := range []string{taskID, grant, object} {
+	m.Write([]byte(label))
+	for _, field := range fields {
 		var n [8]byte
 		binary.BigEndian.PutUint64(n[:], uint64(len(field)))
 		m.Write(n[:])
@@ -428,13 +481,31 @@ func mac(k signingKey, taskID, grant, object string) []byte {
 type capability struct {
 	grant  string
 	object string // "<bucket>/<key>"; a prefix ends in "/"; "" for grantTask
+	// attempt is the submission attempt of a five-part token; 0 for tokens
+	// of the earlier format.
+	attempt int64
+	// legacy marks a capability of a legacy path URL (task-wide, but not
+	// one of Conquest's own pods).
+	legacy bool
 }
 
 // verify checks a token for a task; it returns false for malformed,
 // unknown, expired and forged tokens alike.
 func (g *Gateway) verify(taskID, token string) (capability, bool) {
 	parts := strings.Split(token, ".")
-	if len(parts) != 4 {
+	var attempt int64
+	switch len(parts) {
+	case 4:
+	case 5:
+		// <key ID>.<grant>.<attempt>.<object>.<HMAC>: the attempt in its
+		// canonical decimal form only, from 1
+		n, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil || n < 1 || strconv.FormatInt(n, 10) != parts[2] || parts[1] == grantTask {
+			return capability{}, false
+		}
+		attempt = n
+		parts = append(parts[:2], parts[3:]...)
+	default:
 		return capability{}, false
 	}
 	kid, grant := parts[0], parts[1]
@@ -453,10 +524,17 @@ func (g *Gateway) verify(taskID, token string) (capability, bool) {
 		return capability{}, false
 	}
 	k, ok := g.key(kid)
-	if !ok || !hmac.Equal(sig, mac(k, taskID, grant, string(object))) {
+	if !ok {
 		return capability{}, false
 	}
-	c := capability{grant: grant, object: string(object)}
+	want := mac(k, taskID, grant, string(object))
+	if attempt > 0 {
+		want = macFields(k, "conquest-storage-gateway/v3", taskID, strconv.FormatInt(attempt, 10), grant, string(object))
+	}
+	if !hmac.Equal(sig, want) {
+		return capability{}, false
+	}
+	c := capability{grant: grant, object: string(object), attempt: attempt}
 	prefix := grant == grantReadPrefix || grant == grantWritePrefix
 	namePrefix := grant == grantReadNamePrefix || grant == grantWriteNamePrefix
 	tree := grant == grantReadTree || grant == grantWriteTree
@@ -503,7 +581,7 @@ func (g *Gateway) verifyLegacy(taskID, sig string) (capability, bool) {
 			continue
 		}
 		if hmac.Equal([]byte(sig), []byte(g.legacySign(k, taskID))) {
-			return capability{grant: grantTask}, true
+			return capability{grant: grantTask, legacy: true}, true
 		}
 	}
 	return capability{}, false
@@ -556,6 +634,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if !g.active(task) {
 		http.Error(w, "task has ended", http.StatusGone)
+		return
+	}
+	if !g.currentAttempt(task, capab) {
+		g.log.Warn("storage gateway: capability of another submission attempt", "task_id", taskID,
+			"attempt", capab.attempt, "current_attempt", task.CapAttempt, "method", r.Method)
+		http.Error(w, "capability of another submission attempt", http.StatusGone)
 		return
 	}
 	presign, lister, ok := g.storeFor(w, r, task, bucket)
@@ -703,6 +787,32 @@ func (g *Gateway) presignExpiry(task *domain.Task) (expiry time.Duration, ok boo
 		return 0, false
 	}
 	return remaining.Truncate(time.Second), true
+}
+
+// currentAttempt reports whether a capability belongs to the task's current
+// submission attempt:
+//
+//   - the task-wide capability of Conquest's own pods (TaskRoot) always does:
+//     the local backend adopts a Job an earlier attempt created, with that
+//     attempt's capability, and it never leaves Conquest's pods;
+//   - capabilities without an attempt (the earlier format, legacy path URLs)
+//     do only for tasks that never had an attempt, i.e. dispatched before
+//     attempts were recorded;
+//   - a capability of an attempt does if that attempt is the task's current
+//     one, and, while no backend is recorded for the task, began at most
+//     SubmitWindow ago (by the task store's clock).
+func (g *Gateway) currentAttempt(task *domain.Task, c capability) bool {
+	switch {
+	case c.grant == grantTask && !c.legacy:
+		return true
+	case c.attempt == 0:
+		return task.CapAttempt == 0
+	case c.attempt != task.CapAttempt:
+		return false
+	case task.BackendRef != "":
+		return true
+	}
+	return task.CapAttemptAge != nil && *task.CapAttemptAge < g.cfg.SubmitWindow
 }
 
 // active reports whether a task's capabilities work now: within its

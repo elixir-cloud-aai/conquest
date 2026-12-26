@@ -17,6 +17,7 @@ package dispatcher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -194,15 +195,34 @@ func (d *Dispatcher) dispatch(ctx context.Context, claim repository.DispatchClai
 	submitCtx, cancel := context.WithTimeout(ctx, d.cfg.SubmitTimeout)
 	err = d.backend.Submit(submitCtx, task)
 	cancel()
+	if errors.Is(err, repository.ErrNoSubmissionPending) {
+		// another submission recorded its backend, or the task left QUEUED,
+		// after this claim read it: the task is no longer this claim's, and
+		// nothing was sent
+		d.log.Info("task no longer waiting to be submitted; dropping this claim",
+			"task_id", task.TaskID, "err", err)
+		return
+	}
 	if err != nil {
 		d.failed(ctx, task, claim, err)
 		return
 	}
 
-	if err := d.tasks.SetBackendAssignment(ctx, task.TaskID, task.BackendName, task.BackendRef, task.Route); err != nil {
+	recorded, err := repository.AssignBackend(ctx, d.tasks, task)
+	if err == nil && !recorded {
+		// another submission (a dispatcher whose lease took over) began a
+		// newer attempt or recorded its backend first: this one must not run
+		d.log.Warn("task submitted, but another submission overtook it; cancelling this one",
+			"task_id", task.TaskID, "backend_ref", task.BackendRef, "attempt", task.CapAttempt)
+		d.cancelSubmission(task)
+		d.revoke(task)
+		return
+	}
+	if err != nil {
 		d.log.Error("task submitted, but its backend could not be recorded; cancelling it",
 			"task_id", task.TaskID, "backend_ref", task.BackendRef, "err", err)
-		_ = d.backend.Cancel(context.Background(), task)
+		d.cancelSubmission(task)
+		d.revoke(task)
 		if d.setState(ctx, task, domain.StateSystemError, "backend reference not recorded: "+err.Error()) {
 			d.keepFailureReason(ctx, task, "submission failed: backend reference not recorded")
 		}
@@ -216,6 +236,25 @@ func (d *Dispatcher) dispatch(ctx context.Context, claim repository.DispatchClai
 		"task_id", task.TaskID, "attempt", claim.Attempt,
 		"backend", backendLabel(task), "backend_ref", task.BackendRef,
 		"queued_for", d.now().Sub(task.CreatedAt).Round(time.Millisecond).String())
+}
+
+// cancelSubmission cancels a submission that must not run at its backend;
+// if that fails, it says so: the endpoint may run it (without storage
+// access once its attempt is revoked).
+func (d *Dispatcher) cancelSubmission(task *domain.Task) {
+	if err := d.backend.Cancel(context.Background(), task); err != nil {
+		d.log.Error("failed to cancel a submission that must not run",
+			"task_id", task.TaskID, "backend_ref", task.BackendRef, "err", err)
+	}
+}
+
+// revoke ends the capability attempt of a submission that was canceled,
+// best effort: if it fails too, the attempt ends with the storage gateway's
+// submit window or the task.
+func (d *Dispatcher) revoke(task *domain.Task) {
+	if err := repository.RevokeAttempt(context.Background(), d.tasks, task); err != nil {
+		d.log.Warn("capability attempt not revoked", "task_id", task.TaskID, "attempt", task.CapAttempt, "err", err)
+	}
 }
 
 // markInitializing moves a submitted task from QUEUED to INITIALIZING, from
@@ -250,7 +289,23 @@ func (d *Dispatcher) markInitializing(ctx context.Context, task *domain.Task) bo
 // failed handles a failed submission: retry it later if nothing was
 // created and attempts remain, else fail the task.
 func (d *Dispatcher) failed(ctx context.Context, task *domain.Task, claim repository.DispatchClaim, err error) {
-	if task.Route != nil || task.BackendName != "" {
+	if _, ok := d.tasks.(repository.CapabilityAttempts); ok && task.CapAttempt != 0 {
+		// keep how the task was routed, for the audit trail, but only while
+		// this submission's attempt is current and no backend is recorded:
+		// otherwise another submission (a dispatcher whose lease took over)
+		// owns the task, and neither its backend nor its state is this
+		// claim's to change
+		failedRoute := *task
+		failedRoute.BackendRef = ""
+		recorded, recErr := repository.AssignBackend(ctx, d.tasks, &failedRoute)
+		if recErr != nil {
+			d.log.Warn("failed to record route of failed submission", "task_id", task.TaskID, "err", recErr)
+		} else if !recorded {
+			d.log.Info("submission failed, but another submission owns the task; leaving it",
+				"task_id", task.TaskID, "attempt", task.CapAttempt, "err", err)
+			return
+		}
+	} else if task.Route != nil || task.BackendName != "" {
 		// keep how the task was routed, for the audit trail
 		if recErr := d.tasks.SetBackendAssignment(ctx, task.TaskID, task.BackendName, "", task.Route); recErr != nil {
 			d.log.Warn("failed to record route of failed submission", "task_id", task.TaskID, "err", recErr)

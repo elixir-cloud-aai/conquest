@@ -114,7 +114,7 @@ func (e *SubmitError) OwnerReason() string {
 // Submit creates the task on the endpoint and sets task.BackendRef to the
 // endpoint's task ID. Errors are *SubmitError.
 func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
-	body, err := translate(ctx, task.TaskRequestPayload, &b.cfg, task.TaskID, b.storage)
+	body, err := translate(ctx, task.TaskRequestPayload, &b.cfg, task.TaskID, task.CapAttempt, b.storage)
 	if err != nil {
 		return &SubmitError{Endpoint: b.cfg.Name, Refused: true, Err: err}
 	}

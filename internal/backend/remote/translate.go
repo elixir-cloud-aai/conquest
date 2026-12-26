@@ -49,6 +49,9 @@ type Grant struct {
 	Write bool
 	Scope Scope
 	Key   string
+	// Attempt is the task's submission attempt the capability is minted
+	// for (domain.Task.CapAttempt); 0: none recorded.
+	Attempt int64
 }
 
 // TaskLister is a Storage that lists with the credentials of the task's run
@@ -70,7 +73,10 @@ type TaskLister interface {
 //     object.
 //   - s3:// URLs of inputs and outputs are written in the endpoint's style;
 //     with the gateway style, each gets a capability for its own entry.
-func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig, taskID string, st Storage) ([]byte, error) {
+//
+// attempt is the task's current submission attempt; gateway capabilities are
+// minted for it.
+func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig, taskID string, attempt int64, st Storage) ([]byte, error) {
 	var task map[string]any
 	if err := json.Unmarshal(payload, &task); err != nil {
 		return nil, fmt.Errorf("decode stored task: %w", err)
@@ -126,6 +132,7 @@ func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig
 			if field != "outputs" || !ok {
 				grant = entryGrant(obj, field == "outputs")
 			}
+			grant.Attempt = attempt
 			rewritten, err := s3URLFor(raw, cfg, taskID, st, grant)
 			if err != nil {
 				return nil, fmt.Errorf("%s url %q: %w", field, raw, err)

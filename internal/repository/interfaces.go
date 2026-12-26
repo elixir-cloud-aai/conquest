@@ -57,6 +57,27 @@ type TaskStore interface {
 	SetOutputLogs(ctx context.Context, taskID string, logs json.RawMessage) error
 }
 
+// CapabilityAttempts records the submission attempts of tasks: storage
+// gateway capabilities minted for an attempt work only while it is the
+// task's current one (domain.Task.CapAttempt, internal/storagegw).
+type CapabilityAttempts interface {
+	// BeginCapabilityAttempt starts a new attempt and returns its number:
+	// the task's current attempt from now on, begun now by the store's
+	// clock. Capabilities of earlier attempts stop working. Only a QUEUED
+	// task without a recorded backend gets one (else
+	// ErrNoSubmissionPending): once a backend is recorded, nothing may
+	// move the attempt that backend's capabilities are bound to.
+	BeginCapabilityAttempt(ctx context.Context, taskID string) (int64, error)
+	// RevokeCapabilityAttempt ends attempt if it is still the task's
+	// current one; otherwise it changes nothing.
+	RevokeCapabilityAttempt(ctx context.Context, taskID string, attempt int64) error
+	// AssignBackendForAttempt records, as SetBackendAssignment does, the
+	// backend that took the task, but only while attempt is the task's
+	// current one and no backend reference is recorded yet. It reports
+	// whether it recorded it.
+	AssignBackendForAttempt(ctx context.Context, taskID, backendName, ref string, route json.RawMessage, attempt int64) (bool, error)
+}
+
 // DispatchClaim is an undispatched task that a dispatcher has claimed.
 type DispatchClaim struct {
 	TaskID string
@@ -83,6 +104,11 @@ type EventStore interface {
 
 // ErrNotFound is returned when the requested entity does not exist.
 var ErrNotFound = errors.New("not found")
+
+// ErrNoSubmissionPending is returned by BeginCapabilityAttempt for a task
+// that isn't waiting to be submitted: unknown, no longer QUEUED, or with a
+// backend recorded.
+var ErrNoSubmissionPending = errors.New("task is not waiting to be submitted")
 
 // RunCursor is a keyset position in runs ordered by finished_at and run ID;
 // the zero value is the start.

@@ -20,16 +20,24 @@ type RunLookup interface {
 	Get(ctx context.Context, runID string) (*domain.Run, error)
 }
 
+// Attempts records the tasks' capability attempts;
+// repository.CapabilityAttempts (the task store) satisfies it.
+type Attempts interface {
+	BeginCapabilityAttempt(ctx context.Context, taskID string) (int64, error)
+	RevokeCapabilityAttempt(ctx context.Context, taskID string, attempt int64) error
+}
+
 // Backend routes each task to the local backend or a remote endpoint, and
 // sends later calls for the task to the backend that took it
 // (task.BackendName).
 type Backend struct {
-	local   backend.TaskBackend
-	remotes map[string]backend.TaskBackend
-	router  *router
-	runs    RunLookup
-	log     *slog.Logger
-	now     func() time.Time
+	local    backend.TaskBackend
+	remotes  map[string]backend.TaskBackend
+	router   *router
+	runs     RunLookup
+	attempts Attempts
+	log      *slog.Logger
+	now      func() time.Time
 }
 
 var _ backend.TaskBackend = (*Backend)(nil)
@@ -61,6 +69,12 @@ func newBackend(cfg *Config, local backend.TaskBackend, remotes map[string]backe
 	}
 }
 
+// SetAttempts records a capability attempt per submission: each candidate
+// gets capabilities of an attempt of its own, begun before its request
+// leaves Conquest, and a refusal revokes them (internal/storagegw). Without
+// it, capabilities are per task.
+func (b *Backend) SetAttempts(a Attempts) { b.attempts = a }
+
 // Submit routes the task and submits it. It sets task.BackendName,
 // task.BackendRef and task.Route; the route is set on errors too.
 //
@@ -88,9 +102,19 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 			target = b.remotes[name]
 		}
 		task.BackendName, task.BackendRef = "", ""
+		if b.attempts != nil {
+			// before the request leaves Conquest, so that the endpoint
+			// that accepts the task may stage at once
+			n, err := b.attempts.BeginCapabilityAttempt(ctx, task.TaskID)
+			if err != nil {
+				rec.Attempts = append(rec.Attempts, Attempt{Backend: name, Outcome: "failed", Error: "capability attempt not recorded: " + err.Error()})
+				return backend.Retryable(fmt.Errorf("begin capability attempt: %w", err))
+			}
+			task.CapAttempt = n
+		}
 		err := target.Submit(ctx, task)
 		if err == nil {
-			rec.Attempts = append(rec.Attempts, Attempt{Backend: name, Outcome: "accepted"})
+			rec.Attempts = append(rec.Attempts, Attempt{Backend: name, Outcome: "accepted", CapAttempt: task.CapAttempt})
 			rec.Chosen = name
 			if name != Local {
 				task.BackendName = name
@@ -102,18 +126,27 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 		}
 		var se *remote.SubmitError
 		if name != Local && errors.As(err, &se) && se.Refused {
-			rec.Attempts = append(rec.Attempts, Attempt{Backend: name, Outcome: "refused", Error: err.Error()})
+			rec.Attempts = append(rec.Attempts, Attempt{Backend: name, Outcome: "refused", Error: err.Error(), CapAttempt: task.CapAttempt})
 			refusals = append(refusals, backend.OwnerReason(err))
+			if rerr := b.revoke(ctx, task); rerr != nil {
+				// the refusing endpoint's capabilities may still work: offer
+				// the task to no other endpoint now
+				return backend.Retryable(fmt.Errorf("revoke capability attempt after a refusal: %w", rerr))
+			}
 			b.log.Warn("endpoint refused task; trying next backend", "task_id", task.TaskID, "endpoint", name, "err", err)
 			continue
 		}
 		if backend.IsRetryable(err) {
 			// certainly not created (the local backend adopts a Job that
 			// an earlier attempt created): the task may be submitted again
-			rec.Attempts = append(rec.Attempts, Attempt{Backend: name, Outcome: "failed", Error: err.Error()})
+			rec.Attempts = append(rec.Attempts, Attempt{Backend: name, Outcome: "failed", Error: err.Error(), CapAttempt: task.CapAttempt})
+			if rerr := b.revoke(ctx, task); rerr != nil {
+				b.log.Warn("capability attempt not revoked", "task_id", task.TaskID, "err", rerr)
+			}
 			return err
 		}
-		rec.Attempts = append(rec.Attempts, Attempt{Backend: name, Outcome: "unknown", Error: err.Error()})
+		// the endpoint may run the task: its attempt stays current
+		rec.Attempts = append(rec.Attempts, Attempt{Backend: name, Outcome: "unknown", Error: err.Error(), CapAttempt: task.CapAttempt})
 		if name != Local {
 			task.BackendName = name
 		}
@@ -125,6 +158,15 @@ func (b *Backend) Submit(ctx context.Context, task *domain.Task) error {
 		error:  fmt.Errorf("no backend accepted the task (tried %v)", rec.Candidates),
 		reason: "no backend accepted the task: " + strings.Join(refusals, "; "),
 	})
+}
+
+// revoke ends the task's current capability attempt, if attempts are
+// recorded.
+func (b *Backend) revoke(ctx context.Context, task *domain.Task) error {
+	if b.attempts == nil || task.CapAttempt == 0 {
+		return nil
+	}
+	return b.attempts.RevokeCapabilityAttempt(ctx, task.TaskID, task.CapAttempt)
 }
 
 // Refresh asks the backend that took the task.

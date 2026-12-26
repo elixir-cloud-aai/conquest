@@ -40,6 +40,8 @@ type Handler struct {
 	dispatcher Notifier
 	// runnerAuth guards the internal routes; nil leaves them open.
 	runnerAuth func(http.Handler) http.Handler
+	// submitTimeout bounds a submission without a dispatcher.
+	submitTimeout time.Duration
 }
 
 // Notifier is told that tasks are waiting to be dispatched.
@@ -54,7 +56,20 @@ func (h *Handler) SetGatewayID(id string) { h.gatewayID = id }
 
 // NewHandler creates TES handlers.
 func NewHandler(runs repository.RunStore, tasks repository.TaskStore, events repository.EventStore, be backend.TaskBackend) *Handler {
-	return &Handler{runs: runs, tasks: tasks, events: events, backend: be, policy: &taskpolicy.Policy{}}
+	return &Handler{runs: runs, tasks: tasks, events: events, backend: be, policy: &taskpolicy.Policy{},
+		submitTimeout: DefaultSubmitTimeout}
+}
+
+// DefaultSubmitTimeout bounds a submission without a dispatcher: the
+// dispatcher's default (dispatcher.Config.SubmitTimeout).
+const DefaultSubmitTimeout = 2 * time.Minute
+
+// SetSubmitTimeout bounds each submission without a dispatcher to d; the
+// storage gateway's submit window must exceed it.
+func (h *Handler) SetSubmitTimeout(d time.Duration) {
+	if d > 0 {
+		h.submitTimeout = d
+	}
 }
 
 // SetPolicy configures the task normalization/validation policy.
@@ -274,7 +289,12 @@ func (h *Handler) createAndSubmitTask(w http.ResponseWriter, r *http.Request, re
 
 	// Otherwise submit it before answering.
 	if h.backend != nil {
-		if err := h.backend.Submit(r.Context(), task); err != nil {
+		// bounded as the dispatcher bounds a submission, so that the
+		// storage gateway's submit window covers it (internal/storagegw)
+		submitCtx, cancel := context.WithTimeout(r.Context(), h.submitTimeout)
+		err := h.backend.Submit(submitCtx, task)
+		cancel()
+		if err != nil {
 			if task.Route != nil || task.BackendName != "" {
 				// keep how the task was routed, for the audit trail
 				_ = h.tasks.SetBackendAssignment(r.Context(), task.TaskID, task.BackendName, task.BackendRef, task.Route)
@@ -286,14 +306,21 @@ func (h *Handler) createAndSubmitTask(w http.ResponseWriter, r *http.Request, re
 			writeError(w, http.StatusInternalServerError, "task created but submission failed: "+err.Error())
 			return
 		}
-		if err := h.tasks.SetBackendAssignment(r.Context(), task.TaskID, task.BackendName, task.BackendRef, task.Route); err != nil {
+		recorded, err := repository.AssignBackend(r.Context(), h.tasks, task)
+		if err == nil && !recorded {
+			err = errors.New("another submission overtook it")
+		}
+		if err != nil {
 			_ = h.backend.Cancel(context.Background(), task)
+			_ = repository.RevokeAttempt(context.Background(), h.tasks, task)
 			_ = h.tasks.UpdateState(r.Context(), task.TaskID, domain.StateQueued, domain.StateSystemError)
 			writeError(w, http.StatusInternalServerError, "task created and submitted, but failed to persist backend reference: "+err.Error())
 			return
 		}
 		if err := h.tasks.UpdateState(r.Context(), task.TaskID, domain.StateQueued, domain.StateInitializing); err != nil {
 			_ = h.backend.Cancel(context.Background(), task)
+			// canceled and failed: its endpoint keeps no usable URLs
+			_ = repository.RevokeAttempt(context.Background(), h.tasks, task)
 			_ = h.tasks.UpdateState(r.Context(), task.TaskID, domain.StateQueued, domain.StateSystemError)
 			writeError(w, http.StatusInternalServerError, "task created and submitted, but failed to persist initializing state: "+err.Error())
 			return

@@ -355,6 +355,8 @@ func run(log *slog.Logger) error {
 			if err != nil {
 				return err
 			}
+			// capabilities per submission attempt (internal/storagegw)
+			routed.SetAttempts(taskStore)
 			tasks = routed
 			gatewayID = fedCfg.GatewayID
 			names := make([]string, len(fedCfg.Endpoints))
@@ -483,8 +485,10 @@ func run(log *slog.Logger) error {
 		rec.SetTaskObserver(observers)
 		go rec.Run(appCtx)
 
+		tesHandler.SetSubmitTimeout(taskSubmitTimeout)
 		if cfg.AsyncDispatch {
 			dispCfg := dispatcher.DefaultConfig()
+			dispCfg.SubmitTimeout = taskSubmitTimeout
 			dispCfg.Workers = cfg.DispatchWorkers
 			dispCfg.MaxAttempts = cfg.DispatchMaxAttempts
 			disp := dispatcher.New(taskStore, taskStore, eventStore, tasks, dispCfg, log)
@@ -566,7 +570,7 @@ type gatewayStorage struct {
 
 // EntryURL issues a gateway capability URL for one remote task entry.
 func (g gatewayStorage) EntryURL(taskID, bucket, key string, grant remote.Grant) string {
-	return g.Gateway.EntryURL(taskID, bucket, key, storagegw.Grant{Write: grant.Write, Scope: gatewayScope(grant.Scope), Key: grant.Key})
+	return g.Gateway.EntryURL(taskID, bucket, key, storagegw.Grant{Write: grant.Write, Scope: gatewayScope(grant.Scope), Key: grant.Key, Attempt: grant.Attempt})
 }
 
 // gatewayScopes maps each remote scope to the gateway's.
@@ -671,6 +675,7 @@ func newStorageGateway(cfg *config.Config, layout storage.Layout, tasks storageg
 		PresignExpiry:  cfg.StorageGatewayPresignExpiry,
 		Grace:          cfg.StorageGatewayGrace,
 		MaxLifetime:    cfg.StorageGatewayMaxLifetime,
+		SubmitWindow:   taskSubmitWindow,
 	}, tasks, presigner, log)
 	if err != nil {
 		return nil, nil, err

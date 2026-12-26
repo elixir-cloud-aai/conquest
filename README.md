@@ -1313,8 +1313,10 @@ gateway works over plain HTTP, but the URLs are bearer capabilities: use
 HTTPS outside trusted networks. Conquest's own task pods can use the gateway
 too (see [Storage Isolation](#storage-isolation)).
 
-*Lifetimes.* Capabilities can't be revoked one by one; the state and age of
-their task decide how long they work, and requests outside that get `410`:
+*Lifetimes.* Apart from revoking a refused submission attempt (see
+*Submission attempts* below), capabilities can't be revoked one by one; the
+state and age of their task decide how long they work, and requests outside
+that get `410`:
 
 - While the task is active, and for a grace period after it ends
   (`CONQUEST_STORAGE_GATEWAY_GRACE`, chart `storageGateway.grace`, default
@@ -1345,12 +1347,31 @@ their task decide how long they work, and requests outside that get `410`:
 
 All three settings are Go durations (for example `30m`, `336h`) above
 0 (`0` is refused; for almost no grace period, use `1s`).
-Capabilities are per task, not per attempt. When an endpoint refuses a
-task, routing tries the next candidate; the refusing endpoint has already
-received the task's capability URLs, and they keep working for it as long
-as the task's capabilities do. Route only to endpoints you trust with the
-task's data. Moving an accepted task to another endpoint would need
-capabilities bound to the attempt first.
+
+*Submission attempts.* Each time routing offers a task to an endpoint, the
+task gets a new submission attempt, recorded in the database before the
+request leaves Conquest, and the URLs sent to that endpoint carry its number
+in their token (`<key ID>.<grant>.<attempt>.<base64url(object)>.<base64url(HMAC-SHA256)>`,
+the attempt in the HMAC too). They work only while that attempt is the
+task's current one: when the endpoint refuses the task, routing revokes its
+attempt before it tries the next candidate, and the refusing endpoint's URLs
+get `410` at once rather than at the end of the task. If the revocation
+can't be written, routing tries no other endpoint and the task is submitted
+again later. The backend that took a task is recorded only for the current
+attempt, and once it is, no new attempt begins for the task; a submission
+overtaken by another (for example after a dispatcher's lease expired) is
+canceled at its endpoint and its attempt revoked. An endpoint may stage
+inputs as soon as it accepts a task, before Conquest has recorded that it
+did: until then, the current attempt's URLs work for 3 minutes after it
+began (the submission timeout of 2 minutes plus one to record the backend;
+not configurable), and stop working after that if no backend was
+recorded. An endpoint that answers
+with an unknown outcome (a timeout, a `5xx` other than a refusal) keeps its
+attempt, since it may run the task. Endpoints that fail over internally
+(for example proTES, which offers a task to its next backend after one
+refused it) hand the same URLs on: Conquest sees one attempt for them, so
+route only to endpoints you trust with the task's data, and configure such
+gateways to try one backend per request where they can.
 
 *Access logs.* Ingress controllers and reverse proxies record the query
 string in their access logs by default (for example ingress-nginx's
@@ -1393,6 +1414,18 @@ the new URLs with `404`. In order:
    gateway's grace period, `CONQUEST_STORAGE_GATEWAY_GRACE`, default 10
    minutes).
 3. Set `CONQUEST_STORAGE_GATEWAY_LEGACY_URLS=false`.
+
+*Upgrading to submission attempts.* The database migration (`000011`,
+columns `tasks.cap_attempt` and `tasks.cap_attempt_at`) runs in the chart's
+`migrate` init container (elsewhere, run `migrate up` before the new
+release starts).
+Tasks submitted before the upgrade keep their URLs without an attempt, which
+work as before; tasks submitted after it get URLs with one, which a replica
+of the earlier release answers with `404`. Upgrade with
+`conquest.strategy: {type: Recreate}` (or a single replica), so that no old
+replica serves the gateway while new URLs are in use. Rolling back (with the
+down migration) fails the remote tasks submitted since the upgrade that are
+still staging: roll back only when none are in flight.
 
 **Naming the user a task is for.** Remote endpoints see Conquest's
 credentials, not the user who started the run. A gateway that lets a trusted
@@ -1710,6 +1743,9 @@ as fatal.
   submission when it finds the task `CANCELED`.
 - **Workers:** `CONQUEST_DISPATCH_WORKERS` submissions run at once, so one slow
   endpoint doesn't hold up tasks bound elsewhere.
+- **Timeout:** a submission, routing included, gives up after 2 minutes,
+  dispatched or not; the storage gateway's submit window builds on it (see
+  *Submission attempts* under Storage gateway).
 
 `CONQUEST_ASYNC_DISPATCH=false` restores submitting before answering.
 
@@ -1980,6 +2016,9 @@ does the same for the runs it newly covers. With `obc`, the chart's Role
 gains `list` on ObjectBucketClaims (for the sweep for claims without a
 run); outside the chart, grant it before turning retention on, or that
 sweep logs an error each time (the rest works).
+Submission attempts of the storage gateway add migration `000011` and need
+`conquest.strategy: {type: Recreate}` (or one replica) for the upgrade that
+brings them: see *Upgrading to submission attempts* under Storage gateway.
 The chart now runs runner and task pods as `<conquest.appname>-pods`
 instead of the server's account (the default values set
 `CONQUEST_SERVICE_ACCOUNT: conquest` before); Jobs created before keep

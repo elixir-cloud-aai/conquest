@@ -46,6 +46,9 @@ type Attempt struct {
 	// Outcome is accepted, refused (certainly not created) or unknown.
 	Outcome string `json:"outcome"`
 	Error   string `json:"error,omitempty"`
+	// CapAttempt is the task's capability attempt of this submission
+	// (internal/storagegw); 0 without attempt records.
+	CapAttempt int64 `json:"cap_attempt,omitempty"`
 }
 
 // runInfo is what routing needs to know about the task's run.
