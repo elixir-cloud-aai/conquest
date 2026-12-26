@@ -431,7 +431,7 @@ its run's root, `s3://<run's bucket>/<layout version>/workflow-runs/<run ID>/`
 objects gets `403`. The bound applies to the
 tasks of remote endpoints with `s3_url_style: gateway` as well (endpoints with
 their own access to the bucket are not bounded). URLs stop working shortly
-after the task ends, at once when it is canceled, and at the latest at the
+after the task ends, at once when it or its run is canceled, and at the latest at the
 gateway's maximum lifetime (see *Lifetimes* under
 [Federation: Remote TES Endpoints](#federation-remote-tes-endpoints)).
 
@@ -1315,8 +1315,8 @@ too (see [Storage Isolation](#storage-isolation)).
 
 *Lifetimes.* Apart from revoking a refused submission attempt (see
 *Submission attempts* below), capabilities can't be revoked one by one; the
-state and age of their task decide how long they work, and requests outside
-that get `410`:
+state and age of their task, and the state of its run, decide how long they
+work, and requests outside that get `410`:
 
 - While the task is active, and for a grace period after it ends
   (`CONQUEST_STORAGE_GATEWAY_GRACE`, chart `storageGateway.grace`, default
@@ -1325,6 +1325,15 @@ that get `410`:
   keeps it.
 - Canceling a task revokes its capabilities at once: `CANCELING` and
   `CANCELED` get no grace period.
+- Canceling a run (`CANCELING`, `CANCELED`) revokes the capabilities of all
+  its tasks at once, whatever the tasks' own states: they are canceled one by
+  one after the run, and a task whose backend can't cancel it stays active.
+  Uploads and retries of the run's tasks that start after the cancel fail,
+  with storage isolation those of Conquest's own task pods too. The workflow
+  runner doesn't use the gateway: it has S3 credentials of its own and still
+  uploads its log. Any other end of a run changes nothing for its tasks. If
+  Conquest can't read the run's state, the request gets `502`, which
+  Conquest's own filer retries.
 - Whatever the task's state, its capabilities stop working at most
   `CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME` after the task was created (chart
   `storageGateway.maxLifetime`, default `168h`, 7 days), also for a task
@@ -1337,7 +1346,7 @@ that get `410`:
   `storageGateway.presignExpiry`, default `15m`, from `1s` to `1h`), for GET
   and PUT alike, but never past the task's maximum lifetime (with less
   than a second of it left, the request gets `410`), whatever
-  happens to the task meanwhile: access can outlive a cancel by this
+  happens to the task or its run meanwhile: access can outlive a cancel by this
   long. S3 checks the expiry when a request starts, not when an upload
   ends, and remote filers follow the redirect at
   once, so the expiry only has to cover that round trip and the clock skew
@@ -1836,7 +1845,7 @@ No config files.
 | `CONQUEST_STORAGE_GATEWAY_PREVIOUS_SECRET_UNTIL` | —       | End of the overlap, RFC 3339 (required with the previous secret) |
 | `CONQUEST_STORAGE_GATEWAY_LEGACY_URLS` | `true`            | Also accept gateway URLs of the path format of earlier releases (see Storage gateway) |
 | `CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY` | `15m`          | Validity of the presigned URLs of gateway redirects, `1s` to `1h` (see Storage gateway) |
-| `CONQUEST_STORAGE_GATEWAY_GRACE`    | `10m`                | How long a task's gateway URLs work after it ends; none after a cancel (see Storage gateway) |
+| `CONQUEST_STORAGE_GATEWAY_GRACE`    | `10m`                | How long a task's gateway URLs work after it ends; none after a cancel of the task or its run (see Storage gateway) |
 | `CONQUEST_STORAGE_GATEWAY_MAX_LIFETIME` | `168h`           | How long after a task was created its gateway URLs work at most, whatever its state (see Storage gateway) |
 | `CONQUEST_RUNNER_SECRET`            | —                    | Derives runner tokens (>= 32 bytes; see Runner callbacks) |
 | `CONQUEST_CORS_ALLOWED_ORIGINS`     | —                    | Exact origins of browser front ends (see CORS) |
@@ -1959,8 +1968,8 @@ authenticated.
   Leave the query out of access logs for `/storage/v1/t/`, or restrict
   who reads them.
   Capabilities work at most `storageGateway.maxLifetime` (default
-  `168h`) after their task was created and stop at once when it is
-  canceled; lower `storageGateway.presignExpiry` (default `15m`) where
+  `168h`) after their task was created and stop at once when it or its
+  run is canceled; lower `storageGateway.presignExpiry` (default `15m`) where
   clocks are in sync.
 - **Routes**: the chart creates no Ingress or HTTPRoute. Route publicly
   only what callers outside the cluster need: `/ga4gh/wes/v1/` for
@@ -2058,6 +2067,10 @@ capabilities of tasks created more than `storageGateway.maxLifetime`
 (default `168h`) ago stop working, running tasks included: raise it
 before the upgrade if your tasks queue and run longer. Canceled tasks
 lose access at once instead of after the grace period.
+After the upgrade to a version that closes storage access with the run,
+all tasks of a canceled run lose access as soon as the run is `CANCELING`,
+also those of runs canceled before the upgrade. No new setting and no
+database migration.
 After the upgrade to a version with task usage, runs also get
 `outputs/usage/` for remote tasks whose endpoint records it, with one more
 request per ended remote task to every endpoint (`taskUsage.enabled: false`
