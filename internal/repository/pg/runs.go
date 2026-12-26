@@ -270,9 +270,13 @@ func (s *RunStore) SetBackendState(ctx context.Context, runID string, state json
 	return err
 }
 
+// SetError ends a run that isn't terminal yet in the error state to. A run
+// that is being canceled ends as CANCELED instead: its cancel must hold, since
+// the storage gateway refuses the tasks of canceled runs.
 func (s *RunStore) SetError(ctx context.Context, runID string, to domain.State, summary string) error {
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE runs SET state = $1, error_summary = $2, updated_at = NOW(), finished_at = NOW()
+		UPDATE runs SET state = CASE WHEN state = 'CANCELING' THEN 'CANCELED' ELSE $1::ga4gh_state END,
+			error_summary = $2, updated_at = NOW(), finished_at = NOW()
 		WHERE run_id = $3 AND state NOT IN ('COMPLETE','EXECUTOR_ERROR','SYSTEM_ERROR','CANCELED','PREEMPTED')`,
 		string(to), summary, runID)
 	if err != nil {
