@@ -27,6 +27,13 @@ func (t tasks) Get(_ context.Context, id string) (*domain.Task, error) {
 	return nil, errors.New("not found")
 }
 
+// runIn is the state of every run.
+type runIn domain.State
+
+func (s runIn) GetStatus(context.Context, string) (domain.State, error) {
+	return domain.State(s), nil
+}
+
 type presigner struct{ calls []string }
 
 func (p *presigner) Presign(_ context.Context, method, bucket, key string, _ time.Duration) (*url.URL, error) {
@@ -62,7 +69,7 @@ func newGatewayWith(t *testing.T, task *domain.Task, cfg Config) (*Gateway, *pre
 	p := &presigner{}
 	cfg.PublicURL = "http://conquest.example.org:30794/"
 	cfg.Buckets = []string{"conquest"}
-	gw, err := New(cfg, tasks{"t1": task}, p, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	gw, err := New(cfg, tasks{"t1": task}, runIn(domain.StateRunning), p, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +250,7 @@ func TestNewValidates(t *testing.T) {
 		"previous secret as current": {PublicURL: "https://x", Secret: secret, Buckets: []string{"b"},
 			PreviousSecret: secret, PreviousKeyID: "old", PreviousUntil: time.Now().Add(time.Hour)},
 	} {
-		if _, err := New(cfg, tasks{}, &presigner{}, log); err == nil {
+		if _, err := New(cfg, tasks{}, runIn(domain.StateRunning), &presigner{}, log); err == nil {
 			t.Errorf("%s: want an error", name)
 		}
 	}

@@ -139,6 +139,11 @@ func (r runsByRoot) Get(_ context.Context, runID string) (*domain.Run, error) {
 	return &domain.Run{RunID: runID, RunRootURI: root}, nil
 }
 
+// GetStatus says of every run that it is running.
+func (r runsByRoot) GetStatus(context.Context, string) (domain.State, error) {
+	return domain.StateRunning, nil
+}
+
 type taskByID map[string]*domain.Task
 
 func (t taskByID) Get(_ context.Context, id string) (*domain.Task, error) {
@@ -193,7 +198,7 @@ func gatewayTest(t *testing.T) (*config.Config, http.Handler, func(taskID, bucke
 		// standalone TES task: its stub run has no run root
 		"t2": {TaskID: "t2", RunID: "stub", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now()},
 	}
-	gw, st, err := newStorageGateway(cfg, storage.Layout{Bucket: "conquest", Version: "v1"}, tasks, access,
+	gw, st, err := newStorageGateway(cfg, storage.Layout{Bucket: "conquest", Version: "v1"}, tasks, runs, access,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -313,7 +318,7 @@ func TestStorageGateway_MaxLifetimeSetting(t *testing.T) {
 		"young": {TaskID: "young", RunID: "a", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now().Add(-59 * time.Minute)},
 		"old":   {TaskID: "old", RunID: "a", State: domain.StateRunning, TaskRequestPayload: payload, CreatedAt: time.Now().Add(-61 * time.Minute)},
 	}
-	gw, _, err := newStorageGateway(cfg, storage.Layout{Bucket: "conquest", Version: "v1"}, tasks, nil,
+	gw, _, err := newStorageGateway(cfg, storage.Layout{Bucket: "conquest", Version: "v1"}, tasks, runsByRoot{}, nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)

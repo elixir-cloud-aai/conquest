@@ -169,7 +169,7 @@ func TestAttemptTokenShapes(t *testing.T) {
 }
 
 func TestNewRefusesNegativeSubmitWindow(t *testing.T) {
-	_, err := New(Config{PublicURL: "https://c.example.org", Secret: secret, Buckets: []string{"b"}, SubmitWindow: -time.Second}, tasks{}, &presigner{}, nil)
+	_, err := New(Config{PublicURL: "https://c.example.org", Secret: secret, Buckets: []string{"b"}, SubmitWindow: -time.Second}, tasks{}, runIn(domain.StateRunning), &presigner{}, nil)
 	if err == nil {
 		t.Fatal("negative submit window accepted")
 	}

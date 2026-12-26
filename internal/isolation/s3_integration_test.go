@@ -46,6 +46,13 @@ func (t tasks) Get(_ context.Context, id string) (*domain.Task, error) {
 	return nil, errors.New("not found")
 }
 
+// runningRuns says of every run that it is running.
+type runningRuns struct{}
+
+func (runningRuns) GetStatus(context.Context, string) (domain.State, error) {
+	return domain.StateRunning, nil
+}
+
 // s3Env returns a client of the test S3 server and a fresh bucket in it.
 func s3Env(t *testing.T) (*minio.Client, *objstore.S3Client, string) {
 	t.Helper()
@@ -134,7 +141,7 @@ func TestTaskWithoutCredentials(t *testing.T) {
 		PublicURL: "http://conquest.invalid",
 		Secret:    bytes.Repeat([]byte("s"), 32),
 		Buckets:   []string{bucket},
-	}, tasks{"t1": task}, s3, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, tasks{"t1": task}, runningRuns{}, s3, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
