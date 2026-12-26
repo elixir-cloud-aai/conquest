@@ -4,8 +4,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anuragxxd/conquest/internal/api/tes"
+	"github.com/anuragxxd/conquest/internal/dispatcher"
 	"github.com/anuragxxd/conquest/internal/runbucket"
 	"github.com/anuragxxd/conquest/internal/runfiles"
+	"github.com/anuragxxd/conquest/internal/storagegw"
 )
 
 // A stalled object store answers 502 before the write timeout cuts the
@@ -31,5 +34,19 @@ func TestSubmitTimeoutFitsTheWriteTimeout(t *testing.T) {
 	}
 	if runbucket.DefaultOBCBindTimeout > runbucket.MaxOBCBindTimeout {
 		t.Fatalf("DefaultOBCBindTimeout %s above the maximum %s", runbucket.DefaultOBCBindTimeout, runbucket.MaxOBCBindTimeout)
+	}
+}
+
+// Capabilities of a submission attempt work before its backend is recorded
+// only within the storage gateway's submit window: it must outlast every
+// submission, with a minute to record the backend.
+func TestSubmitWindowCoversASubmission(t *testing.T) {
+	for name, d := range map[string]time.Duration{
+		"dispatcher": dispatcher.DefaultConfig().SubmitTimeout,
+		"sync TES":   tes.SubmitTimeout,
+	} {
+		if d+time.Minute > storagegw.DefaultSubmitWindow {
+			t.Errorf("%s submission timeout %s plus 1m exceeds the submit window %s", name, d, storagegw.DefaultSubmitWindow)
+		}
 	}
 }

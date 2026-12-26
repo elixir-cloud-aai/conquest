@@ -355,6 +355,8 @@ func run(log *slog.Logger) error {
 			if err != nil {
 				return err
 			}
+			// capabilities per submission attempt (internal/storagegw)
+			routed.SetAttempts(taskStore)
 			tasks = routed
 			gatewayID = fedCfg.GatewayID
 			names := make([]string, len(fedCfg.Endpoints))

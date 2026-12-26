@@ -93,8 +93,11 @@ type Dispatcher struct {
 	tasks   repository.TaskStore
 	events  repository.EventStore
 	backend backend.TaskBackend
-	cfg     Config
-	log     *slog.Logger
+	// attempts records capability attempts, where the task store does
+	// (repository.CapabilityAttempts); nil otherwise
+	attempts repository.CapabilityAttempts
+	cfg      Config
+	log      *slog.Logger
 
 	notify chan struct{}
 	slots  chan struct{} // one per busy worker
@@ -106,16 +109,18 @@ type Dispatcher struct {
 func New(queue repository.DispatchQueue, tasks repository.TaskStore, events repository.EventStore,
 	be backend.TaskBackend, cfg Config, log *slog.Logger) *Dispatcher {
 	cfg = cfg.withDefaults()
+	attempts, _ := tasks.(repository.CapabilityAttempts)
 	return &Dispatcher{
-		queue:   queue,
-		tasks:   tasks,
-		events:  events,
-		backend: be,
-		cfg:     cfg,
-		log:     log,
-		notify:  make(chan struct{}, 1),
-		slots:   make(chan struct{}, cfg.Workers),
-		now:     time.Now,
+		attempts: attempts,
+		queue:    queue,
+		tasks:    tasks,
+		events:   events,
+		backend:  be,
+		cfg:      cfg,
+		log:      log,
+		notify:   make(chan struct{}, 1),
+		slots:    make(chan struct{}, cfg.Workers),
+		now:      time.Now,
 	}
 }
 
@@ -199,10 +204,20 @@ func (d *Dispatcher) dispatch(ctx context.Context, claim repository.DispatchClai
 		return
 	}
 
-	if err := d.tasks.SetBackendAssignment(ctx, task.TaskID, task.BackendName, task.BackendRef, task.Route); err != nil {
+	recorded, err := d.assign(ctx, task)
+	if err == nil && !recorded {
+		// a newer attempt began meanwhile (another dispatcher whose lease
+		// took over): the task is its, and this submission must not run
+		d.log.Warn("task submitted, but a newer submission attempt began meanwhile; cancelling this one",
+			"task_id", task.TaskID, "backend_ref", task.BackendRef, "attempt", task.CapAttempt)
+		_ = d.backend.Cancel(context.Background(), task)
+		return
+	}
+	if err != nil {
 		d.log.Error("task submitted, but its backend could not be recorded; cancelling it",
 			"task_id", task.TaskID, "backend_ref", task.BackendRef, "err", err)
 		_ = d.backend.Cancel(context.Background(), task)
+		d.revoke(task)
 		if d.setState(ctx, task, domain.StateSystemError, "backend reference not recorded: "+err.Error()) {
 			d.keepFailureReason(ctx, task, "submission failed: backend reference not recorded")
 		}
@@ -216,6 +231,28 @@ func (d *Dispatcher) dispatch(ctx context.Context, claim repository.DispatchClai
 		"task_id", task.TaskID, "attempt", claim.Attempt,
 		"backend", backendLabel(task), "backend_ref", task.BackendRef,
 		"queued_for", d.now().Sub(task.CreatedAt).Round(time.Millisecond).String())
+}
+
+// assign records the backend that took the task: for the task's capability
+// attempt only, where attempts are recorded (false: a newer attempt began
+// meanwhile, or a backend is already recorded).
+func (d *Dispatcher) assign(ctx context.Context, task *domain.Task) (bool, error) {
+	if d.attempts == nil || task.CapAttempt == 0 {
+		return true, d.tasks.SetBackendAssignment(ctx, task.TaskID, task.BackendName, task.BackendRef, task.Route)
+	}
+	return d.attempts.AssignBackendForAttempt(ctx, task.TaskID, task.BackendName, task.BackendRef, task.Route, task.CapAttempt)
+}
+
+// revoke ends the capability attempt of a submission that was canceled,
+// best effort: if it fails too, the attempt ends with the task's grace
+// period.
+func (d *Dispatcher) revoke(task *domain.Task) {
+	if d.attempts == nil || task.CapAttempt == 0 {
+		return
+	}
+	if err := d.attempts.RevokeCapabilityAttempt(context.Background(), task.TaskID, task.CapAttempt); err != nil {
+		d.log.Warn("capability attempt not revoked", "task_id", task.TaskID, "attempt", task.CapAttempt, "err", err)
+	}
 }
 
 // markInitializing moves a submitted task from QUEUED to INITIALIZING, from

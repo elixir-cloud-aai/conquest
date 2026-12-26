@@ -100,3 +100,97 @@ func TestCancellingAnUndispatchedTaskSkipsTheBackend(t *testing.T) {
 		t.Fatalf("backend Cancel called %d times for a task no backend has", be.cancels)
 	}
 }
+
+// attemptTasks records capability attempts as the task store does.
+type attemptTasks struct {
+	memTasks
+	current   int64
+	log       []string
+	assignErr error
+}
+
+func (m *attemptTasks) RevokeCapabilityAttempt(_ context.Context, _ string, attempt int64) error {
+	m.log = append(m.log, "revoke")
+	if m.current == attempt {
+		m.current++
+	}
+	return nil
+}
+
+func (m *attemptTasks) BeginCapabilityAttempt(context.Context, string) (int64, error) {
+	m.current++
+	return m.current, nil
+}
+
+func (m *attemptTasks) AssignBackendForAttempt(_ context.Context, id, name, ref string, route json.RawMessage, attempt int64) (bool, error) {
+	m.log = append(m.log, "assign")
+	if m.assignErr != nil {
+		return false, m.assignErr
+	}
+	if m.current != attempt || m.tasks[id].BackendRef != "" && m.tasks[id].BackendRef != ref {
+		return false, nil
+	}
+	m.tasks[id].BackendName, m.tasks[id].BackendRef, m.tasks[id].Route = name, ref, route
+	return true, nil
+}
+
+// attemptBackend begins an attempt for each submission, as routing does.
+type attemptBackend struct {
+	countingBackend
+	store *attemptTasks
+	stale bool // another attempt begins during the submission
+}
+
+func (b *attemptBackend) Submit(ctx context.Context, task *domain.Task) error {
+	b.submits++
+	task.CapAttempt, _ = b.store.BeginCapabilityAttempt(ctx, task.TaskID)
+	if b.stale {
+		_, _ = b.store.BeginCapabilityAttempt(ctx, task.TaskID)
+	}
+	task.BackendRef = "ref-1"
+	return nil
+}
+
+func syncCreate(t *testing.T, tasks *attemptTasks, be *attemptBackend) *httptest.ResponseRecorder {
+	t.Helper()
+	h := NewHandler(nil, tasks, memEvents{}, be)
+	req := &Task{Executors: []Executor{{Image: "ubuntu:24.04", Command: []string{"true"}}}}
+	w := httptest.NewRecorder()
+	h.createAndSubmitTask(w, httptest.NewRequest(http.MethodPost, "/ga4gh/tes/v1/tasks", nil), req, "run-1", nil)
+	return w
+}
+
+// Without a dispatcher, the backend is recorded for the submission's
+// attempt only; a stale submission is canceled.
+func TestSyncCreateAssignsForTheAttempt(t *testing.T) {
+	tasks := &attemptTasks{memTasks: memTasks{tasks: map[string]*domain.Task{}}}
+	be := &attemptBackend{store: tasks}
+	if w := syncCreate(t, tasks, be); w.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", w.Code, w.Body)
+	}
+	if strings.Join(tasks.log, ",") != "assign" || be.cancels != 0 {
+		t.Errorf("calls = %v, cancels = %d", tasks.log, be.cancels)
+	}
+
+	tasks = &attemptTasks{memTasks: memTasks{tasks: map[string]*domain.Task{}}}
+	be = &attemptBackend{store: tasks, stale: true}
+	if w := syncCreate(t, tasks, be); w.Code == http.StatusOK {
+		t.Fatalf("stale submission answered 200")
+	}
+	if be.cancels != 1 {
+		t.Errorf("stale submission not canceled")
+	}
+}
+
+// A submission whose backend can't be recorded is canceled and its attempt
+// revoked.
+func TestSyncCreateRevokesAnUnrecordedAttempt(t *testing.T) {
+	tasks := &attemptTasks{memTasks: memTasks{tasks: map[string]*domain.Task{}}, assignErr: errors.New("connection reset")}
+	be := &attemptBackend{store: tasks}
+	if w := syncCreate(t, tasks, be); w.Code == http.StatusOK {
+		t.Fatalf("answered 200")
+	}
+	if strings.Join(tasks.log, ",") != "assign,revoke" || be.cancels != 1 {
+		t.Errorf("calls = %v, cancels = %d", tasks.log, be.cancels)
+	}
+}

@@ -274,7 +274,12 @@ func (h *Handler) createAndSubmitTask(w http.ResponseWriter, r *http.Request, re
 
 	// Otherwise submit it before answering.
 	if h.backend != nil {
-		if err := h.backend.Submit(r.Context(), task); err != nil {
+		// bounded as the dispatcher bounds a submission, so that the
+		// storage gateway's submit window covers it (internal/storagegw)
+		submitCtx, cancel := context.WithTimeout(r.Context(), SubmitTimeout)
+		err := h.backend.Submit(submitCtx, task)
+		cancel()
+		if err != nil {
 			if task.Route != nil || task.BackendName != "" {
 				// keep how the task was routed, for the audit trail
 				_ = h.tasks.SetBackendAssignment(r.Context(), task.TaskID, task.BackendName, task.BackendRef, task.Route)
@@ -286,8 +291,13 @@ func (h *Handler) createAndSubmitTask(w http.ResponseWriter, r *http.Request, re
 			writeError(w, http.StatusInternalServerError, "task created but submission failed: "+err.Error())
 			return
 		}
-		if err := h.tasks.SetBackendAssignment(r.Context(), task.TaskID, task.BackendName, task.BackendRef, task.Route); err != nil {
+		recorded, err := h.assign(r.Context(), task)
+		if err == nil && !recorded {
+			err = errors.New("a newer submission attempt began meanwhile")
+		}
+		if err != nil {
 			_ = h.backend.Cancel(context.Background(), task)
+			h.revoke(task)
 			_ = h.tasks.UpdateState(r.Context(), task.TaskID, domain.StateQueued, domain.StateSystemError)
 			writeError(w, http.StatusInternalServerError, "task created and submitted, but failed to persist backend reference: "+err.Error())
 			return
@@ -301,6 +311,30 @@ func (h *Handler) createAndSubmitTask(w http.ResponseWriter, r *http.Request, re
 	}
 
 	writeJSON(w, http.StatusOK, CreateTaskResponse{ID: task.TESTaskID})
+}
+
+// SubmitTimeout bounds a submission without a dispatcher, as
+// dispatcher.Config.SubmitTimeout does by default; the storage gateway's
+// default submit window (storagegw.DefaultSubmitWindow) exceeds both.
+const SubmitTimeout = 2 * time.Minute
+
+// assign records the backend that took the task: for the task's capability
+// attempt only, where the task store records attempts (false: a newer
+// attempt began meanwhile, or a backend is already recorded).
+func (h *Handler) assign(ctx context.Context, task *domain.Task) (bool, error) {
+	attempts, ok := h.tasks.(repository.CapabilityAttempts)
+	if !ok || task.CapAttempt == 0 {
+		return true, h.tasks.SetBackendAssignment(ctx, task.TaskID, task.BackendName, task.BackendRef, task.Route)
+	}
+	return attempts.AssignBackendForAttempt(ctx, task.TaskID, task.BackendName, task.BackendRef, task.Route, task.CapAttempt)
+}
+
+// revoke ends the capability attempt of a canceled submission, best effort:
+// otherwise it ends with the task's grace period.
+func (h *Handler) revoke(task *domain.Task) {
+	if attempts, ok := h.tasks.(repository.CapabilityAttempts); ok && task.CapAttempt != 0 {
+		_ = attempts.RevokeCapabilityAttempt(context.Background(), task.TaskID, task.CapAttempt)
+	}
 }
 
 // validateTESTask performs v1 scope validation on a TES task request.
