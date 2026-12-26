@@ -60,13 +60,25 @@
 //     and the store; the default leaves room for skew and slow clients, and
 //     operators who keep clocks in sync can lower it.
 //
-// Capabilities are per task, not per attempt. Routing tries the next
-// candidate when an endpoint refuses a task (internal/backend/routing), and
-// the refusing endpoint has already received the task's capability URLs:
-// they keep working for it until the task's capabilities end. Binding
-// capabilities to the attempt, so that only the endpoint holding the task
-// can use them, is still to do; any feature that moves an accepted task to
-// another endpoint (a failover, a forward-phase plugin) MUST do it first.
+// Entry capabilities are bound to a submission attempt (Grant.Attempt).
+// Routing begins an attempt (domain.Task.CapAttempt, a counter in the task
+// store) before each candidate's request leaves Conquest, and revokes it
+// when the candidate refuses the task (internal/backend/routing); the
+// backend that took the task is recorded only for the current attempt. Such
+// a token is
+//
+//	<key ID>.<grant>.<attempt>.<base64url(object)>.<base64url(HMAC)>
+//
+// with the attempt in decimal (1 or more) and in the HMAC (label v3). It
+// works only while its attempt is the task's current one, and, before a
+// backend is recorded, only within Config.SubmitWindow after the attempt
+// began (default 3 minutes, longer than a submission may take), so that an
+// endpoint may stage at once after accepting the task, before Conquest has
+// recorded that it did. Tokens without an attempt (four parts) and the
+// earlier path URLs work only for tasks that never had an attempt: those
+// submitted before attempts were recorded. Conquest's own task pods keep
+// their task-wide token whatever the attempt. A request with a token of
+// another attempt gets 410.
 //
 // URLs of the earlier format, with an HMAC of the task ID in the path
 // (<public URL>/storage/v1/t/<task ID>/<HMAC>/<bucket>/<key>, task-wide),
