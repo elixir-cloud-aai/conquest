@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
 	"strconv"
 	"testing"
 
+	"github.com/anuragxxd/conquest/internal/backend"
 	"github.com/anuragxxd/conquest/internal/domain"
+	"github.com/anuragxxd/conquest/internal/repository"
 )
 
 // attemptStore is a store that records capability attempts.
@@ -26,6 +29,9 @@ func newAttemptStore(ids ...string) *attemptStore {
 }
 
 func (s *attemptStore) BeginCapabilityAttempt(_ context.Context, id string) (int64, error) {
+	if s.tasks[id].State != domain.StateQueued || s.tasks[id].BackendRef != "" {
+		return 0, repository.ErrNoSubmissionPending
+	}
 	s.current[id]++
 	return s.current[id], nil
 }
@@ -94,6 +100,51 @@ func TestStaleAttemptIsCanceled(t *testing.T) {
 	}
 	if s.tasks["t1"].BackendRef != "" {
 		t.Errorf("stale submission recorded: %q", s.tasks["t1"].BackendRef)
+	}
+	if !slices.Equal(s.log, []string{"assign:1", "revoke:1"}) {
+		t.Errorf("calls = %v, want the stale attempt revoked too", s.log)
+	}
+}
+
+// A claim whose routing finds the task taken (its begin was refused) leaves
+// the task as it is: the backend another submission recorded stays, and
+// nothing is retried.
+func TestOvertakenClaimLeavesTheTask(t *testing.T) {
+	s, be := newAttemptStore("t1"), &fakeBackend{}
+	be.results = []error{backend.Retryable(fmt.Errorf("begin capability attempt: %w", repository.ErrNoSubmissionPending))}
+	be.onSubmit = func(task *domain.Task) {
+		// the other dispatcher recorded its backend meanwhile
+		s.mu.Lock()
+		s.tasks[task.TaskID].BackendName, s.tasks[task.TaskID].BackendRef = "x", "x-ref"
+		s.mu.Unlock()
+		task.BackendName, task.Route = "y", json.RawMessage(`{"chosen":""}`)
+	}
+	dispatchAll(t, New(s, s, &events{}, be, Config{}, discard()))
+
+	if got := s.tasks["t1"]; got.BackendName != "x" || got.BackendRef != "x-ref" {
+		t.Errorf("assignment = %s/%s, want the other submission's x/x-ref", got.BackendName, got.BackendRef)
+	}
+	if len(s.deferred) != 0 || s.state("t1") != domain.StateQueued {
+		t.Errorf("deferred %v, state %s: the claim acted on a task no longer its", s.deferred, s.state("t1"))
+	}
+}
+
+// Once a backend is recorded, no later submission (a dispatcher whose lease
+// expired meanwhile) gets an attempt: the recorded backend's capabilities
+// stay current, and nothing is sent elsewhere.
+func TestNoAttemptAfterAssignment(t *testing.T) {
+	s, be := newAttemptStore("t1"), &fakeBackend{}
+	submitsAttempt(s, be)
+	dispatchAll(t, New(s, s, &events{}, be, Config{}, discard()))
+	if s.current["t1"] != 1 {
+		t.Fatalf("attempt %d after the first dispatch", s.current["t1"])
+	}
+	s.tasks["t1"].State = domain.StateQueued // a late claim's view
+	if _, err := s.BeginCapabilityAttempt(context.Background(), "t1"); !errors.Is(err, repository.ErrNoSubmissionPending) {
+		t.Fatalf("begin after the assignment: err = %v", err)
+	}
+	if s.current["t1"] != 1 {
+		t.Errorf("the recorded backend's attempt moved to %d", s.current["t1"])
 	}
 }
 

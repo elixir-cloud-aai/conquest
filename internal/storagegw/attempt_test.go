@@ -174,3 +174,14 @@ func TestNewRefusesNegativeSubmitWindow(t *testing.T) {
 		t.Fatal("negative submit window accepted")
 	}
 }
+
+// A negative attempt is a programming error: EntryURL refuses to mint it.
+func TestEntryURLPanicsOnANegativeAttempt(t *testing.T) {
+	gw, _, _ := newGateway(t, attemptTask(1, age(time.Second), false))
+	defer func() {
+		if recover() == nil {
+			t.Error("EntryURL minted a token for attempt -1")
+		}
+	}()
+	gw.EntryURL("t1", "conquest", "run/x", Grant{Attempt: -1})
+}

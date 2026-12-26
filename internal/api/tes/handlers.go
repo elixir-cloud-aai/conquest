@@ -40,6 +40,8 @@ type Handler struct {
 	dispatcher Notifier
 	// runnerAuth guards the internal routes; nil leaves them open.
 	runnerAuth func(http.Handler) http.Handler
+	// submitTimeout bounds a submission without a dispatcher.
+	submitTimeout time.Duration
 }
 
 // Notifier is told that tasks are waiting to be dispatched.
@@ -54,7 +56,20 @@ func (h *Handler) SetGatewayID(id string) { h.gatewayID = id }
 
 // NewHandler creates TES handlers.
 func NewHandler(runs repository.RunStore, tasks repository.TaskStore, events repository.EventStore, be backend.TaskBackend) *Handler {
-	return &Handler{runs: runs, tasks: tasks, events: events, backend: be, policy: &taskpolicy.Policy{}}
+	return &Handler{runs: runs, tasks: tasks, events: events, backend: be, policy: &taskpolicy.Policy{},
+		submitTimeout: DefaultSubmitTimeout}
+}
+
+// DefaultSubmitTimeout bounds a submission without a dispatcher: the
+// dispatcher's default (dispatcher.Config.SubmitTimeout).
+const DefaultSubmitTimeout = 2 * time.Minute
+
+// SetSubmitTimeout bounds each submission without a dispatcher to d; the
+// storage gateway's submit window must exceed it.
+func (h *Handler) SetSubmitTimeout(d time.Duration) {
+	if d > 0 {
+		h.submitTimeout = d
+	}
 }
 
 // SetPolicy configures the task normalization/validation policy.
@@ -276,7 +291,7 @@ func (h *Handler) createAndSubmitTask(w http.ResponseWriter, r *http.Request, re
 	if h.backend != nil {
 		// bounded as the dispatcher bounds a submission, so that the
 		// storage gateway's submit window covers it (internal/storagegw)
-		submitCtx, cancel := context.WithTimeout(r.Context(), SubmitTimeout)
+		submitCtx, cancel := context.WithTimeout(r.Context(), h.submitTimeout)
 		err := h.backend.Submit(submitCtx, task)
 		cancel()
 		if err != nil {
@@ -291,13 +306,13 @@ func (h *Handler) createAndSubmitTask(w http.ResponseWriter, r *http.Request, re
 			writeError(w, http.StatusInternalServerError, "task created but submission failed: "+err.Error())
 			return
 		}
-		recorded, err := h.assign(r.Context(), task)
+		recorded, err := repository.AssignBackend(r.Context(), h.tasks, task)
 		if err == nil && !recorded {
-			err = errors.New("a newer submission attempt began meanwhile")
+			err = errors.New("another submission overtook it")
 		}
 		if err != nil {
 			_ = h.backend.Cancel(context.Background(), task)
-			h.revoke(task)
+			_ = repository.RevokeAttempt(context.Background(), h.tasks, task)
 			_ = h.tasks.UpdateState(r.Context(), task.TaskID, domain.StateQueued, domain.StateSystemError)
 			writeError(w, http.StatusInternalServerError, "task created and submitted, but failed to persist backend reference: "+err.Error())
 			return
@@ -311,30 +326,6 @@ func (h *Handler) createAndSubmitTask(w http.ResponseWriter, r *http.Request, re
 	}
 
 	writeJSON(w, http.StatusOK, CreateTaskResponse{ID: task.TESTaskID})
-}
-
-// SubmitTimeout bounds a submission without a dispatcher, as
-// dispatcher.Config.SubmitTimeout does by default; the storage gateway's
-// default submit window (storagegw.DefaultSubmitWindow) exceeds both.
-const SubmitTimeout = 2 * time.Minute
-
-// assign records the backend that took the task: for the task's capability
-// attempt only, where the task store records attempts (false: a newer
-// attempt began meanwhile, or a backend is already recorded).
-func (h *Handler) assign(ctx context.Context, task *domain.Task) (bool, error) {
-	attempts, ok := h.tasks.(repository.CapabilityAttempts)
-	if !ok || task.CapAttempt == 0 {
-		return true, h.tasks.SetBackendAssignment(ctx, task.TaskID, task.BackendName, task.BackendRef, task.Route)
-	}
-	return attempts.AssignBackendForAttempt(ctx, task.TaskID, task.BackendName, task.BackendRef, task.Route, task.CapAttempt)
-}
-
-// revoke ends the capability attempt of a canceled submission, best effort:
-// otherwise it ends with the task's grace period.
-func (h *Handler) revoke(task *domain.Task) {
-	if attempts, ok := h.tasks.(repository.CapabilityAttempts); ok && task.CapAttempt != 0 {
-		_ = attempts.RevokeCapabilityAttempt(context.Background(), task.TaskID, task.CapAttempt)
-	}
 }
 
 // validateTESTask performs v1 scope validation on a TES task request.

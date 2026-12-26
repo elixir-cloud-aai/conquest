@@ -266,9 +266,10 @@ func (s *TaskStore) BeginCapabilityAttempt(ctx context.Context, taskID string) (
 	var n int64
 	err := s.pool.QueryRow(ctx,
 		`UPDATE tasks SET cap_attempt = cap_attempt + 1, cap_attempt_at = NOW(), updated_at = NOW()
-		 WHERE task_id = $1 RETURNING cap_attempt`, taskID).Scan(&n)
+		 WHERE task_id = $1 AND state = 'QUEUED' AND COALESCE(backend_ref, '') = ''
+		 RETURNING cap_attempt`, taskID).Scan(&n)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, ErrNotFound
+		return 0, repository.ErrNoSubmissionPending
 	}
 	if err != nil {
 		return 0, fmt.Errorf("begin capability attempt: %w", err)
@@ -295,7 +296,7 @@ func (s *TaskStore) AssignBackendForAttempt(ctx context.Context, taskID, backend
 		 WHERE task_id = $4 AND cap_attempt = $5 AND COALESCE(backend_ref, '') = ''`,
 		backendName, ref, route, taskID, attempt)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("assign backend for capability attempt: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
 }

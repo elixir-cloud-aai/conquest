@@ -4,6 +4,7 @@ package pg
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -94,6 +95,28 @@ func TestCapabilityAttempts(t *testing.T) {
 	}
 	if got.BackendName != "remote" || got.BackendRef != "r-2" {
 		t.Fatalf("assignment = %s/%s, want remote/r-2", got.BackendName, got.BackendRef)
+	}
+
+	// with a backend recorded, no new attempt begins: the recorded
+	// backend's capabilities stay current
+	if _, err := tasks.BeginCapabilityAttempt(ctx, task.TaskID); !errors.Is(err, repository.ErrNoSubmissionPending) {
+		t.Fatalf("begin after the assignment: err = %v", err)
+	}
+	if got, _ = tasks.Get(ctx, task.TaskID); got.CapAttempt != n4 {
+		t.Fatalf("attempt moved to %d after the assignment", got.CapAttempt)
+	}
+
+	// nor for a task that left QUEUED
+	other := domain.NewTask(run.RunID)
+	other.TESTaskID = other.TaskID
+	if err := tasks.Create(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.UpdateState(ctx, other.TaskID, domain.StateQueued, domain.StateCanceled); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.BeginCapabilityAttempt(ctx, other.TaskID); !errors.Is(err, repository.ErrNoSubmissionPending) {
+		t.Fatalf("begin for a canceled task: err = %v", err)
 	}
 
 	if _, err := tasks.BeginCapabilityAttempt(ctx, "no-such-task"); err == nil {

@@ -17,6 +17,7 @@ package dispatcher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -93,11 +94,8 @@ type Dispatcher struct {
 	tasks   repository.TaskStore
 	events  repository.EventStore
 	backend backend.TaskBackend
-	// attempts records capability attempts, where the task store does
-	// (repository.CapabilityAttempts); nil otherwise
-	attempts repository.CapabilityAttempts
-	cfg      Config
-	log      *slog.Logger
+	cfg     Config
+	log     *slog.Logger
 
 	notify chan struct{}
 	slots  chan struct{} // one per busy worker
@@ -109,18 +107,16 @@ type Dispatcher struct {
 func New(queue repository.DispatchQueue, tasks repository.TaskStore, events repository.EventStore,
 	be backend.TaskBackend, cfg Config, log *slog.Logger) *Dispatcher {
 	cfg = cfg.withDefaults()
-	attempts, _ := tasks.(repository.CapabilityAttempts)
 	return &Dispatcher{
-		attempts: attempts,
-		queue:    queue,
-		tasks:    tasks,
-		events:   events,
-		backend:  be,
-		cfg:      cfg,
-		log:      log,
-		notify:   make(chan struct{}, 1),
-		slots:    make(chan struct{}, cfg.Workers),
-		now:      time.Now,
+		queue:   queue,
+		tasks:   tasks,
+		events:  events,
+		backend: be,
+		cfg:     cfg,
+		log:     log,
+		notify:  make(chan struct{}, 1),
+		slots:   make(chan struct{}, cfg.Workers),
+		now:     time.Now,
 	}
 }
 
@@ -199,18 +195,27 @@ func (d *Dispatcher) dispatch(ctx context.Context, claim repository.DispatchClai
 	submitCtx, cancel := context.WithTimeout(ctx, d.cfg.SubmitTimeout)
 	err = d.backend.Submit(submitCtx, task)
 	cancel()
+	if errors.Is(err, repository.ErrNoSubmissionPending) {
+		// another submission recorded its backend, or the task left QUEUED,
+		// after this claim read it: the task is no longer this claim's, and
+		// nothing was sent
+		d.log.Info("task no longer waiting to be submitted; dropping this claim",
+			"task_id", task.TaskID, "err", err)
+		return
+	}
 	if err != nil {
 		d.failed(ctx, task, claim, err)
 		return
 	}
 
-	recorded, err := d.assign(ctx, task)
+	recorded, err := repository.AssignBackend(ctx, d.tasks, task)
 	if err == nil && !recorded {
-		// a newer attempt began meanwhile (another dispatcher whose lease
-		// took over): the task is its, and this submission must not run
-		d.log.Warn("task submitted, but a newer submission attempt began meanwhile; cancelling this one",
+		// another submission (a dispatcher whose lease took over) began a
+		// newer attempt or recorded its backend first: this one must not run
+		d.log.Warn("task submitted, but another submission overtook it; cancelling this one",
 			"task_id", task.TaskID, "backend_ref", task.BackendRef, "attempt", task.CapAttempt)
 		_ = d.backend.Cancel(context.Background(), task)
+		d.revoke(task)
 		return
 	}
 	if err != nil {
@@ -233,24 +238,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, claim repository.DispatchClai
 		"queued_for", d.now().Sub(task.CreatedAt).Round(time.Millisecond).String())
 }
 
-// assign records the backend that took the task: for the task's capability
-// attempt only, where attempts are recorded (false: a newer attempt began
-// meanwhile, or a backend is already recorded).
-func (d *Dispatcher) assign(ctx context.Context, task *domain.Task) (bool, error) {
-	if d.attempts == nil || task.CapAttempt == 0 {
-		return true, d.tasks.SetBackendAssignment(ctx, task.TaskID, task.BackendName, task.BackendRef, task.Route)
-	}
-	return d.attempts.AssignBackendForAttempt(ctx, task.TaskID, task.BackendName, task.BackendRef, task.Route, task.CapAttempt)
-}
-
 // revoke ends the capability attempt of a submission that was canceled,
-// best effort: if it fails too, the attempt ends with the task's grace
-// period.
+// best effort: if it fails too, the attempt ends with the storage gateway's
+// submit window or the task.
 func (d *Dispatcher) revoke(task *domain.Task) {
-	if d.attempts == nil || task.CapAttempt == 0 {
-		return
-	}
-	if err := d.attempts.RevokeCapabilityAttempt(context.Background(), task.TaskID, task.CapAttempt); err != nil {
+	if err := repository.RevokeAttempt(context.Background(), d.tasks, task); err != nil {
 		d.log.Warn("capability attempt not revoked", "task_id", task.TaskID, "attempt", task.CapAttempt, "err", err)
 	}
 }

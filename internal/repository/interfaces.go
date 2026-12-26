@@ -63,7 +63,10 @@ type TaskStore interface {
 type CapabilityAttempts interface {
 	// BeginCapabilityAttempt starts a new attempt and returns its number:
 	// the task's current attempt from now on, begun now by the store's
-	// clock. Capabilities of earlier attempts stop working.
+	// clock. Capabilities of earlier attempts stop working. Only a QUEUED
+	// task without a recorded backend gets one (else
+	// ErrNoSubmissionPending): once a backend is recorded, nothing may
+	// move the attempt that backend's capabilities are bound to.
 	BeginCapabilityAttempt(ctx context.Context, taskID string) (int64, error)
 	// RevokeCapabilityAttempt ends attempt if it is still the task's
 	// current one; otherwise it changes nothing.
@@ -101,6 +104,11 @@ type EventStore interface {
 
 // ErrNotFound is returned when the requested entity does not exist.
 var ErrNotFound = errors.New("not found")
+
+// ErrNoSubmissionPending is returned by BeginCapabilityAttempt for a task
+// that isn't waiting to be submitted: unknown, no longer QUEUED, or with a
+// backend recorded.
+var ErrNoSubmissionPending = errors.New("task is not waiting to be submitted")
 
 // RunCursor is a keyset position in runs ordered by finished_at and run ID;
 // the zero value is the start.
