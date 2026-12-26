@@ -41,13 +41,17 @@
 // that allows what the stored request allows.
 //
 // Apart from revoking a refused submission attempt (below), capabilities
-// are not revoked one by one; their task's state and age decide (Config):
+// are not revoked one by one; their task's state and age (Config) and its
+// run's state decide:
 //
 //   - URLs work while the task is active and for a grace period after it
 //     ends (Grace, default 10 minutes), for uploads racing the end-of-task
 //     report;
 //   - canceling a task (CANCELING, CANCELED) revokes them at once, without a
 //     grace period;
+//   - so does canceling the task's run, whatever the task's own state: it may
+//     still be waiting for its cancellation, which its endpoint may have
+//     refused, or have ended within the grace period;
 //   - whatever the task's state, they stop working MaxLifetime after the
 //     task was created (default 7 days): the upper bound of a capability's
 //     validity, also for a task that never ends at its endpoint;
@@ -127,6 +131,12 @@ type TaskLookup interface {
 	Get(ctx context.Context, taskID string) (*domain.Task, error)
 }
 
+// RunStates reads the state of a run; repository.RunStore satisfies it. The
+// gateway asks once for each request that the task's own state allows.
+type RunStates interface {
+	GetStatus(ctx context.Context, runID string) (domain.State, error)
+}
+
 // Presigner presigns object requests; objstore.S3Client satisfies it.
 type Presigner interface {
 	Presign(ctx context.Context, method, bucket, key string, expires time.Duration) (*url.URL, error)
@@ -185,7 +195,7 @@ type Config struct {
 	PresignExpiry time.Duration
 	// Grace is how long after a task ends its URLs keep working
 	// (default 10m), for uploads racing the end-of-task report; not for
-	// canceled tasks.
+	// canceled tasks or tasks of canceled runs.
 	Grace time.Duration
 	// MaxLifetime is how long after a task was created its URLs work at
 	// most, whatever its state (default 168h, 7 days).
@@ -228,21 +238,22 @@ func (k signingKey) expired(now time.Time) bool {
 
 // Gateway signs capability URLs and serves them.
 type Gateway struct {
-	cfg     Config
-	keys    []signingKey // the current key first
-	tasks   TaskLookup
-	presign Presigner
-	lister  Lister
-	bound   Bound
-	runs    RunStorage
-	log     *slog.Logger
-	now     func() time.Time
+	cfg       Config
+	keys      []signingKey // the current key first
+	tasks     TaskLookup
+	runStates RunStates
+	presign   Presigner
+	lister    Lister
+	bound     Bound
+	runs      RunStorage
+	log       *slog.Logger
+	now       func() time.Time
 }
 
 var keyIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
 // New creates a gateway.
-func New(cfg Config, tasks TaskLookup, presign Presigner, log *slog.Logger) (*Gateway, error) {
+func New(cfg Config, tasks TaskLookup, runStates RunStates, presign Presigner, log *slog.Logger) (*Gateway, error) {
 	u, err := url.Parse(cfg.PublicURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("storage gateway public URL %q must be an absolute http(s) URL", cfg.PublicURL)
@@ -252,6 +263,9 @@ func New(cfg Config, tasks TaskLookup, presign Presigner, log *slog.Logger) (*Ga
 	}
 	if len(cfg.Buckets) == 0 {
 		return nil, errors.New("storage gateway serves no bucket")
+	}
+	if runStates == nil {
+		return nil, errors.New("storage gateway needs the states of runs")
 	}
 	keys, err := signingKeys(cfg)
 	if err != nil {
@@ -286,7 +300,7 @@ func New(cfg Config, tasks TaskLookup, presign Presigner, log *slog.Logger) (*Ga
 	if cfg.LegacyURLs {
 		log.Warn("storage gateway accepts legacy URLs (capability in the path, task-wide): turn this off once the tasks created before the upgrade have ended")
 	}
-	return &Gateway{cfg: cfg, keys: keys, tasks: tasks, presign: presign, log: log, now: time.Now}, nil
+	return &Gateway{cfg: cfg, keys: keys, tasks: tasks, runStates: runStates, presign: presign, log: log, now: time.Now}, nil
 }
 
 // signingKeys checks the keys of cfg and returns them, the current first.
@@ -642,6 +656,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "capability of another submission attempt", http.StatusGone)
 		return
 	}
+	if !g.runOpen(w, r, task) {
+		return
+	}
 	presign, lister, ok := g.storeFor(w, r, task, bucket)
 	if !ok {
 		return
@@ -688,6 +705,28 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Location", target.String())
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusTemporaryRedirect)
+}
+
+// runOpen checks that the task's run wasn't canceled; otherwise, or if its
+// state can't be read, it answers the request. It decides by the run's state
+// because its tasks reach CANCELED later, one by one, or not at all if their
+// backend's cancel fails.
+func (g *Gateway) runOpen(w http.ResponseWriter, r *http.Request, task *domain.Task) bool {
+	if task.RunID == "" {
+		return true
+	}
+	state, err := g.runStates.GetStatus(r.Context(), task.RunID)
+	if err != nil {
+		g.log.Error("storage gateway: run state unavailable", "task_id", task.TaskID, "run_id", task.RunID, "err", err)
+		http.Error(w, "run state unavailable", http.StatusBadGateway)
+		return false
+	}
+	if state == domain.StateCanceling || state == domain.StateCanceled {
+		g.log.Info("storage gateway: run was canceled", "task_id", task.TaskID, "run_id", task.RunID, "method", r.Method)
+		http.Error(w, "run was canceled", http.StatusGone)
+		return false
+	}
+	return true
 }
 
 // storeFor checks that the task may use bucket and returns the presigner and

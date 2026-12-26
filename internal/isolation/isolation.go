@@ -18,7 +18,7 @@
 // bounded to the task's run root (RunBound): a task request that names
 // another run's objects is refused. The bound applies to the tasks of remote
 // endpoints that use the gateway as well. URLs stop working shortly after the
-// task ends.
+// task ends, and at once when it or its run is canceled.
 //
 // The bound trusts the task's run ID, which the runner callback API and the
 // public TES API's conquest_run_id tag take from the caller; isolation is only

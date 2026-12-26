@@ -189,7 +189,7 @@ func TestRunBuckets(t *testing.T) {
 		PublicURL: "http://conquest.invalid",
 		Secret:    bytes.Repeat([]byte("s"), 32),
 		Buckets:   []string{layout.Bucket},
-	}, tasks{"t1": task}, sharedClient, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, tasks{"t1": task}, runningRuns{}, sharedClient, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

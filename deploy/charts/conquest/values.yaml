@@ -257,7 +257,7 @@ storageGateway:
   # (CONQUEST_STORAGE_GATEWAY_PRESIGN_EXPIRY). Default: 15m.
   presignExpiry: ""
   # How long a task's URLs keep working after it ends, for uploads racing
-  # the end-of-task report; canceled tasks get none
+  # the end-of-task report; canceled tasks and tasks of canceled runs get none
   # (CONQUEST_STORAGE_GATEWAY_GRACE). Default: 10m.
   grace: ""
   # How long after a task was created its URLs work at most, whatever its

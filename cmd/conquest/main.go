@@ -247,7 +247,7 @@ func run(log *slog.Logger) error {
 	var gateway *storagegw.Gateway
 	var gatewayStore remote.Storage
 	if cfg.StorageIsolation {
-		gateway, gatewayStore, err = newStorageGateway(cfg, layout, taskStore, runAccess, log)
+		gateway, gatewayStore, err = newStorageGateway(cfg, layout, taskStore, runStore, runAccess, log)
 		if err != nil {
 			return err
 		}
@@ -342,7 +342,7 @@ func run(log *slog.Logger) error {
 				return err
 			}
 			if gateway == nil {
-				gateway, gatewayStore, err = newStorageGateway(cfg, layout, taskStore, runAccess, log)
+				gateway, gatewayStore, err = newStorageGateway(cfg, layout, taskStore, runStore, runAccess, log)
 				if err != nil {
 					return err
 				}
@@ -628,7 +628,7 @@ func (g gatewayStorage) ListTaskPrefix(ctx context.Context, taskID, bucket, pref
 // newStorageGateway creates the storage gateway if CONQUEST_STORAGE_GATEWAY_URL
 // is set or storage isolation is on; otherwise it returns nils. With access,
 // each task gets only its run's bucket, with the run's credentials.
-func newStorageGateway(cfg *config.Config, layout storage.Layout, tasks storagegw.TaskLookup, access *runbucket.Access, log *slog.Logger) (*storagegw.Gateway, remote.Storage, error) {
+func newStorageGateway(cfg *config.Config, layout storage.Layout, tasks storagegw.TaskLookup, runStates storagegw.RunStates, access *runbucket.Access, log *slog.Logger) (*storagegw.Gateway, remote.Storage, error) {
 	if cfg.StorageGatewayURL == "" && !cfg.StorageIsolation {
 		return nil, nil, nil
 	}
@@ -676,7 +676,7 @@ func newStorageGateway(cfg *config.Config, layout storage.Layout, tasks storageg
 		Grace:          cfg.StorageGatewayGrace,
 		MaxLifetime:    cfg.StorageGatewayMaxLifetime,
 		SubmitWindow:   taskSubmitWindow,
-	}, tasks, presigner, log)
+	}, tasks, runStates, presigner, log)
 	if err != nil {
 		return nil, nil, err
 	}

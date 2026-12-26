@@ -92,6 +92,13 @@ func (t tasks) Get(_ context.Context, id string) (*domain.Task, error) {
 	return nil, errors.New("not found")
 }
 
+// runningRuns says of every run that it is running.
+type runningRuns struct{}
+
+func (runningRuns) GetStatus(context.Context, string) (domain.State, error) {
+	return domain.StateRunning, nil
+}
+
 var layout = storage.Layout{Bucket: "conquest", Version: "v1"}
 
 const taskRequest = `{
@@ -124,7 +131,7 @@ func setup(t *testing.T) (*Client, *fakeS3) {
 		PublicURL: "https://conquest.example.org",
 		Secret:    []byte(strings.Repeat("s", 32)),
 		Buckets:   []string{"conquest"},
-	}, tasks{"t1": task}, s3, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, tasks{"t1": task}, runningRuns{}, s3, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -164,7 +164,7 @@ func TestPresignExpiry(t *testing.T) {
 			p := &expiryPresigner{}
 			task := activeTask()
 			gw, err := New(Config{PublicURL: "https://conquest.example.org", Secret: secret, Buckets: []string{"conquest"},
-				PresignExpiry: tc.set}, tasks{"t1": task}, p, slog.New(slog.NewTextHandler(io.Discard, nil)))
+				PresignExpiry: tc.set}, tasks{"t1": task}, runIn(domain.StateRunning), p, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -198,12 +198,12 @@ func TestNewRefusesNegativeLifetimes(t *testing.T) {
 		"maximum lifetime":  {MaxLifetime: -time.Minute},
 	} {
 		cfg.PublicURL, cfg.Secret, cfg.Buckets = "https://x", secret, []string{"b"}
-		if _, err := New(cfg, tasks{}, &presigner{}, log); err == nil {
+		if _, err := New(cfg, tasks{}, runIn(domain.StateRunning), &presigner{}, log); err == nil {
 			t.Errorf("%s: want an error", name)
 		}
 	}
 	cfg := Config{PublicURL: "https://x", Secret: secret, Buckets: []string{"b"}, PresignExpiry: MaxPresignExpiry}
-	if _, err := New(cfg, tasks{}, &presigner{}, log); err != nil {
+	if _, err := New(cfg, tasks{}, runIn(domain.StateRunning), &presigner{}, log); err != nil {
 		t.Errorf("presign expiry at the maximum: %v", err)
 	}
 }
@@ -227,7 +227,7 @@ func TestPresignExpiryCappedByMaxLifetime(t *testing.T) {
 			task := activeTask()
 			task.CreatedAt = lifetimeNow.Add(-(24*time.Hour - tc.remaining))
 			gw, err := New(Config{PublicURL: "https://conquest.example.org", Secret: secret, Buckets: []string{"conquest"},
-				MaxLifetime: 24 * time.Hour}, tasks{"t1": task}, p, slog.New(slog.NewTextHandler(io.Discard, nil)))
+				MaxLifetime: 24 * time.Hour}, tasks{"t1": task}, runIn(domain.StateRunning), p, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			if err != nil {
 				t.Fatal(err)
 			}
