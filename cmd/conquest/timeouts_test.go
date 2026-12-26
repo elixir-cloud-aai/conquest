@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/anuragxxd/conquest/internal/api/tes"
-	"github.com/anuragxxd/conquest/internal/dispatcher"
 	"github.com/anuragxxd/conquest/internal/runbucket"
 	"github.com/anuragxxd/conquest/internal/runfiles"
 	"github.com/anuragxxd/conquest/internal/storagegw"
@@ -41,12 +40,13 @@ func TestSubmitTimeoutFitsTheWriteTimeout(t *testing.T) {
 // only within the storage gateway's submit window: it must outlast every
 // submission, with a minute to record the backend.
 func TestSubmitWindowCoversASubmission(t *testing.T) {
-	for name, d := range map[string]time.Duration{
-		"dispatcher": dispatcher.DefaultConfig().SubmitTimeout,
-		"sync TES":   tes.SubmitTimeout,
-	} {
-		if d+time.Minute > storagegw.DefaultSubmitWindow {
-			t.Errorf("%s submission timeout %s plus 1m exceeds the submit window %s", name, d, storagegw.DefaultSubmitWindow)
-		}
+	if taskSubmitWindow < taskSubmitTimeout+time.Minute {
+		t.Errorf("submit window %s leaves less than 1m after the submit timeout %s", taskSubmitWindow, taskSubmitTimeout)
+	}
+	if tes.DefaultSubmitTimeout != taskSubmitTimeout {
+		t.Errorf("tes.DefaultSubmitTimeout %s differs from the dispatcher's %s", tes.DefaultSubmitTimeout, taskSubmitTimeout)
+	}
+	if storagegw.DefaultSubmitWindow < taskSubmitWindow {
+		t.Errorf("storagegw.DefaultSubmitWindow %s is shorter than the window Conquest sets, %s", storagegw.DefaultSubmitWindow, taskSubmitWindow)
 	}
 }

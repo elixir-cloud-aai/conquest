@@ -1356,12 +1356,14 @@ attempt before it tries the next candidate, and the refusing endpoint's URLs
 get `410` at once rather than at the end of the task. If the revocation
 can't be written, routing tries no other endpoint and the task is submitted
 again later. The backend that took a task is recorded only for the current
-attempt; a submission overtaken by a newer one (for example after a
-dispatcher's lease expired) is canceled at its endpoint. An endpoint may
-stage inputs as soon as it accepts a task, before Conquest has recorded
-that it did: until then, the current attempt's URLs work for 3 minutes
-after it began, longer than a submission may take (2 minutes), and stop
-working after that if no backend was recorded. An endpoint that answers
+attempt, and once it is, no new attempt begins for the task; a submission
+overtaken by another (for example after a dispatcher's lease expired) is
+canceled at its endpoint and its attempt revoked. An endpoint may stage
+inputs as soon as it accepts a task, before Conquest has recorded that it
+did: until then, the current attempt's URLs work for 3 minutes after it
+began (the submission timeout of 2 minutes plus one to record the backend;
+not configurable), and stop working after that if no backend was
+recorded. An endpoint that answers
 with an unknown outcome (a timeout, a `5xx` other than a refusal) keeps its
 attempt, since it may run the task. Endpoints that fail over internally
 (for example proTES, which offers a task to its next backend after one
@@ -1739,6 +1741,9 @@ as fatal.
   submission when it finds the task `CANCELED`.
 - **Workers:** `CONQUEST_DISPATCH_WORKERS` submissions run at once, so one slow
   endpoint doesn't hold up tasks bound elsewhere.
+- **Timeout:** a submission, routing included, gives up after 2 minutes,
+  dispatched or not; the storage gateway's submit window builds on it (see
+  *Submission attempts* under Storage gateway).
 
 `CONQUEST_ASYNC_DISPATCH=false` restores submitting before answering.
 
@@ -2009,6 +2014,9 @@ does the same for the runs it newly covers. With `obc`, the chart's Role
 gains `list` on ObjectBucketClaims (for the sweep for claims without a
 run); outside the chart, grant it before turning retention on, or that
 sweep logs an error each time (the rest works).
+Submission attempts of the storage gateway add migration `000011` and need
+`conquest.strategy: {type: Recreate}` (or one replica) for the upgrade that
+brings them: see *Upgrading to submission attempts* under Storage gateway.
 The chart now runs runner and task pods as `<conquest.appname>-pods`
 instead of the server's account (the default values set
 `CONQUEST_SERVICE_ACCOUNT: conquest` before); Jobs created before keep

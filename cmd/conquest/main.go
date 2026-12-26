@@ -485,8 +485,10 @@ func run(log *slog.Logger) error {
 		rec.SetTaskObserver(observers)
 		go rec.Run(appCtx)
 
+		tesHandler.SetSubmitTimeout(taskSubmitTimeout)
 		if cfg.AsyncDispatch {
 			dispCfg := dispatcher.DefaultConfig()
+			dispCfg.SubmitTimeout = taskSubmitTimeout
 			dispCfg.Workers = cfg.DispatchWorkers
 			dispCfg.MaxAttempts = cfg.DispatchMaxAttempts
 			disp := dispatcher.New(taskStore, taskStore, eventStore, tasks, dispCfg, log)
@@ -673,6 +675,7 @@ func newStorageGateway(cfg *config.Config, layout storage.Layout, tasks storageg
 		PresignExpiry:  cfg.StorageGatewayPresignExpiry,
 		Grace:          cfg.StorageGatewayGrace,
 		MaxLifetime:    cfg.StorageGatewayMaxLifetime,
+		SubmitWindow:   taskSubmitWindow,
 	}, tasks, presigner, log)
 	if err != nil {
 		return nil, nil, err

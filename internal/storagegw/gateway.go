@@ -192,7 +192,8 @@ type Config struct {
 	MaxLifetime time.Duration
 	// SubmitWindow is how long after a submission attempt began its entry
 	// URLs work while the task has no recorded backend (default 3m): the
-	// longest a submission may take, plus a margin. It lets the endpoint
+	// longest a submission may take, plus a margin; Conquest derives it from
+	// its submission timeout. It lets the endpoint
 	// that accepts the task stage before Conquest records the acceptance,
 	// and ends a refused attempt whose revocation couldn't be written.
 	SubmitWindow time.Duration
