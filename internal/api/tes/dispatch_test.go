@@ -104,9 +104,10 @@ func TestCancellingAnUndispatchedTaskSkipsTheBackend(t *testing.T) {
 // attemptTasks records capability attempts as the task store does.
 type attemptTasks struct {
 	memTasks
-	current   int64
-	log       []string
-	assignErr error
+	current          int64
+	log              []string
+	assignErr        error
+	failInitializing bool
 }
 
 func (m *attemptTasks) RevokeCapabilityAttempt(_ context.Context, _ string, attempt int64) error {
@@ -180,6 +181,29 @@ func TestSyncCreateAssignsForTheAttempt(t *testing.T) {
 	if be.cancels != 1 {
 		t.Errorf("stale submission not canceled")
 	}
+	if strings.Join(tasks.log, ",") != "assign,revoke" {
+		t.Errorf("calls = %v, want the stale attempt revoked", tasks.log)
+	}
+}
+
+// A submission canceled because INITIALIZING couldn't be written has its
+// attempt revoked too.
+func TestSyncCreateRevokesWhenInitializingFails(t *testing.T) {
+	tasks := &attemptTasks{memTasks: memTasks{tasks: map[string]*domain.Task{}}, failInitializing: true}
+	be := &attemptBackend{store: tasks}
+	if w := syncCreate(t, tasks, be); w.Code == http.StatusOK {
+		t.Fatalf("answered 200")
+	}
+	if strings.Join(tasks.log, ",") != "assign,revoke" || be.cancels != 1 {
+		t.Errorf("calls = %v, cancels = %d", tasks.log, be.cancels)
+	}
+}
+
+func (m *attemptTasks) UpdateState(ctx context.Context, id string, from, to domain.State) error {
+	if m.failInitializing && to == domain.StateInitializing {
+		return errors.New("connection reset")
+	}
+	return m.memTasks.UpdateState(ctx, id, from, to)
 }
 
 // A submission whose backend can't be recorded is canceled and its attempt

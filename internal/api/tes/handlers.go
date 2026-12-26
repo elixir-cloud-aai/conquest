@@ -319,6 +319,8 @@ func (h *Handler) createAndSubmitTask(w http.ResponseWriter, r *http.Request, re
 		}
 		if err := h.tasks.UpdateState(r.Context(), task.TaskID, domain.StateQueued, domain.StateInitializing); err != nil {
 			_ = h.backend.Cancel(context.Background(), task)
+			// canceled and failed: its endpoint keeps no usable URLs
+			_ = repository.RevokeAttempt(context.Background(), h.tasks, task)
 			_ = h.tasks.UpdateState(r.Context(), task.TaskID, domain.StateQueued, domain.StateSystemError)
 			writeError(w, http.StatusInternalServerError, "task created and submitted, but failed to persist initializing state: "+err.Error())
 			return

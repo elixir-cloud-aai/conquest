@@ -214,14 +214,14 @@ func (d *Dispatcher) dispatch(ctx context.Context, claim repository.DispatchClai
 		// newer attempt or recorded its backend first: this one must not run
 		d.log.Warn("task submitted, but another submission overtook it; cancelling this one",
 			"task_id", task.TaskID, "backend_ref", task.BackendRef, "attempt", task.CapAttempt)
-		_ = d.backend.Cancel(context.Background(), task)
+		d.cancelSubmission(task)
 		d.revoke(task)
 		return
 	}
 	if err != nil {
 		d.log.Error("task submitted, but its backend could not be recorded; cancelling it",
 			"task_id", task.TaskID, "backend_ref", task.BackendRef, "err", err)
-		_ = d.backend.Cancel(context.Background(), task)
+		d.cancelSubmission(task)
 		d.revoke(task)
 		if d.setState(ctx, task, domain.StateSystemError, "backend reference not recorded: "+err.Error()) {
 			d.keepFailureReason(ctx, task, "submission failed: backend reference not recorded")
@@ -236,6 +236,16 @@ func (d *Dispatcher) dispatch(ctx context.Context, claim repository.DispatchClai
 		"task_id", task.TaskID, "attempt", claim.Attempt,
 		"backend", backendLabel(task), "backend_ref", task.BackendRef,
 		"queued_for", d.now().Sub(task.CreatedAt).Round(time.Millisecond).String())
+}
+
+// cancelSubmission cancels a submission that must not run at its backend;
+// if that fails, it says so: the endpoint may run it (without storage
+// access once its attempt is revoked).
+func (d *Dispatcher) cancelSubmission(task *domain.Task) {
+	if err := d.backend.Cancel(context.Background(), task); err != nil {
+		d.log.Error("failed to cancel a submission that must not run",
+			"task_id", task.TaskID, "backend_ref", task.BackendRef, "err", err)
+	}
 }
 
 // revoke ends the capability attempt of a submission that was canceled,

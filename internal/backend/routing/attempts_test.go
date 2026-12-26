@@ -128,6 +128,9 @@ func TestAttemptRevokeFails(t *testing.T) {
 	if len(funnel.submitted)+len(local.submitted) != 0 {
 		t.Errorf("next candidate tried although the refused attempt wasn't revoked")
 	}
+	if want := []string{"begin:1", "revoke:1"}; !slices.Equal(att.log, want) {
+		t.Errorf("calls = %v, want %v", att.log, want)
+	}
 }
 
 // An unknown outcome keeps the attempt current: the endpoint may run the
