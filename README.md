@@ -431,8 +431,8 @@ its run's root, `s3://<run's bucket>/<layout version>/workflow-runs/<run ID>/`
 objects gets `403`. The bound applies to the
 tasks of remote endpoints with `s3_url_style: gateway` as well (endpoints with
 their own access to the bucket are not bounded). URLs stop working shortly
-after the task ends, at once when it or its run is canceled, and at the latest at the
-gateway's maximum lifetime (see *Lifetimes* under
+after the task ends, at once when it or its run is canceled, and at the latest
+at the gateway's maximum lifetime (see *Lifetimes* under
 [Federation: Remote TES Endpoints](#federation-remote-tes-endpoints)).
 
 - Needs `CONQUEST_STORAGE_GATEWAY_SECRET` (the chart reuses
@@ -1969,8 +1969,8 @@ authenticated.
   who reads them.
   Capabilities work at most `storageGateway.maxLifetime` (default
   `168h`) after their task was created and stop at once when it or its
-  run is canceled; lower `storageGateway.presignExpiry` (default `15m`) where
-  clocks are in sync.
+  run is canceled; lower `storageGateway.presignExpiry` (default `15m`)
+  where clocks are in sync.
 - **Routes**: the chart creates no Ingress or HTTPRoute. Route publicly
   only what callers outside the cluster need: `/ga4gh/wes/v1/` for
   workflow submitters and, with remote TES endpoints
