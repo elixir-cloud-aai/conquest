@@ -40,8 +40,8 @@
 // Conquest's own task pods get one task-wide token (grant "t", TaskRoot)
 // that allows what the stored request allows.
 //
-// Capabilities are not revoked one by one; their task's state and age decide
-// (Config):
+// Apart from revoking a refused submission attempt (below), capabilities
+// are not revoked one by one; their task's state and age decide (Config):
 //
 //   - URLs work while the task is active and for a grace period after it
 //     ends (Grace, default 10 minutes), for uploads racing the end-of-task

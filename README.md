@@ -1313,8 +1313,10 @@ gateway works over plain HTTP, but the URLs are bearer capabilities: use
 HTTPS outside trusted networks. Conquest's own task pods can use the gateway
 too (see [Storage Isolation](#storage-isolation)).
 
-*Lifetimes.* Capabilities can't be revoked one by one; the state and age of
-their task decide how long they work, and requests outside that get `410`:
+*Lifetimes.* Apart from revoking a refused submission attempt (see
+*Submission attempts* below), capabilities can't be revoked one by one; the
+state and age of their task decide how long they work, and requests outside
+that get `410`:
 
 - While the task is active, and for a grace period after it ends
   (`CONQUEST_STORAGE_GATEWAY_GRACE`, chart `storageGateway.grace`, default
