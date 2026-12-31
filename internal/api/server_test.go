@@ -121,3 +121,31 @@ func TestCORSPreflightBeforeRoutingAndAuth(t *testing.T) {
 		t.Fatalf("request: status %d, headers %v", w.Code, w.Header())
 	}
 }
+
+// Any client can send forwarded-address headers, so handlers must see the
+// address of the connection.
+func TestNewRouter_IgnoresForwardedAddressHeaders(t *testing.T) {
+	ctrl := controller.NewRunController(nil, nil, nil, storage.Layout{}, nil,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	const peer = "192.0.2.1:1234"
+	var seen string
+	extra := func(r chi.Router) {
+		r.Get("/addr", func(_ http.ResponseWriter, r *http.Request) { seen = r.RemoteAddr })
+	}
+	router := NewRouter(wes.NewHandler(ctrl), tes.NewHandler(nil, nil, nil, nil), extra)
+
+	for _, header := range []string{"X-Forwarded-For", "X-Real-IP", "True-Client-IP", "Forwarded"} {
+		req := httptest.NewRequest(http.MethodGet, "/addr", nil)
+		req.RemoteAddr = peer
+		value := "203.0.113.7"
+		if header == "Forwarded" {
+			value = "for=" + value
+		}
+		req.Header.Set(header, value)
+		seen = ""
+		router.ServeHTTP(httptest.NewRecorder(), req)
+		if seen != peer {
+			t.Errorf("%s: handler sees address %q, want the connection's %q", header, seen, peer)
+		}
+	}
+}
