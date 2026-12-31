@@ -130,6 +130,26 @@ func TestNextflowControlFilesAreRequested(t *testing.T) {
 	}
 }
 
+// A declared pattern for all control files would upload the task's inputs,
+// which the gateway refuses.
+func TestDeclaredControlFilePatternsLeaveOutInputs(t *testing.T) {
+	for p, want := range map[string]string{
+		"/work/.command.*":     "/work/.command.[a-hj-qt-z]*",
+		"/work/.command*":      "/work/.command.[a-hj-qt-z]*",
+		"/work/sub/.command.*": "/work/sub/.command.*",
+		"/work/.command.o*":    "/work/.command.o*",
+	} {
+		task := map[string]any{"outputs": []any{
+			map[string]any{"path": p, "path_prefix": "/work", "url": "s3://b/run/work/ab"},
+			map[string]any{"path": "/work/.exitcode", "url": "s3://b/run/work/ab/.exitcode"},
+		}}
+		rewriteOutputs(task, &EndpointConfig{TESVersion: TES11})
+		if got := task["outputs"].([]any)[0].(map[string]any)["path"]; got != want {
+			t.Errorf("%s sent as %v, want %s", p, got, want)
+		}
+	}
+}
+
 // The grants rewriteOutputs returns are keyed by the final outputs' index,
 // after brace expansion and with the control files output appended.
 func TestRewriteOutputsGrantIndices(t *testing.T) {

@@ -333,6 +333,16 @@ func TestEntryCapabilitiesNeverWriteInputs(t *testing.T) {
 			t.Errorf("%s: PUT of an input: status = %d, want 403", name, rec.Code)
 		}
 	}
+	// other spellings of its key, one object for some stores
+	u := gw.EntryURL("t1", "conquest", "run/work/ab", Grant{Write: true, Scope: Prefix})
+	for _, name := range []string{"/.command.sh", `\.command.sh`, ".command.sh/"} {
+		if rec := do(t, h, http.MethodPut, objectBelow(u, name)); rec.Code != http.StatusForbidden {
+			t.Errorf("PUT %s: status = %d, want 403", name, rec.Code)
+		}
+	}
+	if rec := do(t, h, http.MethodPut, objectBelow(u, `x\..\..\other`)); rec.Code == http.StatusTemporaryRedirect {
+		t.Error("a key with a dot segment between backslashes was presigned")
+	}
 	if len(p.calls) != 0 {
 		t.Errorf("presigned = %v", p.calls)
 	}

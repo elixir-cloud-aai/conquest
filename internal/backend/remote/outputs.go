@@ -15,23 +15,25 @@ import (
 // don't have, so such outputs silently match nothing.
 
 // rewriteOutputs expands brace alternatives in wildcard outputs, adds
-// Nextflow's undeclared control files (TES 1.1 endpoints), and, if the
+// Nextflow's undeclared control files (TES 1.1 endpoints), takes the task's
+// inputs out of declared patterns for them, and, if the
 // endpoint is configured for it, sends FILE outputs as single-file
 // wildcards (see EndpointConfig.OptionalFileOutputs). It returns, by index
 // in the new outputs, the grants of outputs whose URL names more than they
 // may write: a FILE output sent as a wildcard on its directory may write
 // only its object, an exact wildcard (internal/outputglob) only its name as
 // a file or a directory, the control files only ".command.*" in their
-// directory (the gateway refuses the inputs among them, internal/taskscope).
+// directory (the gateway narrows that to taskscope.ControlFilesPattern).
 func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 	items, ok := task["outputs"].([]any)
 	if !ok {
 		return nil
 	}
-	control := -1
+	control, controlDir := -1, ""
 	if cfg.TESVersion == TES11 {
 		if extra := controlFilesOutput(items); extra != nil {
 			control = len(items)
+			controlDir, _ = extra["path_prefix"].(string)
 			items = append(items, extra)
 		}
 	}
@@ -62,6 +64,10 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 		case exact != nil:
 			grants[len(out)] = *exact
 			out = append(out, obj)
+		case control >= 0 && isWildcard(obj) && taskscope.ControlFilesOnly(p, controlDir) != p:
+			clone := cloneMap(obj)
+			clone["path"] = taskscope.ControlFilesOnly(p, controlDir)
+			out = append(out, clone)
 		case isWildcard(obj) && strings.ContainsRune(p, '{'):
 			for _, alt := range expandBraces(p) {
 				clone := cloneMap(obj)

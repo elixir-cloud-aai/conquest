@@ -34,8 +34,15 @@ func (e Entry) wildcard() bool {
 	return e.PathPrefix != "" || strings.ContainsAny(e.Path, "*?[")
 }
 
+// Glob reports whether Conquest's filer expands the output's path. It
+// uploads any other output from its literal path to its URL.
+func (e Entry) Glob() bool {
+	return e.PathPrefix != "" && strings.ContainsAny(e.Path, "*?")
+}
+
 // Scope is what a task may read and write; objects are "<bucket>/<key>".
 type Scope struct {
+	inputs                  map[string]bool // FILE inputs, canonical
 	readExact, readPrefix   map[string]bool
 	writeExact, writePrefix map[string]bool
 	controlDir              map[string]bool // "<bucket>/<directory>/"
@@ -43,7 +50,7 @@ type Scope struct {
 
 // New returns the scope of a task. Entries without an s3:// URL add nothing.
 func New(inputs, outputs []Entry) *Scope {
-	s := &Scope{map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}}
+	s := &Scope{map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}}
 	for _, in := range inputs {
 		obj, ok := object(in.URL)
 		if !ok {
@@ -53,6 +60,7 @@ func New(inputs, outputs []Entry) *Scope {
 			s.readPrefix[dirPrefix(obj)] = true
 		} else {
 			s.readExact[obj] = true
+			s.inputs[canonical(obj)] = true
 		}
 	}
 	for _, out := range outputs {
@@ -72,7 +80,7 @@ func New(inputs, outputs []Entry) *Scope {
 			continue
 		}
 		s.writeExact[obj] = true
-		if _, key, _ := strings.Cut(obj, "/"); key != "" {
+		if _, key, _ := strings.Cut(obj, "/"); strings.Trim(key, "/") != "" {
 			// Engines declare outputs as FILE that turn out to be
 			// directories (nf-ga4gh releases do for outputs without a
 			// type), and Conquest's filer then uploads the files below the
@@ -102,7 +110,7 @@ func (s *Scope) AllowsList(bucket, prefix string) bool {
 // AllowsWrite reports whether the task may write bucket/key.
 func (s *Scope) AllowsWrite(bucket, key string) bool {
 	obj := bucket + "/" + key
-	if s.readExact[obj] {
+	if s.inputs[canonical(obj)] {
 		return false // an input, whichever output covers it
 	}
 	if s.writeExact[obj] || below(obj, s.writePrefix) {
@@ -112,14 +120,16 @@ func (s *Scope) AllowsWrite(bucket, key string) bool {
 	return s.controlDir[obj[:i+1]] && IsControlFile(obj[i+1:])
 }
 
-// IsInput reports whether bucket/key is one of the task's FILE inputs.
+// IsInput reports whether bucket/key is one of the task's FILE inputs, in
+// any spelling (canonical).
 func (s *Scope) IsInput(bucket, key string) bool {
-	return s.readExact[bucket+"/"+key]
+	return s.inputs[canonical(bucket+"/"+key)]
 }
 
 // Conflict returns an error that names both entries if an output is one of
 // the task's own FILE inputs (a FILE output or an exact wildcard with its
-// key) or covers one (a DIRECTORY output). It leaves out genuine wildcards,
+// key, in any spelling) or covers one (a DIRECTORY output). It leaves out
+// genuine wildcards,
 // which engines root at directories that hold inputs (nf-ga4gh: the work
 // dir), and outputs below DIRECTORY inputs, where a retried task finds the
 // outputs of its earlier attempt; AllowsWrite protects FILE inputs there.
@@ -129,16 +139,17 @@ func Conflict(inputs, outputs []Entry) error {
 		if !ok {
 			continue
 		}
-		covers := func(in string) bool { return in == obj }
+		target := canonical(obj)
+		covers := func(in string) bool { return in == target }
 		if key, exact := treeObject(obj, out); exact {
-			covers = func(in string) bool { return in == key }
-		} else if out.wildcard() {
+			target = canonical(key)
+		} else if out.Glob() {
 			continue
 		} else if out.directory() {
-			covers = func(in string) bool { return strings.HasPrefix(in, dirPrefix(obj)) }
+			covers = func(in string) bool { return strings.HasPrefix(in, dirPrefix(target)) }
 		}
 		for j, in := range inputs {
-			if inObj, ok := object(in.URL); ok && !in.directory() && covers(inObj) {
+			if inObj, ok := object(in.URL); ok && !in.directory() && covers(canonical(inObj)) {
 				return fmt.Errorf("output[%d] (%s) would overwrite input[%d] (%s): a task can't write its own inputs", i, out.URL, j, in.URL)
 			}
 		}
@@ -186,11 +197,24 @@ func controlDir(out Entry, obj string) (string, bool) {
 	return strings.TrimSuffix(obj, exitCodeFile), true
 }
 
-// HasDotSegment reports whether a key has a "." or ".." segment. The
-// gateway serves no such key, and a filer joining one to a local path would
-// leave its directory.
+// ControlFilesOnly returns the pattern to send to a TES server for a
+// wildcard output of a Nextflow task whose control files are in dir: a
+// pattern for all of them, inputs included, becomes ControlFilesPattern, as
+// the server's upload of the inputs would be refused. They are in the work
+// directory already.
+func ControlFilesOnly(pattern, dir string) string {
+	if pattern == dir+"/.command.*" || pattern == dir+"/.command*" {
+		return dir + "/" + ControlFilesPattern
+	}
+	return pattern
+}
+
+// HasDotSegment reports whether a key has a "." or ".." segment, also
+// between backslashes, which some stores take for slashes. The gateway
+// serves no such key, and a filer joining one to a local path would leave
+// its directory.
 func HasDotSegment(key string) bool {
-	for _, part := range strings.Split(key, "/") {
+	for _, part := range strings.FieldsFunc(key, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if part == "." || part == ".." {
 			return true
 		}
@@ -213,6 +237,15 @@ func object(raw string) (string, bool) {
 		return "", false
 	}
 	return u.Host + "/" + strings.TrimPrefix(u.Path, "/"), true
+}
+
+// canonical returns one spelling for the keys that some S3 stores take for
+// the same object: SeaweedFS reads "a//b" and `a\b` as "a/b", SeaweedFS and
+// MinIO "/a" as "a". It is for comparing with inputs only: elsewhere, and in
+// other stores, these are different objects.
+func canonical(obj string) string {
+	bucket, key, _ := strings.Cut(obj, "/")
+	return bucket + path.Clean("/"+strings.ReplaceAll(key, "\\", "/"))
 }
 
 func dirPrefix(obj string) string {

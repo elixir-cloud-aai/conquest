@@ -432,7 +432,7 @@ func TestStageOutToleratesMissingDeclaredOutput(t *testing.T) {
 // the control files.
 func TestStageOutSkipsInputs(t *testing.T) {
 	workdir := t.TempDir()
-	for _, name := range []string{".command.sh", ".command.run", ".command.in", ".command.out", ".command.env", ".exitcode", "a.txt", "dir/in.txt", "dir/out.txt"} {
+	for _, name := range []string{".command.sh", ".command.run", ".command.in", ".command.trace", ".command.out", ".command.env", ".exitcode", "a.txt", "dir/in.txt", "dir/out.txt"} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(workdir, name)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -440,7 +440,7 @@ func TestStageOutSkipsInputs(t *testing.T) {
 	}
 	const url = "s3://bucket/run/work/task"
 	var inputs []tes.Input
-	for _, name := range []string{".command.sh", ".command.run", ".command.in", "dir/in.txt"} {
+	for _, name := range []string{".command.sh", ".command.run", ".command.in", ".command.trace", "dir/in.txt"} {
 		inputs = append(inputs, tes.Input{URL: url + "/" + name, Path: filepath.Join(workdir, name)})
 	}
 	exitcode := tes.Output{URL: url + "/.exitcode", Path: filepath.Join(workdir, ".exitcode")}
@@ -465,6 +465,23 @@ func TestStageOutSkipsInputs(t *testing.T) {
 		sort.Strings(got)
 		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
 			t.Errorf("%s: uploaded %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// A task whose output is one of its inputs is refused at creation; one that
+// was accepted earlier fails instead of overwriting the input.
+func TestStageOutFailsForOutputOverInput(t *testing.T) {
+	workdir := t.TempDir()
+	mustWriteFile(t, filepath.Join(workdir, "o[1].txt"), "new")
+	for _, output := range []tes.Output{
+		{URL: "s3://bucket/run/in.txt", Path: filepath.Join(workdir, "o[1].txt")},
+		{URL: "s3://bucket/run//in.txt", Path: filepath.Join(workdir, "o[1].txt"), PathPrefix: workdir},
+	} {
+		client := &fakeObjstoreClient{}
+		manifest := StageManifest{Workdir: workdir, Inputs: []tes.Input{{URL: "s3://bucket/run/in.txt", Path: "/in.txt"}}, Outputs: []tes.Output{output}}
+		if _, err := StageOut(context.Background(), client, manifest, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil || len(client.puts) != 0 {
+			t.Errorf("%+v: err = %v, puts = %v; want an error and none", output, err, client.puts)
 		}
 	}
 }

@@ -31,6 +31,7 @@ func TestAllowsWrite(t *testing.T) {
 			entry("s3://b/run/dir/out.txt", "/work/dir/out.txt", "FILE"),
 			entry("s3://b/run/results", "/work/results", "DIRECTORY"),
 			entry("s3://b", "/work/bucket", "FILE"),
+			entry("s3://b//", "/work/bucket2", "FILE"),
 		},
 	)
 	for key, want := range map[string]bool{
@@ -53,6 +54,15 @@ func TestAllowsWrite(t *testing.T) {
 		"run/work/ab2/.command.out":     false,
 		"unrelated/key":                 false, // an output naming only the bucket
 		"run/work/abc/.command.env/../": false,
+		// spellings of an input's key that some stores (SeaweedFS, MinIO)
+		// take for the same object
+		"run/work/ab//.command.sh":          false,
+		"run/work/ab/\\.command.sh":         false,
+		"run/work/ab/.command.sh/":          false,
+		"run/work/ab/untyped\\in.txt":       false,
+		"run/work/ab/untyped//in.txt":       false,
+		"run/work/ab/untyped/x\\..\\in.txt": false,
+		"run/work/ab//a.txt":                true,
 	} {
 		if got := s.AllowsWrite("b", key); got != want {
 			t.Errorf("AllowsWrite(%q) = %v, want %v", key, got, want)
@@ -117,7 +127,12 @@ func TestConflict(t *testing.T) {
 		"input below a FILE output's key": {[]Entry{entry("s3://b/run/x/in", "/x/in", "")}, []Entry{entry("s3://b/run/x", "/x", "")}, false},
 		"another bucket":                  {[]Entry{data}, []Entry{entry("s3://c/run/data.txt", "/o", "")}, false},
 		"not s3":                          {[]Entry{entry("https://h/x", "/x", "")}, []Entry{entry("https://h/x", "/x", "")}, false},
-		"inline content":                  {[]Entry{entry("", "/x", "")}, []Entry{entry("s3://b/x", "/x", "")}, false},
+		"same object, other spelling":     {[]Entry{data}, []Entry{entry("s3://b//run//data.txt", "/o", "")}, true},
+		"DIRECTORY, other spelling":       {[]Entry{data}, []Entry{entry("s3://b//run//", "/o", "DIRECTORY")}, true},
+		// no glob for Conquest's filer, which uploads them to their URL
+		"path_prefix without a glob":  {[]Entry{data}, []Entry{wildcard("s3://b/run/data.txt", "/work/o", "/work")}, true},
+		"bracket without path_prefix": {[]Entry{data}, []Entry{entry("s3://b/run/data.txt", "/work/o[1].txt", "")}, true},
+		"inline content":              {[]Entry{entry("", "/x", "")}, []Entry{entry("s3://b/x", "/x", "")}, false},
 	} {
 		err := Conflict(tc.in, tc.out)
 		if (err != nil) != tc.want {
@@ -141,7 +156,7 @@ func TestControlFilesPattern(t *testing.T) {
 }
 
 func TestHasDotSegment(t *testing.T) {
-	for key, want := range map[string]bool{"a/../b": true, "./a": true, "a/.": true, "a/..b/c.": false, ".command.sh": false} {
+	for key, want := range map[string]bool{"a/../b": true, "./a": true, "a/.": true, "a/..b/c.": false, `a\..\b`: true, `a\b`: false, ".command.sh": false} {
 		if got := HasDotSegment(key); got != want {
 			t.Errorf("HasDotSegment(%q) = %v", key, got)
 		}

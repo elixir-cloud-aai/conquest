@@ -79,7 +79,7 @@ func StageOut(ctx context.Context, client objstore.Client, manifest StageManifes
 		}
 
 		// Handle wildcard outputs (path_prefix pattern from nf-ga4gh).
-		if output.PathPrefix != "" && (strings.Contains(output.Path, "*") || strings.Contains(output.Path, "?")) {
+		if (taskscope.Entry{Path: output.Path, PathPrefix: output.PathPrefix}).Glob() {
 			logs, err := uploadWildcard(ctx, client, output, manifest.Workdir, scope, log)
 			if isPutError(err) {
 				return outputLogs, fmt.Errorf("output[%d]: %w", i, err)
@@ -109,6 +109,9 @@ func StageOut(ctx context.Context, client objstore.Client, manifest StageManifes
 		}
 
 		// Single file upload.
+		if bucket, key, err := parseS3URL(output.URL); err == nil && scope.IsInput(bucket, key) {
+			return outputLogs, fmt.Errorf("output[%d]: %s is an input of the task", i, output.URL)
+		}
 		uploaded, err := uploadSingleFile(ctx, client, output.URL, localPath, log)
 		if isPutError(err) {
 			return outputLogs, fmt.Errorf("output[%d]: %w", i, err)
@@ -121,7 +124,7 @@ func StageOut(ctx context.Context, client objstore.Client, manifest StageManifes
 		uploadedPaths[uploaded.Path] = struct{}{}
 	}
 
-	controlLogs, err := uploadControlFiles(ctx, client, manifest, uploadedPaths, log)
+	controlLogs, err := uploadControlFiles(ctx, client, manifest, uploadedPaths, scope, log)
 	if isPutError(err) {
 		return outputLogs, err
 	}
@@ -141,7 +144,7 @@ func markUploadedPaths(uploadedPaths map[string]struct{}, logs []OutputFileLog) 
 	}
 }
 
-func uploadControlFiles(ctx context.Context, client objstore.Client, manifest StageManifest, uploadedPaths map[string]struct{}, log *slog.Logger) ([]OutputFileLog, error) {
+func uploadControlFiles(ctx context.Context, client objstore.Client, manifest StageManifest, uploadedPaths map[string]struct{}, scope *taskscope.Scope, log *slog.Logger) ([]OutputFileLog, error) {
 	baseURL, ok := controlFilesBaseURL(manifest.Outputs)
 	if !ok {
 		return nil, nil
@@ -165,6 +168,11 @@ func uploadControlFiles(ctx context.Context, client objstore.Client, manifest St
 
 		localPath := filepath.Join(manifest.Workdir, name)
 		if _, ok := uploadedPaths[localPath]; ok {
+			continue
+		}
+
+		if bucket, key, err := parseS3URL(baseURL + "/" + name); err == nil && scope.IsInput(bucket, key) {
+			log.Info("not uploading an input of the task", "key", key)
 			continue
 		}
 
