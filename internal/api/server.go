@@ -31,7 +31,6 @@ func NewRouterWithAuth(wesHandler *wes.Handler, tesHandler *tes.Handler, authn f
 
 	// Middleware.
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Compress(5))
 
