@@ -14,6 +14,7 @@ import (
 
 	"github.com/anuragxxd/conquest/internal/api/tes"
 	"github.com/anuragxxd/conquest/internal/objstore"
+	"github.com/anuragxxd/conquest/internal/taskscope"
 )
 
 // OutputFileLog records details of an uploaded output file.
@@ -42,6 +43,10 @@ func isPutError(err error) bool {
 func StageOut(ctx context.Context, client objstore.Client, manifest StageManifest, log *slog.Logger) ([]OutputFileLog, error) {
 	var outputLogs []OutputFileLog
 	uploadedPaths := make(map[string]struct{})
+	// The task's own inputs are never uploaded: a wildcard may match them
+	// (`*` matches Nextflow's .command.sh here), and the storage gateway
+	// refuses them.
+	scope := taskscope.New(tes.ScopeEntries(manifest.Inputs, manifest.Outputs))
 
 	for i, output := range manifest.Outputs {
 		select {
@@ -75,7 +80,7 @@ func StageOut(ctx context.Context, client objstore.Client, manifest StageManifes
 
 		// Handle wildcard outputs (path_prefix pattern from nf-ga4gh).
 		if output.PathPrefix != "" && (strings.Contains(output.Path, "*") || strings.Contains(output.Path, "?")) {
-			logs, err := uploadWildcard(ctx, client, output, manifest.Workdir, log)
+			logs, err := uploadWildcard(ctx, client, output, manifest.Workdir, scope, log)
 			if isPutError(err) {
 				return outputLogs, fmt.Errorf("output[%d]: %w", i, err)
 			}
@@ -90,7 +95,7 @@ func StageOut(ctx context.Context, client objstore.Client, manifest StageManifes
 
 		// Handle directory outputs.
 		if output.Type == "DIRECTORY" || isDirectory(localPath) {
-			logs, err := uploadDirectory(ctx, client, output, localPath, log)
+			logs, err := uploadDirectory(ctx, client, output, localPath, scope, log)
 			if isPutError(err) {
 				return outputLogs, fmt.Errorf("output[%d]: %w", i, err)
 			}
@@ -154,7 +159,7 @@ func uploadControlFiles(ctx context.Context, client objstore.Client, manifest St
 		}
 
 		name := entry.Name()
-		if name != ".exitcode" && !strings.HasPrefix(name, ".command.") {
+		if !taskscope.IsControlFile(name) {
 			continue
 		}
 
@@ -177,25 +182,14 @@ func uploadControlFiles(ctx context.Context, client objstore.Client, manifest St
 	return logs, nil
 }
 
+// controlFilesBaseURL returns the URL of the directory a Nextflow task's
+// control files go to.
 func controlFilesBaseURL(outputs []tes.Output) (string, bool) {
 	for _, output := range outputs {
-		name := filepath.Base(output.Path)
-		if name != ".exitcode" && !strings.HasPrefix(name, ".command.") {
-			continue
+		if _, dirURL, ok := taskscope.ControlFilesOf(taskscope.Entry{URL: output.URL, Path: output.Path}); ok {
+			return dirURL, true
 		}
-		if output.URL == "" {
-			continue
-		}
-		bucket, key, err := parseS3URL(output.URL)
-		if err != nil {
-			continue
-		}
-		if idx := strings.LastIndex(key, "/"); idx >= 0 {
-			return fmt.Sprintf("s3://%s/%s", bucket, key[:idx]), true
-		}
-		return fmt.Sprintf("s3://%s", bucket), true
 	}
-
 	return "", false
 }
 
@@ -237,7 +231,7 @@ func uploadSingleFile(ctx context.Context, client objstore.Client, s3URL, localP
 	}, nil
 }
 
-func uploadDirectory(ctx context.Context, client objstore.Client, output tes.Output, localPath string, log *slog.Logger) ([]OutputFileLog, error) {
+func uploadDirectory(ctx context.Context, client objstore.Client, output tes.Output, localPath string, scope *taskscope.Scope, log *slog.Logger) ([]OutputFileLog, error) {
 	var logs []OutputFileLog
 
 	bucket, baseKey, err := parseS3URL(output.URL)
@@ -255,6 +249,10 @@ func uploadDirectory(ctx context.Context, client objstore.Client, output tes.Out
 
 		relPath, _ := filepath.Rel(localPath, path)
 		key := baseKey + "/" + relPath
+		if scope.IsInput(bucket, key) {
+			log.Info("not uploading an input of the task", "key", key)
+			return nil
+		}
 
 		f, err := os.Open(path)
 		if err != nil {
@@ -283,7 +281,7 @@ func uploadDirectory(ctx context.Context, client objstore.Client, output tes.Out
 	return logs, err
 }
 
-func uploadWildcard(ctx context.Context, client objstore.Client, output tes.Output, workdir string, log *slog.Logger) ([]OutputFileLog, error) {
+func uploadWildcard(ctx context.Context, client objstore.Client, output tes.Output, workdir string, scope *taskscope.Scope, log *slog.Logger) ([]OutputFileLog, error) {
 	var logs []OutputFileLog
 
 	// The path is a glob pattern relative to path_prefix.
@@ -338,7 +336,7 @@ func uploadWildcard(ctx context.Context, client objstore.Client, output tes.Outp
 		key += relPath
 
 		if fi.IsDir() {
-			dirLogs, err := uploadDirectory(ctx, client, tes.Output{URL: fmt.Sprintf("s3://%s/%s", bucket, key)}, match, log)
+			dirLogs, err := uploadDirectory(ctx, client, tes.Output{URL: fmt.Sprintf("s3://%s/%s", bucket, key)}, match, scope, log)
 			if isPutError(err) {
 				return logs, err
 			}
@@ -347,6 +345,11 @@ func uploadWildcard(ctx context.Context, client objstore.Client, output tes.Outp
 				continue
 			}
 			logs = append(logs, dirLogs...)
+			continue
+		}
+
+		if scope.IsInput(bucket, key) {
+			log.Info("not uploading an input of the task", "key", key)
 			continue
 		}
 

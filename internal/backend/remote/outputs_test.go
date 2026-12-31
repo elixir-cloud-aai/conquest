@@ -105,11 +105,16 @@ func TestNextflowControlFilesAreRequested(t *testing.T) {
 
 	outs := task["outputs"].([]any)
 	last := outs[len(outs)-1].(map[string]any)
-	if len(outs) != 3 || last["path"] != "/work/.command.*" || last["path_prefix"] != "/work" || last["url"] != "s3://b/run/work/ab" {
+	if len(outs) != 3 || last["path"] != "/work/.command.[a-hj-qt-z]*" || last["path_prefix"] != "/work" || last["url"] != "s3://b/run/work/ab" {
 		t.Fatalf("outputs = %v", outs)
 	}
-	if ok, _ := path.Match(last["path"].(string), "/work/.command.env"); !ok {
-		t.Error("pattern doesn't match .command.env")
+	for name, want := range map[string]bool{
+		".command.out": true, ".command.err": true, ".command.log": true, ".command.env": true, ".command.trace": true,
+		".command.sh": false, ".command.run": false, ".command.in": false, // the task's inputs
+	} {
+		if ok, _ := path.Match(last["path"].(string), "/work/"+name); ok != want {
+			t.Errorf("pattern matches %s: %v, want %v", name, ok, want)
+		}
 	}
 
 	tes10 := map[string]any{"outputs": []any{map[string]any{"path": "/work/.exitcode", "url": "s3://b/x/.exitcode"}}}
@@ -148,7 +153,7 @@ func TestRewriteOutputsGrantIndices(t *testing.T) {
 	if !reflect.DeepEqual(grants, want) {
 		t.Errorf("grants = %v, want %v", grants, want)
 	}
-	if outs[4].(map[string]any)["path"] != "/work/.command.*" {
+	if outs[4].(map[string]any)["path"] != "/work/.command.[a-hj-qt-z]*" {
 		t.Errorf("control files output = %v", outs[4])
 	}
 }

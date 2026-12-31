@@ -518,7 +518,7 @@ func (f fakeStorage) ListPrefix(_ context.Context, bucket, prefix string) ([]str
 func TestGatewayStyle(t *testing.T) {
 	fake := &fakeTES{}
 	st := fakeStorage{objects: map[string][]string{
-		"conquest/run/bundle/": {"run/bundle/Snakefile", "run/bundle/scripts/a.py"},
+		"conquest/run/bundle/": {"run/bundle/Snakefile", "run/bundle/scripts/a.py", "run/bundle/../x", "run/bundle/./y"},
 	}}
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
@@ -551,6 +551,7 @@ func TestGatewayStyle(t *testing.T) {
 		paths = append(paths, in.(map[string]any)["path"].(string))
 		urls = append(urls, in.(map[string]any)["url"].(string))
 	}
+	// keys with dot segments are left out
 	wantPaths := []string{"/work/workflow/Snakefile", "/work/workflow/scripts/a.py", "/work/.command.sh", "/work/ref.fa"}
 	if strings.Join(paths, ",") != strings.Join(wantPaths, ",") {
 		t.Errorf("input paths = %v", paths)

@@ -32,10 +32,13 @@
 //
 //   - GET and HEAD: the task's inputs (exact keys, and keys below DIRECTORY
 //     inputs);
-//   - PUT: the task's outputs (exact keys, keys below wildcard and DIRECTORY
-//     outputs, the name of an exact wildcard output and the keys below it,
-//     and keys in the directory of a FILE output, which is where remote
-//     servers upload wildcard renderings of FILE outputs).
+//   - PUT: the task's outputs (the key of a FILE output and the keys below
+//     it as a directory, keys below wildcard and DIRECTORY outputs, the name
+//     of an exact wildcard output and the keys below it, and Nextflow's
+//     control files next to .exitcode), but never the key of one of the
+//     task's FILE inputs, whichever output covers it.
+//
+// internal/taskscope works both out.
 //
 // Conquest's own task pods get one task-wide token (grant "t", TaskRoot)
 // that allows what the stored request allows.
@@ -111,7 +114,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -120,7 +122,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/anuragxxd/conquest/internal/domain"
-	"github.com/anuragxxd/conquest/internal/outputglob"
+	"github.com/anuragxxd/conquest/internal/taskscope"
 )
 
 // RoutePrefix is the path below which the gateway serves.
@@ -683,8 +685,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		g.list(w, r, lister, taskID, scope, bucket, key)
 		return
 	}
-	write := r.Method == http.MethodPut
-	if !scope.allows(bucket, key, write) {
+	allowed := scope.AllowsRead
+	if r.Method == http.MethodPut {
+		allowed = scope.AllowsWrite
+	}
+	if !allowed(bucket, key) {
 		g.log.Warn("storage gateway: out of scope", "task_id", taskID, "method", r.Method, "bucket", bucket, "key", key)
 		http.Error(w, "object not in the task's inputs or outputs", http.StatusForbidden)
 		return
@@ -772,8 +777,8 @@ func (g *Gateway) withinBound(ctx context.Context, task *domain.Task, bucket, ke
 }
 
 // list answers the keys below prefix, which must lie below a DIRECTORY input.
-func (g *Gateway) list(w http.ResponseWriter, r *http.Request, lister Lister, taskID string, s *scope, bucket, prefix string) {
-	if !s.allowsList(bucket, prefix) {
+func (g *Gateway) list(w http.ResponseWriter, r *http.Request, lister Lister, taskID string, s *taskscope.Scope, bucket, prefix string) {
+	if !s.AllowsList(bucket, prefix) {
 		g.log.Warn("storage gateway: listing out of scope", "task_id", taskID, "bucket", bucket, "prefix", prefix)
 		http.Error(w, "prefix not below the task's directory inputs", http.StatusForbidden)
 		return
@@ -789,7 +794,7 @@ func (g *Gateway) list(w http.ResponseWriter, r *http.Request, lister Lister, ta
 	// directory: leave them out.
 	listed := keys[:0]
 	for _, k := range keys {
-		if hasDotSegment(k) {
+		if taskscope.HasDotSegment(k) {
 			g.log.Warn("storage gateway: listing skips key with dot segments", "task_id", taskID, "bucket", bucket, "key", k)
 			continue
 		}
@@ -937,7 +942,7 @@ func parsePath(escaped string, n int) ([]string, bool) {
 	var keyParts []string
 	for _, seg := range strings.Split(parts[n], "/") {
 		v, err := url.PathUnescape(seg)
-		if err != nil || hasDotSegment(v) {
+		if err != nil || taskscope.HasDotSegment(v) {
 			return nil, false
 		}
 		keyParts = append(keyParts, v)
@@ -945,116 +950,16 @@ func parsePath(escaped string, n int) ([]string, bool) {
 	return append(decoded, strings.Join(keyParts, "/")), true
 }
 
-// hasDotSegment reports whether a decoded path segment is, or contains as
-// an encoded slash (%2F) would, a "." or ".." segment.
-func hasDotSegment(decoded string) bool {
-	for _, part := range strings.Split(decoded, "/") {
-		if part == "." || part == ".." {
-			return true
-		}
-	}
-	return false
-}
-
-// scope is what a task may read and write.
-type scope struct {
-	readExact, readPrefix   map[string]bool // "bucket/key"
-	writeExact, writePrefix map[string]bool
-}
-
-func scopeOf(task *domain.Task) (*scope, error) {
+// scopeOf returns what the task's stored request allows.
+func scopeOf(task *domain.Task) (*taskscope.Scope, error) {
 	var req struct {
-		Inputs []struct {
-			URL  string `json:"url"`
-			Type string `json:"type"`
-		} `json:"inputs"`
-		Outputs []struct {
-			URL        string `json:"url"`
-			Path       string `json:"path"`
-			PathPrefix string `json:"path_prefix"`
-			Type       string `json:"type"`
-		} `json:"outputs"`
+		Inputs  []taskscope.Entry `json:"inputs"`
+		Outputs []taskscope.Entry `json:"outputs"`
 	}
 	if err := json.Unmarshal(task.TaskRequestPayload, &req); err != nil {
 		return nil, err
 	}
-	s := &scope{map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}}
-	for _, in := range req.Inputs {
-		obj, ok := s3Object(in.URL)
-		if !ok {
-			continue
-		}
-		if in.Type == "DIRECTORY" {
-			s.readPrefix[dirPrefix(obj)] = true
-		} else {
-			s.readExact[obj] = true
-		}
-	}
-	for _, out := range req.Outputs {
-		obj, ok := s3Object(out.URL)
-		if !ok {
-			continue
-		}
-		wildcard := out.PathPrefix != "" || strings.ContainsAny(out.Path, "*?[")
-		bucket, urlKey, _ := strings.Cut(obj, "/")
-		if key, exact := outputglob.TreeKey(urlKey, out.Path, out.PathPrefix); exact {
-			// an exact wildcard: its name, as a file or a directory, as
-			// the remote backend grants it
-			s.writeExact[bucket+"/"+key] = true
-			s.writePrefix[bucket+"/"+key+"/"] = true
-			continue
-		}
-		if out.Type == "DIRECTORY" || wildcard {
-			s.writePrefix[dirPrefix(obj)] = true
-			continue
-		}
-		s.writeExact[obj] = true
-		if dir := path.Dir(obj); dir != "." {
-			s.writePrefix[dir+"/"] = true
-		}
-	}
-	return s, nil
-}
-
-func (s *scope) allows(bucket, key string, write bool) bool {
-	obj := bucket + "/" + key
-	exact, prefixes := s.readExact, s.readPrefix
-	if write {
-		exact, prefixes = s.writeExact, s.writePrefix
-	}
-	if exact[obj] {
-		return true
-	}
-	for p := range prefixes {
-		if strings.HasPrefix(obj, p) {
-			return true
-		}
-	}
-	return false
-}
-
-// allowsList reports whether a prefix (ending in "/") lies below one of the
-// task's DIRECTORY inputs.
-func (s *scope) allowsList(bucket, prefix string) bool {
-	obj := bucket + "/" + prefix
-	for p := range s.readPrefix {
-		if strings.HasPrefix(obj, p) {
-			return true
-		}
-	}
-	return false
-}
-
-func s3Object(raw string) (string, bool) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "s3" || u.Host == "" {
-		return "", false
-	}
-	key := strings.TrimPrefix(u.Path, "/")
-	if key == "" {
-		return u.Host + "/", true
-	}
-	return u.Host + "/" + key, true
+	return taskscope.New(req.Inputs, req.Outputs), nil
 }
 
 func dirPrefix(obj string) string {

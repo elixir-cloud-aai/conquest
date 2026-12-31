@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/anuragxxd/conquest/internal/outputglob"
+	"github.com/anuragxxd/conquest/internal/taskscope"
 )
 
 // Wildcard outputs (TES 1.1) leave the glob syntax to each implementation.
@@ -21,7 +22,7 @@ import (
 // may write: a FILE output sent as a wildcard on its directory may write
 // only its object, an exact wildcard (internal/outputglob) only its name as
 // a file or a directory, the control files only ".command.*" in their
-// directory.
+// directory (the gateway refuses the inputs among them, internal/taskscope).
 func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 	items, ok := task["outputs"].([]any)
 	if !ok {
@@ -49,7 +50,7 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 		}
 		switch {
 		case i == control:
-			// its path is <dir>/.command.*: nothing to expand
+			// its pattern has no braces: nothing to expand
 			if key, ok := s3Key(obj["url"]); ok {
 				g := Grant{Write: true, Scope: ScopeNamePrefix, Key: controlFilesPrefix}
 				if key != "" {
@@ -247,8 +248,10 @@ const controlFilesPrefix = ".command."
 // isn't one. nf-ga4gh declares only .command.out/.err/.log and .exitcode,
 // but Nextflow reads others back from the work directory, e.g.
 // .command.env for `env` and `eval` outputs. Conquest's own filer uploads
-// every .command.* file next to .exitcode (internal/filer); this asks a
-// remote endpoint to do the same.
+// them next to .exitcode (internal/filer); this asks a remote endpoint to do
+// the same. The pattern doesn't match the task's inputs .command.sh,
+// .command.run and .command.in: the gateway refuses their upload, and the
+// endpoint would then fail the task.
 func controlFilesOutput(outputs []any) map[string]any {
 	for _, item := range outputs {
 		obj, ok := item.(map[string]any)
@@ -257,15 +260,14 @@ func controlFilesOutput(outputs []any) map[string]any {
 		}
 		p, _ := obj["path"].(string)
 		u, _ := obj["url"].(string)
-		dir, name := path.Split(p)
-		if name != ".exitcode" || dir == "" || !strings.HasSuffix(u, "/.exitcode") {
+		dir, dirURL, ok := taskscope.ControlFilesOf(taskscope.Entry{URL: u, Path: p})
+		if !ok {
 			continue
 		}
-		dir = strings.TrimSuffix(dir, "/")
 		return map[string]any{
-			"path":        dir + "/" + controlFilesPrefix + "*",
+			"path":        dir + "/" + taskscope.ControlFilesPattern,
 			"path_prefix": dir,
-			"url":         strings.TrimSuffix(u, "/.exitcode"),
+			"url":         dirURL,
 			"type":        "FILE",
 		}
 	}

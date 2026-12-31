@@ -158,7 +158,7 @@ func TestScope(t *testing.T) {
 		{http.MethodGet, "run/bundle/Snakefile", http.StatusTemporaryRedirect},     // below a DIRECTORY input
 		{http.MethodGet, "run/bundle-other/x", http.StatusForbidden},               // sibling prefix
 		{http.MethodGet, "run/work/ab/.exitcode", http.StatusForbidden},            // an output, not an input
-		{http.MethodPut, "run/work/ab/.command.sh", http.StatusTemporaryRedirect},  // in a FILE output's directory
+		{http.MethodPut, "run/work/ab/.command.sh", http.StatusForbidden},          // an input, also below a wildcard output
 		{http.MethodPut, "run/work/ab/.exitcode", http.StatusTemporaryRedirect},    // FILE output
 		{http.MethodPut, "run/work/ab/report.html", http.StatusTemporaryRedirect},  // below a wildcard output
 		{http.MethodPut, "run/results/dir/a/b.txt", http.StatusTemporaryRedirect},  // below a DIRECTORY output
@@ -285,5 +285,55 @@ func TestScopeExactWildcard(t *testing.T) {
 		if rec := do(t, h, http.MethodPut, taskURL(gw, "t1", "conquest", key)); rec.Code != want {
 			t.Errorf("PUT %s: status = %d, want %d", key, rec.Code, want)
 		}
+	}
+}
+
+// A FILE output allows its own key and, as a directory, the keys below it;
+// siblings only as Nextflow control files next to .exitcode.
+func TestScopeFileOutput(t *testing.T) {
+	task := activeTask()
+	task.TaskRequestPayload = []byte(`{
+		"inputs": [
+			{"url": "s3://conquest/run/work/ab/.command.sh", "path": "/work/.command.sh"},
+			{"url": "s3://conquest/run/work/ab/index/in.txt", "path": "/work/index/in.txt"}
+		],
+		"outputs": [
+			{"url": "s3://conquest/run/work/ab/.exitcode", "path": "/work/.exitcode"},
+			{"url": "s3://conquest/run/work/ab/index", "path": "/work/index"}
+		]
+	}`)
+	gw, _, h := newGateway(t, task)
+	for key, want := range map[string]int{
+		"run/work/ab/.exitcode":    http.StatusTemporaryRedirect,
+		"run/work/ab/index":        http.StatusTemporaryRedirect,
+		"run/work/ab/index/a/b":    http.StatusTemporaryRedirect,
+		"run/work/ab/index/in.txt": http.StatusForbidden, // an input
+		"run/work/ab/index2":       http.StatusForbidden,
+		"run/work/ab/sibling":      http.StatusForbidden,
+		"run/work/ab/.command.env": http.StatusTemporaryRedirect,
+		"run/work/ab/.command.sh":  http.StatusForbidden,
+		"run/work/ab/.command.run": http.StatusForbidden,
+	} {
+		if rec := do(t, h, http.MethodPut, taskURL(gw, "t1", "conquest", key)); rec.Code != want {
+			t.Errorf("PUT %s: status = %d, want %d", key, rec.Code, want)
+		}
+	}
+}
+
+// Entry capabilities that cover an input don't allow writing it: a wildcard
+// output's on the work dir, and the control files'.
+func TestEntryCapabilitiesNeverWriteInputs(t *testing.T) {
+	gw, p, h := newGateway(t, activeTask())
+	for name, grant := range map[string]Grant{
+		"wildcard":      {Write: true, Scope: Prefix},
+		"control files": {Write: true, Scope: NamePrefix, Key: "run/work/ab/.command."},
+	} {
+		u := gw.EntryURL("t1", "conquest", "run/work/ab", grant)
+		if rec := do(t, h, http.MethodPut, objectBelow(u, ".command.sh")); rec.Code != http.StatusForbidden {
+			t.Errorf("%s: PUT of an input: status = %d, want 403", name, rec.Code)
+		}
+	}
+	if len(p.calls) != 0 {
+		t.Errorf("presigned = %v", p.calls)
 	}
 }
