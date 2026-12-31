@@ -145,7 +145,9 @@ func Conflict(inputs, outputs []Entry) error {
 			target = canonical(key)
 		} else if out.Glob() {
 			continue
-		} else if out.directory() {
+		} else if out.directory() && (out.PathPrefix == "" || !strings.ContainsAny(out.Path, "*?[")) {
+			// not brackets either: TES servers expand them, though
+			// Conquest's filer doesn't
 			covers = func(in string) bool { return strings.HasPrefix(in, dirPrefix(target)) }
 		}
 		for j, in := range inputs {

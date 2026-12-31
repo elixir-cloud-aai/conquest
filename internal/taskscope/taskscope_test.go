@@ -123,6 +123,7 @@ func TestConflict(t *testing.T) {
 		"DIRECTORY output, sibling":       {[]Entry{data}, []Entry{entry("s3://b/run/dat", "/work/out", "DIRECTORY")}, false},
 		"genuine wildcard":                {[]Entry{script}, []Entry{wildcard("s3://b/run/work/ab", "/work/*.txt", "/work")}, false},
 		"DIRECTORY wildcard":              {[]Entry{script}, []Entry{{URL: "s3://b/run/work/ab", Path: "/work/out*", PathPrefix: "/work", Type: "DIRECTORY"}}, false},
+		"DIRECTORY wildcard, brackets":    {[]Entry{script}, []Entry{{URL: "s3://b/run/work/ab", Path: "/work/part_[12]", PathPrefix: "/work", Type: "DIRECTORY"}}, false},
 		"output below a DIRECTORY input":  {[]Entry{entry("s3://b/run/", "/in", "DIRECTORY")}, []Entry{entry("s3://b/run/out", "/in/out", "")}, false},
 		"input below a FILE output's key": {[]Entry{entry("s3://b/run/x/in", "/x/in", "")}, []Entry{entry("s3://b/run/x", "/x", "")}, false},
 		"another bucket":                  {[]Entry{data}, []Entry{entry("s3://c/run/data.txt", "/o", "")}, false},
