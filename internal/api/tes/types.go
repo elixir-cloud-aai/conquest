@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/anuragxxd/conquest/internal/domain"
+	"github.com/anuragxxd/conquest/internal/taskscope"
 )
 
 // ---------------------------------------------------------------------------
@@ -58,6 +59,18 @@ type Output struct {
 	Path        string `json:"path"`
 	PathPrefix  string `json:"path_prefix,omitempty"`
 	Type        string `json:"type,omitempty"` // FILE or DIRECTORY
+}
+
+// ScopeEntries returns a task's inputs and outputs as internal/taskscope
+// takes them.
+func ScopeEntries(inputs []Input, outputs []Output) (in, out []taskscope.Entry) {
+	for _, i := range inputs {
+		in = append(in, taskscope.Entry{URL: i.URL, Path: i.Path, Type: i.Type})
+	}
+	for _, o := range outputs {
+		out = append(out, taskscope.Entry{URL: o.URL, Path: o.Path, PathPrefix: o.PathPrefix, Type: o.Type})
+	}
+	return in, out
 }
 
 // Resources describes compute resources for a task.

@@ -19,6 +19,7 @@ import (
 	"github.com/anuragxxd/conquest/internal/repository/pg"
 	"github.com/anuragxxd/conquest/internal/runnerauth"
 	"github.com/anuragxxd/conquest/internal/taskpolicy"
+	"github.com/anuragxxd/conquest/internal/taskscope"
 )
 
 type taskValidationOptions struct {
@@ -373,6 +374,9 @@ func validateTESTaskWithOptions(req *Task, options taskValidationOptions) string
 		if output.Path == "" {
 			return fmt.Sprintf("output[%d] path is required", i)
 		}
+	}
+	if err := taskscope.Conflict(ScopeEntries(req.Inputs, req.Outputs)); err != nil {
+		return err.Error()
 	}
 	return ""
 }

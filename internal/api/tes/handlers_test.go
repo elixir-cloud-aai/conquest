@@ -1,6 +1,7 @@
 package tes
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/anuragxxd/conquest/internal/domain"
@@ -46,5 +47,22 @@ func TestEnsureInternalRunTaskDefaults_SkipsNonPVCRun(t *testing.T) {
 
 	if req.Tags != nil {
 		t.Fatalf("expected no tags for non-PVC run, got %v", req.Tags)
+	}
+}
+
+// A task can't write its own inputs; the message names both entries.
+func TestValidateTESTask_RefusesOutputsOverInputs(t *testing.T) {
+	req := &Task{
+		Executors: []Executor{{Image: "busybox", Command: []string{"true"}}},
+		Inputs:    []Input{{URL: "s3://b/table.tsv", Path: "/work/table.tsv"}},
+		Outputs:   []Output{{URL: "s3://b/log", Path: "/work/log"}, {URL: "s3://b/table.tsv", Path: "/work/table.tsv"}},
+	}
+	msg := validateTESTask(req)
+	if !strings.Contains(msg, "output[1] (s3://b/table.tsv)") || !strings.Contains(msg, "input[0] (s3://b/table.tsv)") {
+		t.Errorf("message = %q", msg)
+	}
+	req.Outputs[1].URL = "s3://b/new.tsv"
+	if msg := validateTESTask(req); msg != "" {
+		t.Errorf("refused: %q", msg)
 	}
 }

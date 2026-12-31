@@ -1213,8 +1213,10 @@ system log line):
 `conquest_task_id` is added; S3 URLs are written in the endpoint's style;
 Nextflow brace globs (`*{1,2}.fq.gz`) are expanded into plain wildcards, which
 TES servers' glob implementations lack. For Nextflow tasks, TES 1.1 endpoints
-are also asked for every `.command.*` file (e.g. `.command.env`, which
-nf-ga4gh doesn't declare), as Conquest's own filer uploads them.
+are also asked for the control files the task writes next to its `.exitcode`
+(for example `.command.env`, which nf-ga4gh doesn't declare), as Conquest's own
+filer uploads them: `.command.[a-hj-qt-z]*`, which leaves out the task's
+inputs `.command.sh`, `.command.run` and `.command.in`.
 
 **Forwarding run tags.** By default, a forwarded task carries no tags of
 its WES run: run tags only steer Conquest's own routing. An endpoint can
@@ -1265,8 +1267,9 @@ entry and one direction:
 - an output's token allows `PUT` of its object (`FILE`, also when sent as a
   single-file wildcard on its directory's URL with `optional_file_outputs`)
   or of the keys below its URL (`DIRECTORY` and wildcard outputs); the
-  output Conquest adds for Nextflow's control files (`.command.*`) allows
-  only keys in its directory whose names start with `.command.`;
+  output Conquest adds for Nextflow's control files covers the keys in its
+  directory whose names start with `.command.`, which the task's scope
+  narrows to `.command.[a-hj-qt-z]*` (see *What a task may write* below);
 - an exact wildcard output, a wildcard that matches only one name, allows
   only `PUT` of that name below its URL, as a file or as a directory (the
   object `<key>/<name>` and the keys below `<key>/<name>/`), not of the
@@ -1288,7 +1291,7 @@ entry and one direction:
 A token used for another entry or in the other direction gets `403`; a
 tampered or forged one, or one of an unknown or expired key, gets `404`, as
 an unknown task does. On top of its token, a request must stay within the
-task's stored request. The token is
+task's stored request (see *What a task may write* below). The token is
 
 ```
 <key ID>.<grant>.<base64url(object)>.<base64url(HMAC-SHA256)>
@@ -1312,6 +1315,52 @@ Poiesis (since #103) do. The
 gateway works over plain HTTP, but the URLs are bearer capabilities: use
 HTTPS outside trusted networks. Conquest's own task pods can use the gateway
 too (see [Storage Isolation](#storage-isolation)).
+
+*What a task may write.* Whatever its token, a task may write only:
+
+- the key of a `FILE` output, and the keys below it (`<key>/...`), because
+  engines declare outputs as `FILE` that turn out to be directories; a
+  remote entry's token allows the key only;
+- the keys below a `DIRECTORY` or wildcard output, or, for an exact
+  wildcard, its one name;
+- next to a declared `.exitcode`, Nextflow's control files
+  (`.command.[a-hj-qt-z]*`).
+
+It may never write the key of one of its own `FILE` inputs, whichever output
+covers it: such a `PUT` gets `403`, also with spellings of the key that some
+S3 stores take for the same object (`a//b`, `a\b`). Objects below a
+`DIRECTORY` input aren't protected if an output covers them, since a retry
+writes the outputs of the earlier attempt again. A TES server that uploads a
+task's `FILE` inputs with its outputs therefore fails the task. Nextflow's
+work directory holds the inputs `.command.sh` and `.command.run`, so at
+remote endpoints this concerns wildcard outputs that match them:
+
+- `path '.command.*'` and `path '.command*'` work: Conquest sends them to TES
+  1.1 endpoints as `.command.[a-hj-qt-z]*`. Nextflow finds the inputs in its
+  work directory;
+- other patterns that name the leading dot, such as `path '.*'`, fail;
+- `path '*'` fails on servers whose `*` matches a leading dot, as Go's does.
+  Python's [`glob`](https://docs.python.org/3/library/glob.html), which TESK
+  and Poiesis use, doesn't match one.
+
+Conquest's own filer leaves the inputs out.
+
+*A task can't name an object as both input and output.* Task creation
+answers `400`, naming both entries, if a `FILE` or exact wildcard output has
+the key of one of the task's `FILE` inputs, or a `DIRECTORY` output covers
+one; with and without the gateway, for local and remote tasks. Genuine
+wildcards aren't checked, as engines root them at directories that hold
+inputs, nor outputs below a `DIRECTORY` input, where a retry finds the
+outputs of the earlier attempt. This concerns:
+
+- Snakemake rules with files in remote storage (`storage(...)`) that update a
+  file in place (`before_update()` and `update()`), or whose `directory()`
+  output contains one of their input files. Write to another place, or keep
+  the files out of remote storage, where Conquest's executor plugin gives
+  inputs and outputs keys of their own;
+- Nextflow processes that declare one of the task's inputs by name, for
+  example `path '.command.sh'`. Copy the file to another name in the script
+  and declare that.
 
 *Lifetimes.* Apart from revoking a refused submission attempt (see
 *Submission attempts* below), capabilities can't be revoked one by one; the
@@ -2096,6 +2145,18 @@ endpoint's lines too, as Conquest already stored them. A task that no
 backend took now says `endpoint: none` instead of `endpoint: local` and
 has no `tes_uri` instead of Conquest's own TES path. No database
 migration.
+The upgrade to a version where tasks never write their own inputs (see
+*What a task may write* under Storage gateway) needs running Nextflow runs
+to end first: their tasks were created with the wider `.command.*` upload,
+which includes the inputs `.command.sh` and `.command.run`, and with the
+storage gateway (remote endpoints or Storage Isolation) such an upload now
+gets `403` and fails the task. Use `conquest.strategy: {type: Recreate}`, so
+that no old replica creates such tasks meanwhile. Afterwards, tasks that
+name one object as input and output are refused with `400`; a `FILE` output no
+longer allows writing other objects next to it (`403`); remote tasks with
+wildcard outputs that match their inputs, such as Nextflow's `path '.*'`,
+fail; and `.command.*` files are uploaded only next to a declared
+`.exitcode`. No new setting and no database migration.
 
 CI publishes the images of every push to `master`: to Docker Hub
 (`docker.io/anurag1201/*`, `.github/workflows/images.yaml`, this repository

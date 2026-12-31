@@ -388,14 +388,14 @@ func TestStageOutFailsWhenObjectStoreRejectsWrite(t *testing.T) {
 func TestStageOutFailsWhenControlFileWriteIsRejected(t *testing.T) {
 	putErr := errors.New("access denied")
 	workdir := t.TempDir()
-	mustWriteFile(t, filepath.Join(workdir, ".exitcode"), "0")
+	mustWriteFile(t, filepath.Join(workdir, ".command.trace"), "trace")
 
 	client := &fakeObjstoreClient{putErr: putErr}
 	manifest := StageManifest{
 		Workdir: workdir,
 		Outputs: []tes.Output{
 			// Declared but never produced, so only the control file reaches the store.
-			{URL: "s3://bucket/run/work/task/.command.out", Path: filepath.Join(workdir, ".command.out")},
+			{URL: "s3://bucket/run/work/task/.exitcode", Path: filepath.Join(workdir, ".exitcode")},
 		},
 	}
 
@@ -424,5 +424,64 @@ func TestStageOutToleratesMissingDeclaredOutput(t *testing.T) {
 	}
 	if len(logs) != 1 || logs[0].URL != "s3://bucket/run/present.txt" {
 		t.Fatalf("StageOut logs = %+v, want only present.txt", logs)
+	}
+}
+
+// The storage gateway refuses uploads of a task's own inputs, so the filer
+// leaves them out of wildcards (`*` matches dotfiles here), directories and
+// the control files.
+func TestStageOutSkipsInputs(t *testing.T) {
+	workdir := t.TempDir()
+	for _, name := range []string{".command.sh", ".command.run", ".command.in", ".command.trace", ".command.out", ".command.env", ".exitcode", "a.txt", "dir/in.txt", "dir/out.txt"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(workdir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustWriteFile(t, filepath.Join(workdir, name), name)
+	}
+	const url = "s3://bucket/run/work/task"
+	var inputs []tes.Input
+	for _, name := range []string{".command.sh", ".command.run", ".command.in", ".command.trace", "dir/in.txt"} {
+		inputs = append(inputs, tes.Input{URL: url + "/" + name, Path: filepath.Join(workdir, name)})
+	}
+	exitcode := tes.Output{URL: url + "/.exitcode", Path: filepath.Join(workdir, ".exitcode")}
+	for name, tc := range map[string]struct {
+		outputs []tes.Output
+		want    []string
+	}{
+		"wildcard": {
+			[]tes.Output{exitcode, {URL: url, Path: filepath.Join(workdir, "*"), PathPrefix: workdir}},
+			[]string{".command.env", ".command.out", ".exitcode", ".exitcode", "a.txt", "dir/out.txt"},
+		},
+		"control files": {[]tes.Output{exitcode}, []string{".command.env", ".command.out", ".exitcode"}},
+	} {
+		client := &fakeObjstoreClient{}
+		if _, err := StageOut(context.Background(), client, StageManifest{Workdir: workdir, Inputs: inputs, Outputs: tc.outputs}, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got []string
+		for _, put := range client.puts {
+			got = append(got, strings.TrimPrefix(put.key, "run/work/task/"))
+		}
+		sort.Strings(got)
+		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("%s: uploaded %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// A task whose output is one of its inputs is refused at creation; one that
+// was accepted earlier fails instead of overwriting the input.
+func TestStageOutFailsForOutputOverInput(t *testing.T) {
+	workdir := t.TempDir()
+	mustWriteFile(t, filepath.Join(workdir, "o[1].txt"), "new")
+	for _, output := range []tes.Output{
+		{URL: "s3://bucket/run/in.txt", Path: filepath.Join(workdir, "o[1].txt")},
+		{URL: "s3://bucket/run//in.txt", Path: filepath.Join(workdir, "o[1].txt"), PathPrefix: workdir},
+	} {
+		client := &fakeObjstoreClient{}
+		manifest := StageManifest{Workdir: workdir, Inputs: []tes.Input{{URL: "s3://bucket/run/in.txt", Path: "/in.txt"}}, Outputs: []tes.Output{output}}
+		if _, err := StageOut(context.Background(), client, manifest, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil || len(client.puts) != 0 {
+			t.Errorf("%+v: err = %v, puts = %v; want an error and none", output, err, client.puts)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/anuragxxd/conquest/internal/outputglob"
+	"github.com/anuragxxd/conquest/internal/taskscope"
 )
 
 // Wildcard outputs (TES 1.1) leave the glob syntax to each implementation.
@@ -14,23 +15,25 @@ import (
 // don't have, so such outputs silently match nothing.
 
 // rewriteOutputs expands brace alternatives in wildcard outputs, adds
-// Nextflow's undeclared control files (TES 1.1 endpoints), and, if the
+// Nextflow's undeclared control files (TES 1.1 endpoints), takes the task's
+// inputs out of declared patterns for them, and, if the
 // endpoint is configured for it, sends FILE outputs as single-file
 // wildcards (see EndpointConfig.OptionalFileOutputs). It returns, by index
 // in the new outputs, the grants of outputs whose URL names more than they
 // may write: a FILE output sent as a wildcard on its directory may write
 // only its object, an exact wildcard (internal/outputglob) only its name as
 // a file or a directory, the control files only ".command.*" in their
-// directory.
+// directory (the gateway narrows that to taskscope.ControlFilesPattern).
 func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 	items, ok := task["outputs"].([]any)
 	if !ok {
 		return nil
 	}
-	control := -1
+	control, controlDir := -1, ""
 	if cfg.TESVersion == TES11 {
 		if extra := controlFilesOutput(items); extra != nil {
 			control = len(items)
+			controlDir, _ = extra["path_prefix"].(string)
 			items = append(items, extra)
 		}
 	}
@@ -49,7 +52,7 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 		}
 		switch {
 		case i == control:
-			// its path is <dir>/.command.*: nothing to expand
+			// its pattern has no braces: nothing to expand
 			if key, ok := s3Key(obj["url"]); ok {
 				g := Grant{Write: true, Scope: ScopeNamePrefix, Key: controlFilesPrefix}
 				if key != "" {
@@ -61,6 +64,10 @@ func rewriteOutputs(task map[string]any, cfg *EndpointConfig) map[int]Grant {
 		case exact != nil:
 			grants[len(out)] = *exact
 			out = append(out, obj)
+		case control >= 0 && isWildcard(obj) && taskscope.ControlFilesOnly(p, controlDir) != p:
+			clone := cloneMap(obj)
+			clone["path"] = taskscope.ControlFilesOnly(p, controlDir)
+			out = append(out, clone)
 		case isWildcard(obj) && strings.ContainsRune(p, '{'):
 			for _, alt := range expandBraces(p) {
 				clone := cloneMap(obj)
@@ -247,8 +254,10 @@ const controlFilesPrefix = ".command."
 // isn't one. nf-ga4gh declares only .command.out/.err/.log and .exitcode,
 // but Nextflow reads others back from the work directory, e.g.
 // .command.env for `env` and `eval` outputs. Conquest's own filer uploads
-// every .command.* file next to .exitcode (internal/filer); this asks a
-// remote endpoint to do the same.
+// them next to .exitcode (internal/filer); this asks a remote endpoint to do
+// the same. The pattern doesn't match the task's inputs .command.sh,
+// .command.run and .command.in: the gateway refuses their upload, and the
+// endpoint would then fail the task.
 func controlFilesOutput(outputs []any) map[string]any {
 	for _, item := range outputs {
 		obj, ok := item.(map[string]any)
@@ -257,15 +266,14 @@ func controlFilesOutput(outputs []any) map[string]any {
 		}
 		p, _ := obj["path"].(string)
 		u, _ := obj["url"].(string)
-		dir, name := path.Split(p)
-		if name != ".exitcode" || dir == "" || !strings.HasSuffix(u, "/.exitcode") {
+		dir, dirURL, ok := taskscope.ControlFilesOf(taskscope.Entry{URL: u, Path: p})
+		if !ok {
 			continue
 		}
-		dir = strings.TrimSuffix(dir, "/")
 		return map[string]any{
-			"path":        dir + "/" + controlFilesPrefix + "*",
+			"path":        dir + "/" + taskscope.ControlFilesPattern,
 			"path_prefix": dir,
-			"url":         strings.TrimSuffix(u, "/.exitcode"),
+			"url":         dirURL,
 			"type":        "FILE",
 		}
 	}

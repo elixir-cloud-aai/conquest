@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
+
+	"github.com/anuragxxd/conquest/internal/taskscope"
 )
 
 // TaskIDTag is set on every forwarded task, so operators of the remote
@@ -76,7 +79,7 @@ type TaskLister interface {
 //
 // attempt is the task's current submission attempt; gateway capabilities are
 // minted for it.
-func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig, taskID string, attempt int64, st Storage) ([]byte, error) {
+func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig, taskID string, attempt int64, st Storage, log *slog.Logger) ([]byte, error) {
 	var task map[string]any
 	if err := json.Unmarshal(payload, &task); err != nil {
 		return nil, fmt.Errorf("decode stored task: %w", err)
@@ -112,7 +115,7 @@ func translate(ctx context.Context, payload json.RawMessage, cfg *EndpointConfig
 		if st == nil {
 			return nil, fmt.Errorf("s3_url_style %q needs the storage gateway", S3StyleGateway)
 		}
-		if err := expandDirectoryInputs(ctx, task, taskID, st); err != nil {
+		if err := expandDirectoryInputs(ctx, task, taskID, st, log); err != nil {
 			return nil, err
 		}
 	}
@@ -158,8 +161,10 @@ func listPrefix(ctx context.Context, st Storage, taskID, bucket, prefix string) 
 }
 
 // expandDirectoryInputs replaces each s3:// DIRECTORY input by FILE inputs
-// for the objects below its URL, at the same relative paths.
-func expandDirectoryInputs(ctx context.Context, task map[string]any, taskID string, st Storage) error {
+// for the objects below its URL, at the same relative paths. It leaves out
+// keys with "." or ".." segments, as the gateway's listing does: their paths
+// would leave the input's directory, and the gateway doesn't serve them.
+func expandDirectoryInputs(ctx context.Context, task map[string]any, taskID string, st Storage, log *slog.Logger) error {
 	items, _ := task["inputs"].([]any)
 	var out []any
 	for _, item := range items {
@@ -185,6 +190,10 @@ func expandDirectoryInputs(ctx context.Context, task map[string]any, taskID stri
 		for _, key := range keys {
 			rel := strings.TrimPrefix(key, prefix)
 			if rel == "" || strings.HasSuffix(rel, "/") {
+				continue
+			}
+			if taskscope.HasDotSegment(key) {
+				log.Warn("directory input: skipping key with dot segments", "task_id", taskID, "bucket", u.Host, "key", key)
 				continue
 			}
 			file := map[string]any{
