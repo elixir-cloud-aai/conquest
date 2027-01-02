@@ -15,6 +15,7 @@ import (
 	"github.com/anuragxxd/conquest/internal/cors"
 	"github.com/anuragxxd/conquest/internal/domain"
 	"github.com/anuragxxd/conquest/internal/storage"
+	"github.com/anuragxxd/conquest/internal/storagegw"
 )
 
 // denyAll stands in for the token middleware.
@@ -64,6 +65,34 @@ func TestNewRouterWithAuth_GuardsOnlyThePublicAPIs(t *testing.T) {
 		if w.Code == http.StatusUnauthorized || w.Code == http.StatusNotFound || w.Code == http.StatusMethodNotAllowed {
 			t.Errorf("GET %s: status %d, want an open route", path, w.Code)
 		}
+	}
+}
+
+// chi knows the QUERY method (RFC 10008) since 5.3.1. Conquest serves it
+// nowhere, so no handler may see it, not even on an unguarded route.
+func TestNewRouter_RefusesQueryMethod(t *testing.T) {
+	ctrl := controller.NewRunController(nil, nil, nil, storage.Layout{}, nil,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := wes.NewHandler(ctrl)
+	h.SetFiles(noFiles{})
+	extra := func(r chi.Router) { (&storagegw.Gateway{}).Routes(r) }
+	router := NewRouter(h, tes.NewHandler(nil, nil, nil, nil), extra)
+
+	routes := 0
+	err := chi.Walk(router.(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		routes++
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("QUERY", route, nil))
+		if w.Code != http.StatusMethodNotAllowed {
+			t.Errorf("QUERY %s (registered for %s): status %d, want 405", route, method, w.Code)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if routes == 0 {
+		t.Fatal("no routes walked")
 	}
 }
 
