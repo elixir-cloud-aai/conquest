@@ -38,7 +38,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     && test -x /migrate
 
 # ---- Runtime stage ----
-FROM alpine:3.21
+FROM alpine:3.25
 
 # SECURITY_REFRESH (ghcr.yaml passes the build's date and attempt)
 # invalidates the build cache from here on, so a build on a new day or a
