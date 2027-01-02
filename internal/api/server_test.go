@@ -69,7 +69,7 @@ func TestNewRouterWithAuth_GuardsOnlyThePublicAPIs(t *testing.T) {
 }
 
 // chi knows the QUERY method (RFC 10008) since 5.3.1. Conquest serves it
-// nowhere, so no handler may see it, not even on an unguarded route.
+// nowhere, so no endpoint may see it, not even on an unguarded route.
 func TestNewRouter_RefusesQueryMethod(t *testing.T) {
 	ctrl := controller.NewRunController(nil, nil, nil, storage.Layout{}, nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -93,6 +93,19 @@ func TestNewRouter_RefusesQueryMethod(t *testing.T) {
 	}
 	if routes == 0 {
 		t.Fatal("no routes walked")
+	}
+}
+
+// Since chi 5.3.1, QUERY reaches the middleware of the internal routes, like
+// any other method without a route there: the token check comes first.
+func TestNewRouter_QueryNeedsRunnerAuth(t *testing.T) {
+	h := tes.NewHandler(nil, nil, nil, nil)
+	h.SetRunnerAuth(denyAll)
+	router := NewRouter(wes.NewHandler(nil), h)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("QUERY", "/internal/runs/r1/ga4gh/tes/v1/tasks", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("status %d, want 401", w.Code)
 	}
 }
 
